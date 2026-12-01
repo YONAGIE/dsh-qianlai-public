@@ -12,11 +12,14 @@ function makeClient() {
   const source = readFileSync(new URL('../client/client.src.js', import.meta.url), 'utf8')
     .replace('/* tax-region-catalogue */ {}', JSON.stringify(taxRegionCities))
     .replace('/* tax-fields */ []', JSON.stringify(taxFields))
+    .replace('/* material-chat-client */', () => 'function registerMaterialRetry() {}')
     .replace('/* tax-scan-cities */ {}', JSON.stringify(taxScanCities()))
     .replace('/* onboarding-date-client */', () => createOnboardingDateInput.toString())
     .replace('/* report-chat-client */', () => reportChat)
     .replace('/* onboarding-chat-client */', () => onboardingFieldError.toString() +
       '\nfunction registerOnboardingChat(_ctx, client) { window.onboardingClient = client }')
+    .replace('/* invoice-chat-client */', () =>
+      readFileSync(new URL('../client/invoice-chat.src.js', import.meta.url), 'utf8').replace(/^export /gm, ''))
   const fibers = new Map()
   const pendingEffects = []
   const intervals = new Map()
