@@ -79,7 +79,7 @@ describe('可下载的报表版本', () => {
       try { initial.saveCompanyOnboarding(draft) } finally { initial.close() }
       const database = new DatabaseSync(bookPath)
       try {
-        database.exec('DROP TABLE work_material_original; DROP TABLE report_artifact; DROP TABLE work_matter; DROP TABLE work_material; PRAGMA user_version = 6')
+        database.exec('DROP TABLE historical_book_period; DROP TABLE work_material_original; DROP TABLE report_artifact; DROP TABLE work_matter; DROP TABLE work_material; PRAGMA user_version = 6')
       } finally { database.close() }
       const upgraded = new BookStore(bookPath)
       try {
@@ -92,9 +92,9 @@ describe('可下载的报表版本', () => {
       } finally { upgraded.close() }
       const inspected = new DatabaseSync(bookPath)
       try {
-        expect(inspected.prepare('PRAGMA user_version').get()).toMatchObject({ user_version: 9 })
-        expect(inspected.prepare("SELECT name FROM sqlite_schema WHERE name IN ('company_onboarding', 'work_material', 'work_material_original', 'work_matter') ORDER BY name").all())
-          .toEqual([{ name: 'company_onboarding' }, { name: 'work_material' }, { name: 'work_material_original' }, { name: 'work_matter' }])
+        expect(inspected.prepare('PRAGMA user_version').get()).toMatchObject({ user_version: 10 })
+        expect(inspected.prepare("SELECT name FROM sqlite_schema WHERE name IN ('company_onboarding', 'historical_book_period', 'report_artifact', 'work_material', 'work_material_original', 'work_matter') ORDER BY name").all())
+          .toEqual(['company_onboarding', 'historical_book_period', 'report_artifact', 'work_material', 'work_material_original', 'work_matter'].map(name => ({ name })))
       } finally { inspected.close() }
     } finally { rmSync(directory, { recursive: true }) }
   })
