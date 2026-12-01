@@ -6,6 +6,10 @@
 - Show which transaction or voucher needs evidence and let the user select the missing file from the report card.
 - Describe actual workbook sheets and saved versions. Bank transactions without a voucher appear on the bank transactions sheet with a blank voucher reference.
 
+- After a Zhangjie reply, show the current company setup action for any conversation that still needs an enterprise profile. Resume existing drafts and respect deferred setup.
+
+- Preview and post vouchers for confirmed historical gaps after reconciling balances. Keep the existing takeover month and opening balances, and include the approved vouchers in historical reports.
+
 - Prepare and review tax materials by company, tax type and reporting period. Preserve local versions and keep uploaded filing and payment receipts pending official verification.
 
 - Show the current ledger and plugin version, one actionable next step, and evidence-based reminders within three days of their due date.
