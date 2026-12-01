@@ -7,6 +7,7 @@ import type { RpcConnection } from './wechat/control.js'
 interface SessionSnapshot {
   readonly meta: { readonly agentPreset?: string }
   readonly events: readonly { readonly type: string; readonly data?: unknown }[]
+  readonly currentPreset?: string | null
 }
 
 // Room for an 8 MiB file in base64 plus the RPC envelope.
@@ -45,12 +46,15 @@ function record(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
 }
 
-async function inspectZhangjie(sessions: OnboardingSessions | undefined, id: unknown, signal: AbortSignal) {
+export async function inspectZhangjie(sessions: OnboardingSessions | undefined, id: unknown, signal: AbortSignal) {
   if (!sessions || typeof id !== 'string' || !/^[\w-]{1,128}$/.test(id) || signal.aborted) return undefined
   try {
     const session = await sessions.inspect(id, signal)
-    const lastSelection = session.events.filter(event => event.type === 'agent-preset/selected').at(-1)
-    const preset = lastSelection ? record(lastSelection.data).agentPreset : session.meta.agentPreset
+    let preset: unknown = session.currentPreset
+    if (preset === undefined) {
+      const lastSelection = session.events.filter(event => event.type === 'agent-preset/selected').at(-1)
+      preset = lastSelection ? record(lastSelection.data).agentPreset : session.meta.agentPreset
+    }
     return !signal.aborted && preset === 'moneycome-zhangjie' ? session : undefined
   } catch {
     return undefined

@@ -1,5 +1,6 @@
 /* global window, AbortController, AbortSignal, setTimeout, clearTimeout, setInterval, clearInterval, registerOnboardingChat, onboardingFieldError, createOnboardingDateInput */
 /* global registerCompanyReportChat, registerInvoiceUpload, registerMaterialRetry */
+/* global registerMaterialArchiveChat, registerPayrollForm */
 /**
  * 张姐会话的界面插件（浏览器端）。
  *
@@ -814,6 +815,8 @@ window.__ModuleLoader__.load({
     /* report-chat-client */
     /* invoice-chat-client */
     /* material-chat-client */
+    /* material-archive-chat-client */
+    /* payroll-work-client */
 
     const OnboardingDateInput = createOnboardingDateInput({ jsx, useState, useRef, useEffect },
       typeof window.HTMLElement?.prototype.showPopover === 'function')
@@ -877,6 +880,9 @@ window.__ModuleLoader__.load({
       )
       registerInvoiceUpload(ctx, { jsx, useState, usePreset, toolResultText, buttonStyle, panelSectionStyle })
       registerMaterialRetry(ctx, { jsx, useState, usePreset, buttonStyle, panelSectionStyle })
+      registerMaterialArchiveChat(ctx, { jsx, useState, useRef, usePreset, toolResultText, buttonStyle, panelSectionStyle })
+      registerPayrollForm(ctx, { jsx, useId, usePreset, useState, toolResultText, panelSectionStyle, buttonStyle,
+        OnboardingDateInput, sendOnboardingReply })
     }
 
     module.exports.apply = apply
