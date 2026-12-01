@@ -12,7 +12,7 @@ import { apply } from '../src/index.js'
 import { checkInvoice } from '../src/invoices.js'
 import { loadPack } from '../src/pack.js'
 import type { PdfReferenceSession } from '../src/referenced-pdf.js'
-import { generateReport, listReports, previewReport } from '../src/report-export.js'
+import { compareEquipmentReport, generateReport, listReports, previewReport } from '../src/report-export.js'
 import { registerCompanyReport, reportSessionAccess } from '../src/report-rpc.js'
 import { importStatement } from '../src/statements.js'
 import { BookStore } from '../src/store.js'
@@ -51,6 +51,25 @@ function approvedPreview(store: BookStore, period = month) {
 }
 
 describe('可下载的报表版本', () => {
+  it('设备采购只比较已核实适用的记法，利润差异来自规则而现金不变', () => {
+    const store = newBook()
+    try {
+      cashSale(store, '2026-01-10', '26000000000123456781', '100.00', '101.00', '1.00')
+      const invoiceNumber = '26000000000123456789'
+      expect(checkInvoice(store, { invoiceNumber, issueDate: '2026-01-11', sellerName: '合成设备卖方', buyerName: companyName,
+        amountExclTax: '200.00', taxAmount: '2.00', totalInclTax: '202.00', taxRate: '1%' }, today))
+        .toMatchObject({ recordable: true })
+      const options = compareEquipmentReport(store, pack, month, invoiceNumber, 'cash', ['expense', 'capitalize'], today)
+      expect(options).toMatchObject({ accepted: true, currentProfit: '100.00', actualPayment: '202.00', cashDifference: '0.00',
+        options: [{ monthlyProfitChange: '-202.00', monthlyProfitAfter: '-102.00' }, { monthlyProfitChange: '0.00', monthlyProfitAfter: '100.00' }],
+      })
+      expect(compareEquipmentReport(store, pack, month, invoiceNumber, 'unsettled', ['expense'], today))
+        .toMatchObject({ accepted: true, actualPayment: '0.00', options: [{ treatment: 'expense' }] })
+      expect(store.vouchers({ periodKey: month })).toHaveLength(1)
+      expect(store.reportArtifacts(month, 'financial')).toEqual([])
+    } finally { store.close() }
+  })
+
   it('已有建档的账本升级后仍可导出，并保留建档资料', () => {
     const directory = mkdtempSync(join(tmpdir(), 'qianlai-report-migration-'))
     const bookPath = join(directory, 'book.sqlite')
@@ -60,7 +79,7 @@ describe('可下载的报表版本', () => {
       try { initial.saveCompanyOnboarding(draft) } finally { initial.close() }
       const database = new DatabaseSync(bookPath)
       try {
-        database.exec('DROP TABLE report_artifact; DROP TABLE work_matter; DROP TABLE work_material; PRAGMA user_version = 6')
+        database.exec('DROP TABLE work_material_original; DROP TABLE report_artifact; DROP TABLE work_matter; DROP TABLE work_material; PRAGMA user_version = 6')
       } finally { database.close() }
       const upgraded = new BookStore(bookPath)
       try {
@@ -73,9 +92,9 @@ describe('可下载的报表版本', () => {
       } finally { upgraded.close() }
       const inspected = new DatabaseSync(bookPath)
       try {
-        expect(inspected.prepare('PRAGMA user_version').get()).toMatchObject({ user_version: 8 })
-        expect(inspected.prepare("SELECT name FROM sqlite_schema WHERE name IN ('company_onboarding', 'work_material', 'work_matter') ORDER BY name").all())
-          .toEqual([{ name: 'company_onboarding' }, { name: 'work_material' }, { name: 'work_matter' }])
+        expect(inspected.prepare('PRAGMA user_version').get()).toMatchObject({ user_version: 9 })
+        expect(inspected.prepare("SELECT name FROM sqlite_schema WHERE name IN ('company_onboarding', 'work_material', 'work_material_original', 'work_matter') ORDER BY name").all())
+          .toEqual([{ name: 'company_onboarding' }, { name: 'work_material' }, { name: 'work_material_original' }, { name: 'work_matter' }])
       } finally { inspected.close() }
     } finally { rmSync(directory, { recursive: true }) }
   })

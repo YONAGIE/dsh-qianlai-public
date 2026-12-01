@@ -6,7 +6,19 @@
 - Show which transaction or voucher needs evidence and let the user select the missing file from the report card.
 - Describe actual workbook sheets and saved versions. Bank transactions without a voucher appear on the bank transactions sheet with a blank voucher reference.
 
+- Prepare and review tax materials by company, tax type and reporting period. Preserve local versions and keep uploaded filing and payment receipts pending official verification.
+
+- Show the current ledger and plugin version, one actionable next step, and evidence-based reminders within three days of their due date.
+
+- Keep monthly payroll plans, review drafts and partial payments by employee. Review wage months separately from payment dates and download the saved draft as CSV.
+
+- Preview eligible equipment expense and capitalization treatments side by side before posting. Show the effect on current profit, cash paid and later expenses.
+
 - Jump directly to a year or month in both setup forms. Use the same calendar for company and bank dates, and choose bookkeeping months without selecting a day.
+
+- Review social insurance and housing-fund records separately. Keep individual enrollment results and link payment proof while preserving corrected contribution months.
+
+- Retain original bookkeeping attachments within the local book. Open an item's material list to compare replacement names and download both versions from the current Zhangjie conversation.
 
 - Use one structured interaction at a time for Zhangjie's desktop and web follow-ups. Reuse known facts and receipts, use a choice for decisions or a form for missing fields, and keep unresolved items pending when a control is unavailable.
 
@@ -16,6 +28,8 @@
 - Use a native business choice for an unconfirmed voucher in full-access conversations. Bind the choice and save to that exact voucher and current ledger.
 
 - Select, drop or paste bank account documents on the setup chat card. Review extracted account details before saving them to the company draft.
+
+- Register a missing business bank account after setup without reopening the company. Check statement account identifiers before import, reuse the original import receipt on a retry, and keep planned receipts or payments separate from the ledger.
 
 - Format WeChat replies as readable paragraphs. Expand each Markdown table row into a labeled record and split long replies at paragraph or line boundaries where possible.
 
@@ -32,6 +46,8 @@
 - Continue company setup in a new reply after each chat card submission. Show the method picker at the start and accept later switches by chat while preserving the draft. Open the official QR page automatically after confirming a supported region.
 
 - After company setup, guide the owner through the next bookkeeping action using the recorded handoff period and opening-balance status. Offer the DSH file picker for the current handoff document and reuse payroll and social insurance arrangements when gathering materials.
+
+- Review the specific historical months that still need evidence, keep covered months and the agreed start month, and carry unresolved bank differences or owner advances forward until matching settlement evidence is available.
 
 - Show the same onboarding card only once per reply, including when multiple tool calls return the same tax scan or a document step.
 

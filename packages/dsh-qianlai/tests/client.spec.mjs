@@ -13,6 +13,8 @@ function makeClient() {
     .replace('/* tax-region-catalogue */ {}', JSON.stringify(taxRegionCities))
     .replace('/* tax-fields */ []', JSON.stringify(taxFields))
     .replace('/* material-chat-client */', () => 'function registerMaterialRetry() {}')
+    .replace('/* material-archive-chat-client */', () => 'function registerMaterialArchiveChat() {}')
+    .replace('/* payroll-work-client */', () => 'function registerPayrollForm() {}')
     .replace('/* tax-scan-cities */ {}', JSON.stringify(taxScanCities()))
     .replace('/* onboarding-date-client */', () => createOnboardingDateInput.toString())
     .replace('/* report-chat-client */', () => reportChat)

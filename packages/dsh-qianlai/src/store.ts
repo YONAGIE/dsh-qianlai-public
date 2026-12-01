@@ -164,6 +164,12 @@ const MIGRATIONS: readonly string[] = [
     UNIQUE (kind, period_key, version)
   );
   `,
+  `
+  CREATE TABLE work_material_original (
+    material_id INTEGER PRIMARY KEY REFERENCES work_material(id) ON DELETE CASCADE,
+    content BLOB NOT NULL
+  );
+  `,
 ]
 
 export interface Company {
@@ -399,15 +405,6 @@ export class BookStore {
       artifact.fileName, content, artifact.createdAt)
   }
 
-  reportPendingMatter(periodKey: string): { id: number; title: string; missing: string[] } | undefined {
-    const row = this.db.prepare(`
-      SELECT id, title, missing_json AS missingJson FROM work_matter
-      WHERE period = ? AND voucher_no IS NULL AND json_array_length(missing_json) > 0
-      ORDER BY id ASC LIMIT 1
-    `).get(periodKey) as { id: number; title: string; missingJson: string } | undefined
-    if (row) return { id: row.id, title: row.title, missing: JSON.parse(row.missingJson) as string[] }
-  }
-
   createCompany(company: Company): void {
     this.db
       .prepare('INSERT INTO company (id, name, tax_id, accounting_start_month, is_sample) VALUES (1, ?, ?, ?, ?)')
@@ -426,6 +423,7 @@ export class BookStore {
       'tool_receipt',
       'work_event',
       'work_matter',
+      'work_material_original',
       'work_material',
       'report_artifact',
       'opening_balance',
@@ -449,10 +447,10 @@ export class BookStore {
     ).run(operation, json(request), json(result), now.toISOString()).lastInsertRowid)
   }
 
-  workEvents(beforeId?: number, limit = 20): WorkEvent[] {
+  workEvents(beforeId?: number, limit = 20, operation?: string): WorkEvent[] {
     const rows = this.db.prepare(
-      'SELECT id, operation, request_json, result_json, created_at FROM work_event WHERE id < ? ORDER BY id DESC LIMIT ?',
-    ).all(beforeId ?? Number.MAX_SAFE_INTEGER, limit) as {
+      "SELECT id, operation, request_json, result_json, created_at FROM work_event WHERE id < ? AND ((? IS NULL AND operation NOT LIKE 'local-work:%') OR operation = ?) ORDER BY id DESC LIMIT ?",
+    ).all(beforeId ?? Number.MAX_SAFE_INTEGER, operation ?? null, operation ?? null, limit) as {
       id: number; operation: string; request_json: string; result_json: string; created_at: string
     }[]
     return rows.map(row => ({
@@ -461,8 +459,26 @@ export class BookStore {
     }))
   }
 
+  workEventsByOperation(operation: string): WorkEvent[] {
+    return this.workEvents(undefined, Number.MAX_SAFE_INTEGER, operation)
+  }
+
   workMaterial(id: number): WorkMaterial | undefined {
     return this.db.prepare(`SELECT ${MATERIAL_COLUMNS} FROM work_material WHERE id = ?`).get(id) as unknown as WorkMaterial | undefined
+  }
+
+  hasWorkMaterialOriginal(id: number): boolean {
+    return this.db.prepare('SELECT 1 FROM work_material_original WHERE material_id = ?').get(id) !== undefined
+  }
+
+  workMaterialOriginal(id: number): Uint8Array | undefined {
+    const row = this.db.prepare('SELECT content FROM work_material_original WHERE material_id = ?')
+      .get(id) as { content: Uint8Array } | undefined
+    return row?.content
+  }
+
+  saveWorkMaterialOriginal(id: number, content: Uint8Array): void {
+    this.db.prepare('INSERT OR IGNORE INTO work_material_original (material_id, content) VALUES (?, ?)').run(id, content)
   }
 
   recentWorkMaterials(): WorkMaterial[] {
@@ -486,6 +502,15 @@ export class BookStore {
     return (this.db.prepare(`
       SELECT ${MATTER_COLUMNS} FROM work_matter WHERE voucher_no IS NULL ORDER BY updated_at DESC, id DESC LIMIT 20
     `).all() as unknown as WorkMatterRow[]).map(matterFromRow)
+  }
+
+  reportPendingMatter(periodKey: string): WorkMatter | undefined {
+    const row = this.db.prepare(`
+      SELECT ${MATTER_COLUMNS} FROM work_matter
+      WHERE period = ? AND voucher_no IS NULL AND json_array_length(missing_json) > 0
+      ORDER BY id ASC LIMIT 1
+    `).get(periodKey) as unknown as WorkMatterRow | undefined
+    return row && matterFromRow(row)
   }
 
   createWorkMatter(title: string, period: string | null, missing: readonly string[]): WorkMatter {
