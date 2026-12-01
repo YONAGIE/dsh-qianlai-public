@@ -78,7 +78,7 @@ const datePickerStyles = [
   '.qianlai-date-picker .ql-date-grid { display: grid; gap: 3px; text-align: center; }',
   '.qianlai-date-picker .ql-date-grid button { min-width: 0; padding-inline: 2px; font-variant-numeric: tabular-nums; }',
   '.qianlai-date-picker .ql-date-week { font-size: 11px; margin-bottom: 3px; }',
-  '.qianlai-date-picker .ql-date-footer { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--ql-border); }',
+  '.qianlai-date-picker .ql-date-footer { justify-content: flex-end; margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--ql-border); }',
   '.qianlai-date-picker .ql-date-footer button { color: var(--ql-accent); }',
 ].join('\n')
 
@@ -344,7 +344,6 @@ export function createOnboardingDateInput({ jsx, useState, useRef, useEffect }, 
             }),
           ] : jsx('p', { children: '请先核对成立日期和旧账月份。' }),
           jsx('div', { className: 'ql-date-bar ql-date-footer', children: [
-            action('清空', () => apply(''), { disabled: !value }),
             action(isDay ? '今天' : '本月', () => apply(todayValue), { disabled: todayValue < min || todayValue > max }),
           ] }),
         ],
