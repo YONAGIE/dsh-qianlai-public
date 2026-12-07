@@ -7,6 +7,22 @@ function parseTriageJson(value) {
   try { return JSON.parse(value) } catch { return null }
 }
 
+/**
+ * 兼容 DSH `renderUpload` 返回的多段 `tool/result`（`[text, image, ...]`）：
+ * 公共 `toolResultText` 仅接受单段纯文本，PDF/图片读取结果含附图会被误过滤，这里直接取首个文本块。
+ */
+function extractUploadToolText(event, fallback) {
+  const fromFallback = typeof fallback === 'function' ? fallback(event) : null
+  if (typeof fromFallback === 'string' && fromFallback.length > 0) return fromFallback
+  const message = event?.data?.message
+  const content = message?.content
+  if (event?.surfaceOp !== 'append' || message?.isError || message?.source?.kind !== 'tool' || !Array.isArray(content)) {
+    return null
+  }
+  const part = content.find(item => item?.type === 'text' && typeof item.text === 'string')
+  return part ? part.text : null
+}
+
 export function batchTriageDefinition(toolResultText) {
   const turn = (event, role = 'update') => Number.isSafeInteger(event.data?.turn)
     ? { id: String(event.data.turn), role } : null
@@ -39,7 +55,7 @@ export function batchTriageDefinition(toolResultText) {
       }
       const callId = event.data?.message?.source?.callId ?? event.data?.message?.toolCallId
       if (typeof callId !== 'string' || !Object.hasOwn(state.calls, callId)) return state
-      const rawText = toolResultText(event)
+      const rawText = extractUploadToolText(event, toolResultText)
       const parsed = parseTriageJson(rawText)
       const triage = parsed?.triage
       if (!parsed?.accepted || !triage || typeof triage.fileName !== 'string' || typeof triage.categoryLabel !== 'string') {
