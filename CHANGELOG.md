@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add a read-only `qianlai/workbench` RPC aggregating active periods, profile-tailored progress steps, isolated bank account balances, report versions with staleness detection, tax status, and archived materials; improve `currentWork` priority so non-overdue deadlines do not hide missing-material matters, stale financial reports, pending payroll from prior open months, or tax re-reviews.
+
 - Support splitting a single batch bank payroll outflow across employees (both per-employee allocation and `payment-batch`), and automatically suggest matching imported bank outflows when payroll or social-insurance records arrive after bank statements.
 
 - Extract tax filing cycles from uploaded tax registration documents into the company profile, align monthly/quarterly VAT deadlines with registered cycles, and silence duplicate deadline reminders once a filing receipt is recorded for that period.

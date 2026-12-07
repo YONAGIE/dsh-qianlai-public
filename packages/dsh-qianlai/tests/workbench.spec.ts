@@ -1,0 +1,245 @@
+import { afterEach, describe, expect, it } from 'vitest'
+
+import { setOpeningBalances } from '../src/book.js'
+import { CompanyOnboarding } from '../src/company-onboarding.js'
+import { currentWork } from '../src/current-work.js'
+import { recordEntry } from '../src/entries.js'
+import { checkInvoice } from '../src/invoices.js'
+import { loadPack } from '../src/pack.js'
+import { generateReport, previewReport } from '../src/report-export.js'
+import { importStatement } from '../src/statements.js'
+import { BookStore } from '../src/store.js'
+import type { RpcConnection } from '../src/wechat/control.js'
+import { registerWorkbench } from '../src/workbench-rpc.js'
+import { readWorkbench } from '../src/workbench.js'
+
+const pack = loadPack()
+const NOW = new Date('2026-12-04T02:00:00Z')
+const stores: BookStore[] = []
+afterEach(() => { for (const store of stores.splice(0)) store.close() })
+
+const baseEnterprise = {
+  companyName: '合成工作台咨询有限公司',
+  taxId: '91330106MA2K880004',
+  establishedOn: '2025-01-08',
+  province: '浙江省',
+  city: '杭州市',
+  taxpayerIdentity: 'small-scale',
+  taxStatus: '正常',
+  taxAuthority: '国家税务总局合成区税务局',
+  incomeMethod: '查账征收',
+  accountingSystem: '小企业会计准则',
+  business: ['none'],
+  bankStatus: 'none',
+  accounts: [],
+}
+
+function onboarded(opts: {
+  startMonth?: string
+  history?: 'previous' | 'new'
+  lastMonth?: string
+  payroll?: 'scheduled' | 'none'
+  payday?: number
+  social?: 'all' | 'none'
+} = {}) {
+  const store = new BookStore(':memory:')
+  stores.push(store)
+  const wizard = new CompanyOnboarding(store, () => NOW)
+  const s1 = wizard.save(1, 0, baseEnterprise)
+  if (!s1.accepted) throw Error(s1.message)
+  const s2 = wizard.save(2, s1.revision, {
+    history: opts.history ?? 'new',
+    lastMonth: opts.lastMonth ?? '',
+    startMonth: opts.startMonth ?? '2026-11',
+  })
+  if (!s2.accepted) throw Error(s2.message)
+  const s3 = wizard.save(3, s2.revision, {
+    payroll: opts.payroll ?? 'scheduled',
+    ...(opts.payroll === 'none' ? {} : { payday: opts.payday ?? 10 }),
+    social: opts.social ?? 'all',
+  })
+  if (!s3.accepted) throw Error(s3.message)
+  const done = wizard.confirm(s3.revision, false)
+  if (!done.accepted) throw Error(done.message)
+  return store
+}
+
+describe('C-4 currentWork 优先级与 qianlai/workbench 统一聚合', () => {
+  it('L2 一人初创：隐藏工资/社保项、标注个人垫付不扣银行户且无英文枚举', () => {
+    const store = onboarded({ payroll: 'none', social: 'none' })
+    setOpeningBalances(store, pack, [], NOW)
+    checkInvoice(store, {
+      invoiceNumber: '26332000002611880001',
+      issueDate: '2026-11-18',
+      buyerName: baseEnterprise.companyName,
+      buyerTaxId: baseEnterprise.taxId,
+      sellerName: '合成办公商贸有限公司',
+      amountExclTax: '1485.15',
+      taxRate: '1%',
+      taxAmount: '14.85',
+      totalInclTax: '1500.00',
+    }, NOW)
+    recordEntry(store, pack, {
+      date: '2026-11-18',
+      summary: '老板个人垫付办公采购',
+      eventKind: 'office_supply',
+      facts: { 'settlement.method': 'personal_card' },
+      amounts: { invoice_total: '1500.00' },
+      invoiceNumber: '26332000002611880001',
+    }, NOW)
+
+    const wb = readWorkbench(store, pack, NOW)
+    expect(wb.ready).toBe(true)
+    expect(wb.activePeriod).toBe('2026-11')
+    expect(wb.company?.hasPayroll).toBe(false)
+    expect(wb.company?.hasSocial).toBe(false)
+    expect(wb.subpages.progress.items.some(i => i.id === 'payroll' || i.id === 'social')).toBe(false)
+    expect(wb.subpages.progress.hiddenNotes.length).toBeGreaterThanOrEqual(2)
+    expect(wb.subpages.funds.personalAdvanceNote).toContain('个人垫付')
+    expect(wb.menu).toHaveLength(4)
+    expect(JSON.stringify(wb)).not.toContain('receipt')
+  })
+
+  it('L3 断档多月：列出 2026-10 / 2026-11 账期并支持按 periodKey 切换', () => {
+    const store = onboarded({ history: 'previous', lastMonth: '2026-09', startMonth: '2026-10' })
+    setOpeningBalances(store, pack, [], NOW)
+    const oct = readWorkbench(store, pack, NOW, '2026-10')
+    expect(oct.periods.map(p => p.periodKey)).toEqual(expect.arrayContaining(['2026-10', '2026-11', '2026-12']))
+    expect(oct.activePeriod).toBe('2026-10')
+    expect(oct.pill.text).toContain('10月账')
+  })
+
+  it('L5 出表后补漏票：currentWork 与工作台均识别 V1 过期需重算 V2（不被未逾期月结提醒吞掉）', () => {
+    const store = onboarded({ payroll: 'none', social: 'none' })
+    setOpeningBalances(store, pack, [], NOW)
+    for (const item of pack.payload.closingItems) {
+      for (const cond of item.requiredWhen) store.setCompanyFact(cond.factKey, 'no')
+    }
+    expect(checkInvoice(store, {
+      invoiceNumber: '26332000002611880002',
+      issueDate: '2026-11-05',
+      buyerName: baseEnterprise.companyName,
+      buyerTaxId: baseEnterprise.taxId,
+      sellerName: '合成办公商贸有限公司',
+      amountExclTax: '1188.12',
+      taxRate: '1%',
+      taxAmount: '11.88',
+      totalInclTax: '1200.00',
+    }, NOW)).toMatchObject({ accepted: true })
+    expect(recordEntry(store, pack, {
+      date: '2026-11-05',
+      summary: '办公耗材采购',
+      eventKind: 'office_supply',
+      facts: { 'settlement.method': 'personal_card' },
+      amounts: { invoice_total: '1200.00' },
+      invoiceNumber: '26332000002611880002',
+      evidenceRoles: ['receipt'],
+    }, NOW)).toMatchObject({ accepted: true })
+    const p1 = previewReport(store, pack, '2026-11', 'financial', NOW)
+    if (!p1.accepted) throw Error(p1.message)
+    const g1 = generateReport(store, pack, '2026-11', 'financial', p1.fingerprint, NOW)
+    if (!g1.accepted) throw Error(g1.message)
+
+    // 补录漏票
+    expect(checkInvoice(store, {
+      invoiceNumber: '26332000002611880003',
+      issueDate: '2026-11-26',
+      buyerName: baseEnterprise.companyName,
+      buyerTaxId: baseEnterprise.taxId,
+      sellerName: '合成差旅有限公司',
+      amountExclTax: '1782.18',
+      taxRate: '1%',
+      taxAmount: '17.82',
+      totalInclTax: '1800.00',
+    }, NOW)).toMatchObject({ accepted: true })
+    expect(recordEntry(store, pack, {
+      date: '2026-11-26',
+      summary: '补录差旅费用',
+      eventKind: 'travel',
+      facts: { 'settlement.method': 'personal_card' },
+      amounts: { invoice_total: '1800.00' },
+      invoiceNumber: '26332000002611880003',
+      evidenceRoles: ['receipt'],
+    }, NOW)).toMatchObject({ accepted: true })
+
+    // 2026-12-04 距离 11 月结账截止（12-05）剩 1 天未逾期，应优先暴露 V1 报表过期！
+    const cw = currentWork(store, pack, NOW)
+    expect(cw.nextAction).toMatchObject({ kind: 'report-stale', period: '2026-11', version: 1, nextVersion: 2 })
+
+    const wb = readWorkbench(store, pack, NOW, '2026-11')
+    expect(wb.subpages.reports.stale).toBe(true)
+    expect(wb.subpages.reports.financialVersions[0]).toMatchObject({ version: 1, stale: true })
+    expect(wb.dock.kind).toBe('report-stale')
+    expect(wb.menu.find(m => m.key === 'reports')?.tone).toBe('attention')
+  })
+
+  it('L6 多银行卡隔离 + 缺合同待办不被未逾期截止吞掉 + qianlai/workbench RPC 鉴权与下载', async () => {
+    const store = onboarded()
+    setOpeningBalances(store, pack, [
+      { subjectCode: '1002', side: 'debit', amount: '60000.00' },
+      { subjectCode: '4001', side: 'credit', amount: '60000.00' },
+    ], NOW)
+    importStatement(store, {
+      accountRef: '合成工行 尾号 6789',
+      periodStart: '2026-11-01',
+      periodEnd: '2026-11-30',
+      printedOpeningBalance: '50000.00',
+      printedClosingBalance: '56380.00',
+      rows: [{ rowNumber: 1, occurredAt: '2026-11-06', direction: '收入', amount: '6380.00', balanceAfter: '56380.00', counterpartyName: '合成客户甲' }],
+    }, NOW)
+    importStatement(store, {
+      accountRef: '合成招行 尾号 8890',
+      periodStart: '2026-11-01',
+      periodEnd: '2026-11-30',
+      printedOpeningBalance: '10000.00',
+      printedClosingBalance: '18000.00',
+      rows: [{ rowNumber: 1, occurredAt: '2026-11-19', direction: '收入', amount: '8000.00', balanceAfter: '18000.00', counterpartyName: '合成客户乙' }],
+    }, NOW)
+    store.createWorkMatter('合成客户乙 8000 元咨询款', '2026-11', ['正式合同及交付确认单'])
+
+    // currentWork 在未逾期窗口优先浮出缺合同待办
+    const cw = currentWork(store, pack, NOW)
+    expect(cw.nextAction).toMatchObject({ kind: 'material', message: expect.stringContaining('正式合同及交付确认单') })
+
+    // 通过 RPC 请求验证鉴权与聚合结果
+    let handler!: Parameters<RpcConnection['fetch']['register']>[0]['fetch']
+    const connection: RpcConnection = { fetch: { register(route) { handler = route.fetch; return async () => {} } } }
+    const sessions = {
+      async inspect(id: string) {
+        return { meta: { agentPreset: id === 'zhangjie-desktop' ? 'moneycome-zhangjie' : 'default' }, events: [] }
+      },
+    }
+    registerWorkbench(connection, store, pack, sessions, () => NOW)
+    const call = async (payload: Record<string, unknown>) => {
+      const res = await handler(new Request('http://localhost/api/qianlai/workbench', {
+        method: 'POST',
+        body: JSON.stringify({ type: 'client-request', method: 'qianlai/workbench', rpcId: 'wb-1', payload }),
+      }))
+      return (await res.json()).result.value
+    }
+
+    // 非张姐会话或微信会话被拒绝
+    expect(await call({ sessionId: 'other-session' })).toMatchObject({ accepted: false, code: 'WORKBENCH_SESSION_INVALID' })
+    expect(await call({ sessionId: 'wechat:wx-1' })).toMatchObject({ accepted: false, code: 'WORKBENCH_SESSION_INVALID' })
+
+    const snap = await call({ sessionId: 'zhangjie-desktop', periodKey: '2026-11' })
+    expect(snap).toMatchObject({ accepted: true, ready: true, activePeriod: '2026-11' })
+    expect(snap.subpages.funds.totalBalance).toBe('74380.00')
+    expect(snap.subpages.funds.accounts).toEqual(expect.arrayContaining([
+      expect.objectContaining({ accountRef: '合成工行 尾号 6789', balance: '56380.00' }),
+      expect.objectContaining({ accountRef: '合成招行 尾号 8890', balance: '18000.00' }),
+    ]))
+    expect(snap.subpages.progress.exceptions[0]).toMatchObject({ kind: 'material', title: '合成客户乙 8000 元咨询款' })
+  })
+
+  it('跨月扫描未结工资草稿（2026-12-04 查出 2026-11 待核对工资且不泄露员工隐私）', () => {
+    const store = onboarded()
+    setOpeningBalances(store, pack, [], NOW)
+    store.recordWork('local-work:payroll-draft', { periodKey: '2026-11' }, {
+      rows: [{ employeeId: 'secret-emp', name: '合成保密员工', net: '5970.00' }],
+    }, NOW)
+    const cw = currentWork(store, pack, NOW)
+    expect(cw.nextAction).toMatchObject({ kind: 'payroll', period: '2026-11' })
+    expect(JSON.stringify(cw)).not.toMatch(/合成保密员工|5970|secret-emp/)
+  })
+})
