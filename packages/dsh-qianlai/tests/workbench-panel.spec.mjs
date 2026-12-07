@@ -1,0 +1,235 @@
+import { describe, expect, it, vi } from 'vitest'
+
+import { createWorkbenchPanelComponents, workbenchTabLabel } from '../client/workbench-panel.src.js'
+
+const sampleSnapshot = {
+  accepted: true,
+  ready: true,
+  activePeriod: '2026-11',
+  company: {
+    name: '合成科技有限公司',
+    taxpayerType: '小规模纳税人',
+    onboardingSummary: [
+      { label: '企业名称', value: '合成科技有限公司' },
+      { label: '银行账户', value: '合成银行（尾号 4321）' },
+      { label: '工资安排', value: '暂时不发工资' },
+    ],
+  },
+  periods: [
+    { periodKey: '2026-11', label: '2026年11月', closed: false },
+    { periodKey: '2026-10', label: '2026年10月', closed: true },
+  ],
+  pill: { text: '11月账 · 待处理 1 项', tone: 'attention' },
+  hero: {
+    badge: '待补件 1 项',
+    headline: '11 月还差 1 份合同即可出齐报表',
+    detail: '对公流水和进销项发票已自动归档，补齐合同原件后可直接重算新版报表。',
+    percent: 75,
+    completedSteps: 3,
+    totalSteps: 4,
+    ctaLabel: '去上传合同原件',
+    ctaIntent: 'pick-files',
+  },
+  menu: [
+    { key: 'progress', title: '本月进度与核对', subtitle: '3/4 项完成 · 1 项待补件', badge: '1 项待办', tone: 'attention' },
+    { key: 'funds', title: '资金与银行户', subtitle: '2 个银行户合计 ¥85,000.00', badge: '已核齐', tone: 'done' },
+    { key: 'reports', title: '报表与报税成果', subtitle: 'V1 已过期，可重算新版', badge: '待重算', tone: 'attention' },
+    { key: 'archive', title: '原件档案夹', subtitle: '已归档 4 份原件', badge: '4 份', tone: 'neutral' },
+  ],
+  subpages: {
+    progress: {
+      exceptions: [
+        {
+          id: 'mat-1',
+          title: '合成客户 8000 元咨询款缺合同',
+          detail: '需补充正式合同或交付确认单原件。',
+          actionLabel: '补传合同',
+          intent: 'pick-files',
+        },
+      ],
+      items: [
+        { id: 'bank', title: '银行对账单', status: 'done', statusText: '已核齐', detail: '2 个对公户均已核对完成。' },
+        { id: 'docs', title: '发票与合同原件', status: 'attention', statusText: '缺 1 份', detail: '还缺 1 份咨询合同原件。', prompt: '查看 2026-11 待补材料明细' },
+      ],
+      hiddenNotes: ['当前企业暂不发工资、不交社保，已自动隐藏工资表与个税/社保代办项。'],
+    },
+    funds: {
+      totalBalance: '85,000.00',
+      personalAdvanceNote: '个人垫付报销单独记在往来，不扣减对公银行余额。',
+      accounts: [
+        { accountRef: '合成基本户（尾号 4321）', balance: '60,000.00', openingBalance: '50,000.00', coveredFrom: '2026-11-01', coveredTo: '2026-11-30', unexplainedCount: 0 },
+        { accountRef: '合成一般户（尾号 8765）', balance: '25,000.00', openingBalance: '25,000.00', coveredFrom: '2026-11-01', coveredTo: '2026-11-30', unexplainedCount: 0 },
+      ],
+      recentLines: [
+        { id: 11, date: '2026-11-18', accountRef: '合成基本户（尾号 4321）', counterparty: '合成客户甲', description: '服务费', amount: '+10,000.00', voucherNo: '记-001' },
+      ],
+    },
+    reports: {
+      periodKey: '2026-11',
+      stale: true,
+      staleReason: '补录了一张 11 月漏票，建议重算生成新版报表。',
+      profitSummary: { revenue: '10,000.00', expense: '2,000.00', profit: '8,000.00' },
+      financialVersions: [
+        { id: 'rep-2', version: 2, fileName: '2026-11-财务报表-V2.xlsx', latest: true, stale: false },
+        { id: 'rep-1', version: 1, fileName: '2026-11-财务报表-V1.xlsx', latest: false, stale: true },
+      ],
+      ledgerVersions: [
+        { id: 'led-1', version: 1, fileName: '2026-11-记账明细-V1.xlsx', latest: true },
+      ],
+      taxItems: [
+        { title: '增值税及附加', period: '2026-Q3', status: 'filed', statusText: '已记录申报回执', dueDate: '2026-10-15', note: '已留存回执，不再重复催报。' },
+      ],
+    },
+    archive: {
+      count: 4,
+      files: [
+        { id: 101, name: '2026-11-合成银行流水.pdf', category: '银行对账单', period: '2026-11', status: '已读取归档' },
+      ],
+    },
+  },
+}
+
+function renderTree(node) {
+  if (Array.isArray(node)) return node.map(renderTree)
+  if (!node || typeof node !== 'object') return node
+  if (typeof node.type === 'function') return renderTree(node.type(node.props || {}))
+  return { ...node, props: node.props ? { ...node.props, children: renderTree(node.props.children) } : {} }
+}
+
+function collectButtons(node, list = []) {
+  if (Array.isArray(node)) for (const item of node) collectButtons(item, list)
+  else if (node && typeof node === 'object') {
+    if (node.type === 'button') list.push(node)
+    collectButtons(node.props?.children, list)
+  }
+  return list
+}
+
+function collectText(node) {
+  if (Array.isArray(node)) return node.map(collectText).join(' ')
+  if (node && typeof node === 'object') return collectText(node.props?.children)
+  return String(node ?? '')
+}
+
+describe('C-8 右侧栏「张姐工作台」极简首页与二级子页轻跳转', () => {
+  it('workbenchTabLabel 在建档前显示企业建档，建档后随首页/子页动态切换标题', () => {
+    expect(workbenchTabLabel(null)).toBe('企业建档')
+    expect(workbenchTabLabel({ snapshot: { ready: false }, subpage: 'home' })).toBe('企业建档')
+    expect(workbenchTabLabel({ snapshot: sampleSnapshot, subpage: 'home' })).toBe('张姐工作台')
+    expect(workbenchTabLabel({ snapshot: sampleSnapshot, subpage: 'progress' })).toBe('张姐工作台 · 本月进度与核对')
+    expect(workbenchTabLabel({ snapshot: sampleSnapshot, subpage: 'funds' })).toBe('张姐工作台 · 资金与银行户')
+    expect(workbenchTabLabel({ snapshot: sampleSnapshot, subpage: 'reports' })).toBe('张姐工作台 · 报表与报税成果')
+    expect(workbenchTabLabel({ snapshot: sampleSnapshot, subpage: 'archive' })).toBe('张姐工作台 · 原件档案夹')
+    expect(workbenchTabLabel({ snapshot: sampleSnapshot, subpage: 'profile' })).toBe('张姐工作台 · 企业档案')
+  })
+
+  it('首页仅保留账期切换、1 张焦点结论卡与 4 行轻跳转入口，且 5 个子页均支持无刷新返回首页', async () => {
+    const refresh = vi.fn(async () => sampleSnapshot)
+    const setSubpage = vi.fn()
+    const runAction = vi.fn()
+    const downloadReport = vi.fn(async () => ({
+      accepted: true,
+      fileName: '2026-11-财务报表-V2.xlsx',
+      base64: Buffer.from('fake-xlsx').toString('base64'),
+    }))
+    const workbenchClient = { refresh, setSubpage, runAction, downloadReport }
+    const jsx = (type, props, key) => ({ type, props, key })
+    const useState = initial => [initial, vi.fn()]
+    const { ZhangjieWorkbenchPanel } = createWorkbenchPanelComponents({ jsx, useState, workbenchClient })
+
+    // 1. 首页：账期切换 + 企业档案入口 + 1 张焦点结论卡 + 4 行轻跳转目录
+    const homeTree = renderTree(ZhangjieWorkbenchPanel({
+      sessionId: 'sess-1',
+      state: { snapshot: sampleSnapshot, subpage: 'home', loading: false },
+    }))
+    const homeText = collectText(homeTree)
+    expect(homeText).toContain('合成科技有限公司')
+    expect(homeText).toContain('11 月还差 1 份合同即可出齐报表')
+    const homeButtons = collectButtons(homeTree)
+    const navKeys = homeButtons.map(b => b.props['data-qianlai-nav']).filter(Boolean)
+    expect(navKeys).toEqual(['profile', 'progress', 'funds', 'reports', 'archive'])
+
+    // 切换账期触发 refresh
+    const octBtn = homeButtons.find(b => b.props['data-qianlai-period'] === '2026-10')
+    octBtn.props.onClick()
+    expect(refresh).toHaveBeenCalledWith('sess-1', '2026-10')
+
+    // 点击目录行跳至对应子页
+    homeButtons.find(b => b.props['data-qianlai-nav'] === 'funds').props.onClick()
+    expect(setSubpage).toHaveBeenCalledWith('sess-1', 'funds')
+
+    // 点击焦点结论卡主按钮
+    homeButtons.find(b => b.props.children === '去上传合同原件').props.onClick()
+    expect(runAction).toHaveBeenCalledWith('sess-1', expect.objectContaining({ intent: 'pick-files' }))
+
+    // 2. 进度子页：例外卡 + L2 自动免办说明 + 返回工作台
+    const progressTree = renderTree(ZhangjieWorkbenchPanel({
+      sessionId: 'sess-1',
+      state: { snapshot: sampleSnapshot, subpage: 'progress', loading: false },
+    }))
+    const progressText = collectText(progressTree)
+    expect(progressText).toContain('合成客户 8000 元咨询款缺合同')
+    expect(progressText).toContain('已自动隐藏工资表与个税/社保代办项')
+    collectButtons(progressTree).find(b => b.props['data-qianlai-back-home']).props.onClick()
+    expect(setSubpage).toHaveBeenCalledWith('sess-1', 'home')
+
+    // 3. 资金子页：多账户独立余额 + 个人垫付不扣银行户说明
+    const fundsTree = renderTree(ZhangjieWorkbenchPanel({
+      sessionId: 'sess-1',
+      state: { snapshot: sampleSnapshot, subpage: 'funds', loading: false },
+    }))
+    const fundsText = collectText(fundsTree)
+    expect(fundsText).toContain('¥85,000.00')
+    expect(fundsText).toContain('合成基本户（尾号 4321）')
+    expect(fundsText).toContain('合成一般户（尾号 8765）')
+    expect(fundsText).toContain('不扣减对公银行余额')
+
+    // 4. 报表与报税子页：过期重算提示 + 版本下载调用 downloadReport + 已报回执状态
+    const click = vi.fn()
+    const remove = vi.fn()
+    const revokeObjectURL = vi.fn()
+    const origWindow = globalThis.window
+    globalThis.window = {
+      atob: str => Buffer.from(str, 'base64').toString('binary'),
+      Blob: class { constructor(parts) { this.parts = parts } },
+      URL: { createObjectURL: () => 'blob:mock', revokeObjectURL },
+      document: {
+        createElement: () => ({ click, remove }),
+        body: { append: vi.fn() },
+      },
+      setTimeout: fn => { fn(); return 1 },
+    }
+    try {
+      const reportsTree = renderTree(ZhangjieWorkbenchPanel({
+        sessionId: 'sess-1',
+        state: { snapshot: sampleSnapshot, subpage: 'reports', loading: false },
+      }))
+      const reportsText = collectText(reportsTree)
+      expect(reportsText).toContain('补录了一张 11 月漏票')
+      expect(reportsText).toContain('2026-11-财务报表-V2.xlsx')
+      expect(reportsText).toContain('已记录申报回执')
+      const dlBtn = collectButtons(reportsTree).find(b => b.props.children === '下载 V2')
+      await dlBtn.props.onClick()
+      expect(downloadReport).toHaveBeenCalledWith('sess-1', { id: 'rep-2', kind: 'financial', periodKey: '2026-11' })
+      expect(click).toHaveBeenCalledTimes(1)
+    } finally {
+      globalThis.window = origWindow
+    }
+
+    // 5. 原件档案夹与企业档案只读子页
+    const archiveTree = renderTree(ZhangjieWorkbenchPanel({
+      sessionId: 'sess-1',
+      state: { snapshot: sampleSnapshot, subpage: 'archive', loading: false },
+    }))
+    expect(collectText(archiveTree)).toContain('2026-11-合成银行流水.pdf')
+    collectButtons(archiveTree).find(b => b.props.children === '上传新材料').props.onClick()
+    expect(runAction).toHaveBeenCalledWith('sess-1', { label: '上传新材料', intent: 'pick-files' })
+
+    const profileTree = renderTree(ZhangjieWorkbenchPanel({
+      sessionId: 'sess-1',
+      state: { snapshot: sampleSnapshot, subpage: 'profile', loading: false },
+    }))
+    expect(collectText(profileTree)).toContain('合成银行（尾号 4321）')
+    expect(collectText(profileTree)).toContain('无需重新建档')
+  })
+})
