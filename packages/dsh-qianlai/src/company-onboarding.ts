@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 
 import { openBook } from './book.js'
 import { confirmHistoricalHandoff, readHistoricalHandoff } from './historical-handoff.js'
+import { normalizeTaxObligations } from './onboarding-document.js'
 import { accountingSystemChoices, availableFields, fieldPatch, incomeMethodChoices, missingTaxFields, onboardingFields, profileAccountFields, profilePayrollField, taxFields, taxStatusChoices, type FormField } from './onboarding-fields.js'
 import { isCalendarDate, PERIOD_KEY, previousPeriod, refuse, todayInChina, type Refusal } from './period.js'
 import type { BookStore } from './store.js'
@@ -60,6 +61,7 @@ interface Enterprise {
   bankStatus: BankStatus | ''
   accounts: Account[]
   officialTax?: OfficialTax
+  taxObligations?: TaxProfile['obligations']
 }
 
 interface Accounting {
@@ -269,6 +271,11 @@ function parseEnterprise(input: unknown, previous?: Enterprise): Enterprise {
   const bankStatus = select(data.bankStatus, ['provided', 'none', 'pending'], '账户情况')
   const taxStatus = officialTax?.taxStatus || select(data.taxStatus, Object.keys(taxStatusChoices), '纳税人状态')
   const accountSystem = officialTax?.accountingSystem || select(data.accountingSystem, Object.keys(accountingSystemChoices), '会计制度')
+  const sameEntity = previous && (!TAX_ID.test(previous.taxId) || !taxId || previous.taxId === taxId)
+  const suppliedObligations = Object.hasOwn(data, 'taxObligations') ? normalizeTaxObligations(data.taxObligations) : undefined
+  const taxObligations = suppliedObligations !== undefined
+    ? (suppliedObligations.length ? suppliedObligations : undefined)
+    : (sameEntity ? previous.taxObligations : undefined)
   return {
     companyName, taxId, province, city,
     establishedOn: text(data.establishedOn, '成立日期', 10),
@@ -286,6 +293,7 @@ function parseEnterprise(input: unknown, previous?: Enterprise): Enterprise {
     accounts: bankStatus === 'none' ? [] : parseAccounts(data.accounts,
       previous && (!TAX_ID.test(previous.taxId) || previous.taxId === taxId) ? previous.accounts : []),
     ...(officialTax ? { officialTax } : {}),
+    ...(taxObligations?.length ? { taxObligations } : {}),
   }
 }
 
@@ -490,6 +498,35 @@ export function effectiveCompanyFacts(store: BookStore): Record<string, string> 
     derived['entity.sells_goods'] = 'no'
   }
   return { ...derived, ...explicit }
+}
+
+/** 读取当前已完成建档企业的税（费）种认定周期：优先官方扫码结果，其次手动上传税务登记资料。 */
+export function registeredTaxObligations(store: BookStore) {
+  const company = store.company()
+  const record = store.companyOnboarding()
+  if (!record?.completedAt || !record.enterprise || !company || company.isSample ||
+    record.enterprise.taxId !== company.taxId?.toUpperCase()) return []
+  return record.enterprise.officialTax?.obligations?.length
+    ? record.enterprise.officialTax.obligations
+    : (record.enterprise.taxObligations ?? [])
+}
+
+/**
+ * 将手动上传《税务登记信息表》或已核对的税费种认定周期写入企业建档资料。
+ * 不伪造官方扫码 `officialTax`，草稿阶段调用时不递增 revision 以免打断当前交互卡。
+ */
+export function recordTaxObligations(store: BookStore, obligations: unknown) {
+  const normalized = normalizeTaxObligations(obligations)
+  if (!normalized.length) return refuse('TAX_OBLIGATIONS_EMPTY', '未识别到可保存的税种申报周期。')
+  return store.transaction(() => {
+    const saved = store.companyOnboarding()
+    if (!saved) return refuse('ONBOARDING_MISSING', '请先开始企业建档或建立账本。')
+    const enterprise = saved.enterprise ?? parseEnterprise({})
+    enterprise.taxObligations = normalized
+    saved.enterprise = enterprise
+    store.saveCompanyOnboarding(saved)
+    return { accepted: true as const, obligations: normalized }
+  })
 }
 
 export class CompanyOnboarding {
@@ -1573,6 +1610,10 @@ export class CompanyOnboarding {
       this.store.saveCompanyOnboarding(record)
       return this.view(record)
     })
+  }
+
+  saveTaxObligations(obligations: unknown) {
+    return recordTaxObligations(this.store, obligations)
   }
 
   confirm(revision: number, replaceSampleBook: boolean): OnboardingView | Refusal {
