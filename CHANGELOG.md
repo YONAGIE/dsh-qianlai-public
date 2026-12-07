@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Switch the right-hand sidebar seamlessly from company onboarding to the focused Zhangjie Workbench (`张姐工作台`) once setup is complete, with dynamic tab titles via `sidebar.right.pane.tab.title`, a minimal homepage (period switcher, one status hero card, and four drill-down rows), and five dedicated sub-pages (`progress`, `funds`, `reports` with versioned XLSX downloads, `archive`, and read-only `profile`).
+
 - Add a collapsed batch-triage receipt strip and single focused exception follow-up card in `conversation.chat.node` for multi-file uploads, with one-click file picking and direct jumps into the matching workbench sub-pages.
 
 - Mount a compact monthly workbench pill in the Zhangjie conversation header and a single-row next-step action bar in `conversation.input.dock` once company setup is complete, backed by `qianlai/workbench` with zero interference during onboarding.
