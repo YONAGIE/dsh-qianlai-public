@@ -6,6 +6,7 @@ import {
   type LedgerPosting,
 } from '@moneycome/fintax-core'
 
+import { effectiveCompanyFacts } from './company-onboarding.js'
 import { packParameter, postingGuide } from './entries.js'
 import type { LoadedPack } from './pack.js'
 import { monthRange, PERIOD_KEY, previousPeriod, refuse, todayInChina } from './period.js'
@@ -22,12 +23,17 @@ const CHECK_NAMES: Record<ClosingCheckId, string> = {
   previous_period_locked: '上个月已经结账',
 }
 
-const ROLE_NAMES: Record<string, string> = {
+export const EVIDENCE_ROLE_NAMES: Readonly<Record<string, string>> = {
   invoice: '发票',
   contract: '合同',
   settlement: '银行回单或流水',
   payroll_sheet: '工资表',
   tax_certificate: '完税凭证',
+  receipt: '付款凭证或报销说明',
+}
+
+export function evidenceRoleName(role: string): string {
+  return EVIDENCE_ROLE_NAMES[role] ?? role
 }
 
 const BANK_BALANCE_CHECK = '账上银行存款和银行流水的余额对得上'
@@ -126,7 +132,7 @@ function runChecks(store: BookStore, pack: LoadedPack, periodKey: string, startM
       creditMinor: v.legs.filter((l) => l.direction === 'credit').reduce((s, l) => s + l.amountCents, 0n),
     })),
     completedClosingItemIds: [...new Set(vouchers.map((v) => v.eventKind))],
-    entityFacts: store.companyFacts(),
+    entityFacts: effectiveCompanyFacts(store),
     pack: {
       evidenceRequirements: pack.payload.evidenceRequirements,
       // 按余额结转的那一项（损益结转）是结账这一步自己做的，不在检查里等它。
@@ -151,7 +157,7 @@ function runChecks(store: BookStore, pack: LoadedPack, periodKey: string, startM
           kind: b.kind,
           voucherNo: b.eventRef,
           summary: v?.summary,
-          missing: b.missingRoles.map((r) => ROLE_NAMES[r] ?? r),
+          missing: b.missingRoles.map(evidenceRoleName),
         }
       }
       case 'closing_item_pending': {
