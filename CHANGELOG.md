@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix batch-triage chat receipt cards (`batch-triage-chat.src.js`) to extract JSON text from multi-part `[text, image]` upload tool results emitted by real PDF/image reads in DSH, and add direct document upload recognition buttons and a continue-onboarding action to the right-hand onboarding form.
+
 - Reflect posted payroll and social-insurance vouchers directly in Zhangjie Workbench progress items (avoiding stale "待上传" labels when vouchers are already posted), allow `moneycome_set_company_facts` to persist explicit zero housing fund (`entity.has_housing_fund: "no"`), and fall back to host `approval.request` in `moneycome_payroll` and `moneycome_benefits` when `userQuestions` is unavailable.
 
 - Add a zero-bloat open-source local offline OCR cascade (`local-ocr.ts`: optional isolated `DSH_HOME/qianlai-ocr` PaddleOCR PP-OCRv4 ONNX / `rapidocr_onnxruntime` CLI → zero-download Windows WinRT OCR / macOS Apple Vision → optional `tesseract`) to backfill text on uploaded images and scanned PDFs, enabling zero-LLM extraction on complete onboarding photos and letting text-only models process scanned documents without failing `VISION_UNAVAILABLE`.

@@ -122,4 +122,47 @@ describe('C-7 批量受理折叠回执卡与单点轻确认卡', () => {
     ])
     expect(withDecision?.data.hasDecisionCard).toBe(true)
   })
+
+  it('真实 DSH 上传返回 [text, image] 多段 content 时，即使公共 toolResultText 拒收多段也能准确渲染批量回执卡', () => {
+    // 复现 client.src.js 公共 toolResultText：严格要求 content.length === 1
+    const strictSingleText = event => {
+      const message = event.data?.message
+      const content = message?.content
+      if (event.surfaceOp !== 'append' || message?.isError || message?.source?.kind !== 'tool'
+        || content?.length !== 1 || content[0]?.type !== 'text') return null
+      return typeof content[0].text === 'string' ? content[0].text : null
+    }
+    const def = batchTriageDefinition(strictSingleText)
+    const start = { location: { kind: 'turn', turn: 2 } }
+    let state = def.start()
+    const multipartResult = (callId, id, triage) => ({
+      type: 'tool/result',
+      surfaceOp: 'append',
+      data: {
+        turn: 2,
+        message: {
+          source: { kind: 'tool', callId },
+          content: [
+            { type: 'text', text: JSON.stringify({ accepted: true, material: { id, name: triage.fileName }, triage }) },
+            { type: 'image', attachment: { id: 'img-' + id } },
+          ],
+        },
+      },
+    })
+    const events = [
+      { type: 'tool/call', data: { turn: 2, callId: 'u1', name: 'moneycome_read_upload' } },
+      multipartResult('u1', 10, { fileName: '工资表.pdf', category: 'payroll', categoryLabel: '工资资料', period: '2026-11', needsAttention: false, summary: '工资资料 · 2026-11' }),
+      { type: 'tool/call', data: { turn: 2, callId: 'u2', name: 'moneycome_read_upload' } },
+      multipartResult('u2', 11, { fileName: '社保缴费证明.pdf', category: 'social_insurance', categoryLabel: '社保资料', period: '2026-11', needsAttention: false, summary: '社保资料 · 2026-11' }),
+      { type: 'turn/end', data: { turn: 2, reason: { kind: 'completed' } } },
+    ]
+    for (const [i, ev] of events.entries()) {
+      const bound = { ...ev, seq: i + 1 }
+      if (def.match[ev.type]?.(bound)) state = def.update({ state }, { event: bound })
+    }
+    const node = def.buildViewNode({ key: 'turn-2', id: '2', state, start })
+    expect(node).not.toBeNull()
+    expect(node.data.autoFiled).toHaveLength(2)
+    expect(node.data.autoFiled.map(i => i.fileName)).toEqual(['工资表.pdf', '社保缴费证明.pdf'])
+  })
 })
