@@ -55,7 +55,20 @@ const sampleSnapshot = {
     },
     funds: {
       totalBalance: '85,000.00',
-      personalAdvanceNote: '个人垫付报销单独记在往来，不扣减对公银行余额。',
+      personalAdvanceNote: '个人垫付待还余额 ¥1,500.00，已独立计入其他应付款，不扣减对公银行账户余额。',
+      personalAdvances: {
+        totalRemaining: '1,500.00',
+        items: [
+          {
+            sourceEvent: 'PZ-202611-004',
+            summary: '老板个人垫付办公采购',
+            creditor: '合成股东',
+            originalAmount: '1,500.00',
+            repaidAmount: '0.00',
+            remainingAmount: '1,500.00',
+          },
+        ],
+      },
       accounts: [
         { accountRef: '合成基本户（尾号 4321）', balance: '60,000.00', openingBalance: '50,000.00', coveredFrom: '2026-11-01', coveredTo: '2026-11-30', unexplainedCount: 0 },
         { accountRef: '合成一般户（尾号 8765）', balance: '25,000.00', openingBalance: '25,000.00', coveredFrom: '2026-11-01', coveredTo: '2026-11-30', unexplainedCount: 0 },
@@ -182,7 +195,10 @@ describe('C-8 右侧栏「张姐工作台」极简首页与二级子页轻跳转
     expect(fundsText).toContain('¥85,000.00')
     expect(fundsText).toContain('合成基本户（尾号 4321）')
     expect(fundsText).toContain('合成一般户（尾号 8765）')
-    expect(fundsText).toContain('不扣减对公银行余额')
+    expect(fundsText).toContain('不扣减对公银行账户余额')
+    expect(fundsText).toContain('个人垫付往来')
+    expect(fundsText).toContain('待还 ¥1,500.00')
+    expect(fundsText).toContain('老板个人垫付办公采购')
 
     // 4. 报表与报税子页：过期重算提示 + 版本下载调用 downloadReport + 已报回执状态
     const click = vi.fn()

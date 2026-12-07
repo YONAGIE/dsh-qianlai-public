@@ -366,6 +366,38 @@ export function createWorkbenchPanelComponents({ jsx, useState, workbenchClient 
             ],
           }, acct.accountRef)),
         }) : jsx('p', { style: { margin: 0, fontSize: 13, color: muted }, children: '暂未导入对公银行对账单。' }),
+        data.personalAdvances?.items?.length ? jsx('section', {
+          'aria-label': '个人垫付往来余额',
+          style: { display: 'grid', gap: 7 },
+          children: [
+            jsx('div', {
+              style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 4 },
+              children: [
+                jsx('h3', { style: { margin: 0, fontSize: 13.5, fontWeight: 650 }, children: '个人垫付往来（不扣减银行户）' }),
+                jsx('span', {
+                  style: badgeStyle(data.personalAdvances.totalRemaining === '0.00' ? 'done' : 'attention'),
+                  children: data.personalAdvances.totalRemaining === '0.00' ? '已结清' : '待还 ¥' + data.personalAdvances.totalRemaining,
+                }),
+              ],
+            }),
+            ...data.personalAdvances.items.map(item => jsx('div', {
+              style: { border, borderRadius: 10, padding: '9px 11px', background: surface, display: 'grid', gap: 3, fontSize: 12.5 },
+              children: [
+                jsx('div', {
+                  style: { display: 'flex', justifyContent: 'space-between', gap: 8 },
+                  children: [
+                    jsx('span', { style: { fontWeight: 560 }, children: item.summary }),
+                    jsx('strong', { style: { color: item.remainingAmount === '0.00' ? green : '#9e5310' }, children: item.remainingAmount === '0.00' ? '已还清' : '待还 ¥' + item.remainingAmount }),
+                  ],
+                }),
+                jsx('span', {
+                  style: { fontSize: 11.5, color: muted },
+                  children: item.sourceEvent + (item.creditor ? ' · ' + item.creditor : '') + ` · 原垫 ¥${item.originalAmount} · 已还 ¥${item.repaidAmount}`,
+                }),
+              ],
+            }, item.sourceEvent)),
+          ],
+        }) : null,
         data.recentLines.length ? jsx('section', {
           'aria-label': '本期关键银行流水',
           style: { display: 'grid', gap: 6 },

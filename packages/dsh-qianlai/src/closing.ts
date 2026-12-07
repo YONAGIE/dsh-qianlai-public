@@ -93,6 +93,25 @@ export function bankBalanceCheck(store: BookStore, bankSubject: string, periodKe
   return { check: BANK_BALANCE_CHECK, passed: blockers.length === 0, blockers }
 }
 
+/** 当月已有核对工资表且全员个人公积金均为 0、且无公积金参保/缴费/凭证记录时，不强求零金额公积金计提（避免不交公积金的小微企业结账死锁）。 */
+function housingFundConfirmedZero(
+  store: BookStore,
+  periodKey: string,
+  vouchers: readonly { readonly eventKind: string; readonly legs: readonly { readonly subjectCode: string }[] }[],
+): boolean {
+  if (vouchers.some(v => v.eventKind === 'housing_fund' || v.legs.some(l => l.subjectCode === '224104'))) return false
+  const housingContrib = store.workEventsByOperation('local-work:benefit-contribution')
+    .filter(e => e.request.benefit === 'housing' && e.request.periodKey === periodKey)
+  if (housingContrib.length > 0) return false
+  const housingEnroll = store.workEventsByOperation('local-work:benefit-enrollment')
+    .filter(e => e.request.benefit === 'housing' && e.request.periodKey === periodKey)
+  if (housingEnroll.length > 0) return false
+  const draft = store.workEventsByOperation('local-work:payroll-draft')
+    .find(e => e.request.periodKey === periodKey)
+  const rows = Array.isArray(draft?.result?.rows) ? (draft.result.rows as { personalHousing?: string }[]) : []
+  return rows.length > 0 && rows.every(r => r.personalHousing === '0.00')
+}
+
 function runChecks(store: BookStore, pack: LoadedPack, periodKey: string, startMonth: string, now: Date) {
   const range = monthRange(periodKey)
   const businessDate = todayInChina(now)
@@ -109,6 +128,11 @@ function runChecks(store: BookStore, pack: LoadedPack, periodKey: string, startM
   const bankSubject = packParameter(pack.payload, 'transaction.account.bank.subject')
   if (coverage.size === 0 && bankSubject && vouchers.some((v) => v.legs.some((l) => l.subjectCode === bankSubject)))
     coverage.set(UNREGISTERED_BANK_ACCOUNT, [])
+
+  const completedClosingItemIds = [...new Set(vouchers.map((v) => v.eventKind))]
+  if (housingFundConfirmedZero(store, periodKey, vouchers) && !completedClosingItemIds.includes('closing.housing_fund_accrual')) {
+    completedClosingItemIds.push('closing.housing_fund_accrual')
+  }
 
   const prev = previousPeriod(periodKey)
   const report = runClosingChecks({
@@ -131,7 +155,7 @@ function runChecks(store: BookStore, pack: LoadedPack, periodKey: string, startM
       debitMinor: v.legs.filter((l) => l.direction === 'debit').reduce((s, l) => s + l.amountCents, 0n),
       creditMinor: v.legs.filter((l) => l.direction === 'credit').reduce((s, l) => s + l.amountCents, 0n),
     })),
-    completedClosingItemIds: [...new Set(vouchers.map((v) => v.eventKind))],
+    completedClosingItemIds,
     entityFacts: effectiveCompanyFacts(store),
     pack: {
       evidenceRequirements: pack.payload.evidenceRequirements,

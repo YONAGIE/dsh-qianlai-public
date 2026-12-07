@@ -1,5 +1,7 @@
 import { formatCents } from '@moneycome/fintax-core'
 
+import { accountDigits, bankFromRef, bankRegistrationView, sameBank } from './bank-accounts.js'
+import { reviewBenefit } from './benefit-work.js'
 import { closingCheck } from './closing.js'
 import { effectiveCompanyFacts, onboardingBookStatus } from './company-onboarding.js'
 import { currentWork, pendingPayrollPeriod, pendingTaxReview, staleFinancialReport } from './current-work.js'
@@ -7,6 +9,7 @@ import { recordedFilingReceipts, registeredVatCadence, upcomingDeadlines } from 
 import type { LoadedPack } from './pack.js'
 import { reviewPayroll } from './payroll-work.js'
 import { monthRange, PERIOD_KEY, previousPeriod, todayInChina } from './period.js'
+import { readPersonalAdvances } from './personal-advances.js'
 import { previewReport } from './report-export.js'
 import { readProfit } from './reports.js'
 import type { BookStore } from './store.js'
@@ -110,6 +113,17 @@ export interface WorkbenchSnapshot {
         readonly unexplainedCount: number
       }[]
       readonly personalAdvanceNote?: string
+      readonly personalAdvances?: {
+        readonly totalRemaining: string
+        readonly items: readonly {
+          readonly sourceEvent: string
+          readonly summary: string
+          readonly creditor: string | null
+          readonly originalAmount: string
+          readonly repaidAmount: string
+          readonly remainingAmount: string
+        }[]
+      }
       readonly recentLines: readonly {
         readonly id: number
         readonly accountRef: string
@@ -279,7 +293,6 @@ export function readWorkbench(store: BookStore, pack: LoadedPack, now: Date, req
   const facts = effectiveCompanyFacts(store)
   const vatCadence = registeredVatCadence(store, businessDate) ?? 'unknown'
   const hasPayroll = facts['entity.has_payroll'] !== 'no'
-  const hasSocial = draft?.payroll?.social !== 'none' || facts['entity.has_payroll'] === 'yes'
   const openingEntered = store.openingBalancesSetAt() !== undefined
   const locked = new Set(store.lockedPeriods())
   const historicalSet = new Set(store.historicalPeriods())
@@ -317,18 +330,24 @@ export function readWorkbench(store: BookStore, pack: LoadedPack, now: Date, req
   const missingEvidenceBlockers = closingBlockers.filter(b => b.kind === 'evidence_missing')
   const statementGapBlockers = closingBlockers.filter(b => b.kind === 'statement_gap')
 
-  // 多银行账户隔离余额计算
+  // 多银行账户隔离余额计算：合并已登记账户与已导流水，按银行+尾号归一化去重，按所选账期截止日取对应流水批次
   const coverage = store.statementCoverage()
-  const accountRefs = [...new Set([
-    ...coverage.map(c => c.accountRef),
-    ...(draft?.enterprise?.bankStatus === 'provided'
-      ? draft.enterprise.accounts.map(a => a.bank + (a.number ? ' 尾号 ' + a.number.slice(-4) : ''))
-      : []),
-  ])]
+  const registeredAccounts = bankRegistrationView(store, businessDate).accounts
+  const coverageAccountRefs = [...new Set(coverage.map(c => c.accountRef))]
+  const accountRefs = [...coverageAccountRefs]
+  for (const reg of registeredAccounts) {
+    const alreadyCovered = coverageAccountRefs.some(ref => {
+      const digits = accountDigits(ref)
+      if (digits.length < 4) return false
+      const tailMatch = digits.endsWith(reg.tail) || reg.tail.endsWith(digits)
+      return tailMatch && sameBank(reg.accountRef, bankFromRef(ref))
+    })
+    if (!alreadyCovered && !accountRefs.includes(reg.accountRef)) accountRefs.push(reg.accountRef)
+  }
   let totalFundsCents = 0n
   const fundAccounts = accountRefs.map(accountRef => {
-    const imports = coverage.filter(c => c.accountRef === accountRef).sort((a, b) => a.to.localeCompare(b.to))
-    const targetImport = imports.find(i => i.from <= range.to && i.to >= range.to) ?? imports.at(-1)
+    const imports = coverage.filter(c => c.accountRef === accountRef).sort((a, b) => a.from.localeCompare(b.from) || a.to.localeCompare(b.to))
+    const targetImport = imports.filter(i => i.from <= range.to).at(-1)
     let balanceCents = 0n
     let openingText: string | null = null
     if (targetImport && targetImport.openingBalanceCents !== null) {
@@ -348,24 +367,49 @@ export function readWorkbench(store: BookStore, pack: LoadedPack, now: Date, req
       unexplainedCount: acctLines.filter(l => !l.voucherNo).length,
     }
   })
-  const hasPersonalAdvance = vouchers.some(v =>
+  const advancesSummary = readPersonalAdvances(store, pack.payload, { periodKey: activePeriod })
+  const hasPersonalAdvance = advancesSummary.items.length > 0 || vouchers.some(v =>
     v.legs.some(l => l.subjectCode.startsWith('2241') && l.direction === 'credit') &&
     !v.legs.some(l => l.subjectCode === '1002'),
   )
   const personalAdvanceNote = hasPersonalAdvance
-    ? '本期包含个人垫付业务，已独立计入其他应付款，不扣减对公银行账户余额。'
+    ? advancesSummary.totalRemainingCents > 0n
+      ? `个人垫付待还余额 ¥${advancesSummary.totalRemaining}，已独立计入其他应付款，不扣减对公银行账户余额。`
+      : '个人垫付往来已独立核算并结清，全程不误扣对公银行账户余额。'
     : undefined
 
-  // 工资与社保状态（仅聚合态，绝不泄露个人薪资明细）
+  // 工资与社保状态（仅聚合态，绝不泄露个人薪资明细；社保复用 reviewBenefit 以准确识别改月、增员与流水重匹）
   const payrollInfo = hasPayroll ? reviewPayroll(store, { action: 'status', periodKey: activePeriod }, now, '') : null
   const payrollRows = payrollInfo && 'accepted' in payrollInfo && payrollInfo.accepted && 'rows' in payrollInfo ? payrollInfo.rows : []
   const payrollDone = payrollRows.length > 0 && payrollRows.every(r => r.paymentStatus === 'complete' || r.paymentStatus === 'not-due')
   const payrollMatches = payrollInfo && 'accepted' in payrollInfo && payrollInfo.accepted && 'suggestedStatementMatches' in payrollInfo
     ? payrollInfo.suggestedStatementMatches.length
     : 0
-  const benefitEvents = store.workEventsByOperation('local-work:benefit-contribution')
-    .filter(e => e.request.periodKey === activePeriod)
-  const socialDone = benefitEvents.some(e => Boolean((e.result as { paid?: unknown }).paid))
+  const insuranceStatus = activePeriod >= company.accountingStartMonth
+    ? reviewBenefit(store, { action: 'status', benefit: 'insurance', periodKey: activePeriod }, now)
+    : null
+  const housingStatus = activePeriod >= company.accountingStartMonth
+    ? reviewBenefit(store, { action: 'status', benefit: 'housing', periodKey: activePeriod }, now)
+    : null
+  const insuranceContribution = insuranceStatus && 'accepted' in insuranceStatus && insuranceStatus.accepted && 'contribution' in insuranceStatus
+    ? insuranceStatus.contribution
+    : undefined
+  const housingContribution = housingStatus && 'accepted' in housingStatus && housingStatus.accepted && 'contribution' in housingStatus
+    ? housingStatus.contribution
+    : undefined
+  const insurancePeopleCount = insuranceStatus && 'accepted' in insuranceStatus && insuranceStatus.accepted && 'people' in insuranceStatus
+    ? insuranceStatus.people.filter(p => p.status !== 'failed').length
+    : 0
+  const housingPeopleCount = housingStatus && 'accepted' in housingStatus && housingStatus.accepted && 'people' in housingStatus
+    ? housingStatus.people.filter(p => p.status !== 'failed').length
+    : 0
+  const hasBenefitActivity = Boolean(insuranceContribution || housingContribution || insurancePeopleCount > 0 || housingPeopleCount > 0)
+  const hasSocial = hasBenefitActivity || (draft?.payroll?.social ? draft.payroll.social !== 'none' : hasPayroll)
+  const socialDone = Boolean(insuranceContribution?.paid || housingContribution?.paid)
+  const socialMatches = (insuranceStatus && 'accepted' in insuranceStatus && insuranceStatus.accepted && 'suggestedStatementMatches' in insuranceStatus
+    ? insuranceStatus.suggestedStatementMatches.length : 0) +
+    (housingStatus && 'accepted' in housingStatus && housingStatus.accepted && 'suggestedStatementMatches' in housingStatus
+      ? housingStatus.suggestedStatementMatches.length : 0)
 
   // 报表与税务状态
   const profitRes = readProfit(store, pack, activePeriod)
@@ -466,14 +510,17 @@ export function readWorkbench(store: BookStore, pack: LoadedPack, now: Date, req
   }
 
   if (hasSocial) {
+    const enrolledNote = insurancePeopleCount > 0 ? `当前在保 ${insurancePeopleCount} 人，` : ''
     progressItems.push({
       id: 'social',
       title: '社保 / 公积金缴费',
-      status: socialDone ? 'done' : benefitEvents.length > 0 ? 'attention' : 'pending',
-      statusText: socialDone ? '已核对' : benefitEvents.length > 0 ? '待核实缴' : '待上传',
+      status: socialDone ? 'done' : hasBenefitActivity ? 'attention' : 'pending',
+      statusText: socialDone ? '已核对' : hasBenefitActivity ? (socialMatches > 0 ? '命中扣款流水' : '待核实缴') : '待上传',
       detail: socialDone
-        ? `${activePeriod} 社保/公积金缴费明细与实缴凭据已核对。`
-        : '上传社保缴费证明或明细，自动拆分单位与个人部分。',
+        ? `${enrolledNote}${activePeriod} 社保/公积金缴费明细与实缴凭据已核对。`
+        : hasBenefitActivity
+          ? `${enrolledNote}${socialMatches > 0 ? '已从银行流水命中金额一致的社保扣款，可一键核对。' : '已登记部分社保资料，待补齐实缴凭据。'}`
+          : '上传社保缴费证明或明细，自动拆分单位与个人部分。',
       prompt: `核对 ${activePeriod} 社保缴费`,
     })
   } else {
@@ -728,11 +775,16 @@ export function readWorkbench(store: BookStore, pack: LoadedPack, now: Date, req
   ]
 
   const enterprise = draft?.enterprise
+  const taxpayerIdentityLabel = enterprise?.taxpayerIdentity === 'general'
+    ? '一般纳税人'
+    : enterprise?.taxpayerIdentity === 'unknown'
+      ? '待核实'
+      : '小规模纳税人'
   const onboardingSummary: { label: string; value: string }[] = [
     { label: '企业全称', value: company.name },
     ...(company.taxId ? [{ label: '信用代码', value: `尾号 ${company.taxId.slice(-4)}` }] : []),
     { label: '起账月份', value: company.accountingStartMonth },
-    { label: '纳税人身份', value: enterprise?.taxpayerIdentity === 'small-scale' ? '小规模纳税人' : '小规模纳税人' },
+    { label: '纳税人身份', value: taxpayerIdentityLabel },
     { label: '增值税周期', value: vatCadence === 'monthly' ? '按月申报' : vatCadence === 'quarterly' ? '按季申报' : '待核实' },
     { label: '会计制度', value: enterprise?.accountingSystem || '小企业会计准则' },
     { label: '主管税务机关', value: enterprise?.taxAuthority || '待核实' },
@@ -748,7 +800,7 @@ export function readWorkbench(store: BookStore, pack: LoadedPack, now: Date, req
       name: company.name,
       ...(company.taxId ? { taxIdTail: company.taxId.slice(-4) } : {}),
       accountingStartMonth: company.accountingStartMonth,
-      taxpayerIdentity: '小规模纳税人',
+      taxpayerIdentity: taxpayerIdentityLabel,
       taxAuthority: enterprise?.taxAuthority || '',
       accountingSystem: enterprise?.accountingSystem || '小企业会计准则',
       vatCadence,
@@ -769,6 +821,21 @@ export function readWorkbench(store: BookStore, pack: LoadedPack, now: Date, req
         totalBalance: formatCents(totalFundsCents),
         accounts: fundAccounts,
         ...(personalAdvanceNote ? { personalAdvanceNote } : {}),
+        ...(advancesSummary.items.length
+          ? {
+              personalAdvances: {
+                totalRemaining: advancesSummary.totalRemaining,
+                items: advancesSummary.items.map(item => ({
+                  sourceEvent: item.sourceEvent,
+                  summary: item.summary,
+                  creditor: item.creditor,
+                  originalAmount: item.originalAmount,
+                  repaidAmount: item.repaidAmount,
+                  remainingAmount: item.remainingAmount,
+                })),
+              },
+            }
+          : {}),
         recentLines: lines.slice(0, 12).map(l => ({
           id: l.id,
           accountRef: l.accountRef,
