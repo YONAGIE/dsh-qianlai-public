@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add a pure integer-cent personal advance outstanding balance ledger (`personal-advances.ts`) and enable verified `personal_advance_repayment` posting for both posted `personal_card` advance vouchers and confirmed opening/historical-opening `224102` credit balances, with strict read-material, creditor, date, anti-overpayment, and active-repayment void/reversal guards.
+
 - Switch the right-hand sidebar seamlessly from company onboarding to the focused Zhangjie Workbench (`张姐工作台`) once setup is complete, with dynamic tab titles via `sidebar.right.pane.tab.title`, a minimal homepage (period switcher, one status hero card, and four drill-down rows), and five dedicated sub-pages (`progress`, `funds`, `reports` with versioned XLSX downloads, `archive`, and read-only `profile`).
 
 - Add a collapsed batch-triage receipt strip and single focused exception follow-up card in `conversation.chat.node` for multi-file uploads, with one-click file picking and direct jumps into the matching workbench sub-pages.

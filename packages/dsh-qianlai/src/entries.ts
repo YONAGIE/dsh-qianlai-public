@@ -15,6 +15,7 @@ import {
 
 import type { LoadedPack } from './pack.js'
 import { isCalendarDate, PERIOD_KEY, refuse, todayInChina, type Refusal } from './period.js'
+import { verifyPersonalAdvanceRepayment } from './personal-advances.js'
 import type { BookStore, InvoiceRecord, StatementLine } from './store.js'
 
 const EVENT_KIND = 'event.kind'
@@ -41,8 +42,6 @@ function kindName(pack: AccountingPackPayload, eventKind: string): string | unde
 /** 需要逐笔核实历史来源的规则，不能只靠本次输入的事实推分录。 */
 function unsupportedRuleReason(rule: ReturnType<typeof matchRule>): string | undefined {
   if (isSkipRule(rule)) return undefined
-  if (rule.settlesPostedEvent)
-    return '当前账本无法逐笔核实原垫付凭证、垫付人、付款材料和未偿余额，暂不支持登记这笔还款。请将原垫付和还款凭据交会计核对。'
   if (rule.referencedBalance) return POSTING_MESSAGES.LEDGER_REFERENCED_BALANCE_REQUIRED
   return undefined
 }
@@ -72,11 +71,23 @@ export function postingGuide(pack: AccountingPackPayload, eventKind?: string) {
     const legs = isSkipRule(rule) ? [] : rule.legs
     for (const leg of legs) amounts.add(leg.amountSource)
     const recognition = isSkipRule(rule) ? undefined : rule.recognitionPeriodFactKey
+    const settles = !isSkipRule(rule) && rule.settlesPostedEvent
+      ? {
+          requiredFacts: [
+            rule.settlesPostedEvent.sourceEventFactKey,
+            rule.settlesPostedEvent.creditorFactKey,
+            rule.settlesPostedEvent.sourceEvidenceFactKey,
+          ],
+          openingSourceEvent: `opening:${rule.settlesPostedEvent.liabilitySubjectCode}`,
+          note: `需逐笔核实原垫付凭证号（或已确认期初余额 opening:${rule.settlesPostedEvent.liabilitySubjectCode}）、垫付人、已读取的原件材料编号或文件名，且累计还款不能超过剩余未偿余额。`,
+        }
+      : undefined
     const unsupported = unsupportedRuleReason(rule)
     return {
       when,
       amountSources: [...new Set(legs.map((l) => l.amountSource))],
       ...(recognition ? { periodFactKey: recognition } : {}),
+      ...(settles ? { settlesAdvance: settles } : {}),
       ...('treatment' in rule && rule.treatment ? { treatment: rule.treatment } : {}),
       ...(unsupported ? { supported: false, reason: unsupported } : {}),
     }
@@ -158,14 +169,23 @@ export function recordEntry(store: BookStore, pack: LoadedPack, input: RecordEnt
   if (reserved.length)
     return refuse('FACT_RESERVED', 'correction.* 是系统更正关系，不能作为普通业务事实填写。请使用冲销工具或 correctsVoucherNo。', { facts: reserved })
 
-  const facts = { ...input.facts, [EVENT_KIND]: input.eventKind }
+  const facts: Record<string, string> = { ...input.facts, [EVENT_KIND]: input.eventKind }
   const event = { eventId: `entry-${randomUUID()}`, facts, amounts: input.amounts, periodKey }
   let rule: ReturnType<typeof matchRule>
   let posting: LedgerPosting
+  let verifiedAdvance: Extract<ReturnType<typeof verifyPersonalAdvanceRepayment>, { accepted: true }> | undefined
   try {
     rule = matchRule(pack.payload, event)
     const unsupported = unsupportedRuleReason(rule)
     if (unsupported) return refuse('NOT_SUPPORTED', unsupported, { ruleId: rule.ruleId })
+    if (!isSkipRule(rule) && rule.settlesPostedEvent) {
+      const check = verifyPersonalAdvanceRepayment(store, pack.payload, rule.settlesPostedEvent, input, periodKey, historicalPeriod)
+      if (!check.accepted) return check
+      verifiedAdvance = check
+      facts[rule.settlesPostedEvent.sourceEventFactKey] = check.source.sourceEvent
+      facts[rule.settlesPostedEvent.creditorFactKey] = check.creditor
+      facts[rule.settlesPostedEvent.sourceEvidenceFactKey] = check.materialName
+    }
     posting = postParsedEvent(pack.payload, pack.packRef, event)
   } catch (error) {
     if (!(error instanceof LedgerPostingError)) throw error
@@ -245,6 +265,17 @@ export function recordEntry(store: BookStore, pack: LoadedPack, input: RecordEnt
     legs,
     ...('treatment' in rule && rule.treatment ? { treatment: rule.treatment } : {}),
     ...('requiresTask' in rule && rule.requiresTask ? { followUp: rule.requiresTask.title } : {}),
+    ...(verifiedAdvance
+      ? {
+          personalAdvance: {
+            sourceEvent: verifiedAdvance.source.sourceEvent,
+            creditor: verifiedAdvance.creditor,
+            materialId: verifiedAdvance.materialId,
+            remainingBefore: formatCents(verifiedAdvance.source.remainingCents),
+            remainingAfter: formatCents(verifiedAdvance.remainingAfterCents),
+          },
+        }
+      : {}),
     missingEvidence: requiredRoles.filter((r) => !evidence.has(r)),
   }
   if (input.preview) return { accepted: true as const, preview: true, ...view }
@@ -291,6 +322,13 @@ export function prepareReverseVoucher(
     return refuse('NOT_REVERSIBLE', '结账生成的结转凭证和冲销凭证本身不能再冲销。')
   const existing = store.voucherLinkedTo('correction.reverses', original.voucherNo)
   if (existing) return refuse('ALREADY_REVERSED', `${original.voucherNo} 已经冲销过了，冲销凭证是 ${existing}。`)
+  const activeRepayments = store.activeVouchersByFact('source.event', original.voucherNo)
+  if (activeRepayments.length)
+    return refuse(
+      'ADVANCE_HAS_REPAYMENTS',
+      `${original.voucherNo} 还有有效的个人垫付还款凭证（${activeRepayments.join('、')}），请先作废或冲销对应的还款凭证，再冲销原垫付凭证。`,
+      { repaymentVouchers: activeRepayments },
+    )
   if (!isCalendarDate(input.date)) return refuse('DATE_INVALID', `日期要写成 YYYY-MM-DD，收到的是 ${input.date}。`)
   if (input.date > todayInChina(now)) return refuse('DATE_IN_FUTURE', `${input.date} 还没到。`)
   const periodKey = input.date.slice(0, 7)
@@ -547,6 +585,13 @@ export function prepareVoidVoucher(
     if (correction)
       return refuse('CORRECTION_ACTIVE', `还有有效更正凭证 ${correction}。要撤回本次更正，请先作废尚未结账的更正凭证，再作废冲销凭证。`, { correctionVoucherNo: correction })
   }
+  const activeRepayments = store.activeVouchersByFact('source.event', voucher.voucherNo)
+  if (activeRepayments.length)
+    return refuse(
+      'ADVANCE_HAS_REPAYMENTS',
+      `${voucher.voucherNo} 还有有效的个人垫付还款凭证（${activeRepayments.join('、')}），请先作废或冲销对应的还款凭证，再作废原垫付凭证。`,
+      { repaymentVouchers: activeRepayments },
+    )
   const reason = input.reason.trim()
   if (reason.length < VOID_REASON_MIN_LENGTH || reason.length > VOID_REASON_MAX_LENGTH)
     return refuse('REASON_REQUIRED', `作废要写清原因，${VOID_REASON_MIN_LENGTH} 到 ${VOID_REASON_MAX_LENGTH} 个字。`)
