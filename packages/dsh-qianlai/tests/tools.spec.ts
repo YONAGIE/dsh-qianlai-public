@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -77,6 +77,7 @@ const ENTRY = {
 }
 
 describe('工具入口', () => {
+  // Real PDF worker cold-loads pdfjs-dist and @napi-rs/canvas; under parallel Windows CI load this can exceed 5s.
   it('异步 PDF 读取期间更换样本账时，不把旧材料写进新公司的业务进度', async () => {
     const home = mkdtempSync(join(tmpdir(), 'qianlai-book-switch-'))
     const oldHome = process.env.DSH_HOME
@@ -105,8 +106,9 @@ describe('工具入口', () => {
       dispose()
       if (oldHome === undefined) delete process.env.DSH_HOME
       else process.env.DSH_HOME = oldHome
+      rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     }
-  })
+  }, 30_000)
 
   it('参数类型不对时拒绝并指出位置，不抛异常', async () => {
     const { call } = await ownBook()
