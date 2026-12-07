@@ -3,6 +3,7 @@ import { readFileSync, realpathSync, statSync } from 'node:fs'
 import { basename, extname, join, sep } from 'node:path'
 import { Worker } from 'node:worker_threads'
 
+import { extractInvoiceFromXml, parseOfdDocument } from './document-extractors.js'
 import { refuse } from './period.js'
 
 export interface UploadOptions { page?: number; sheet?: number; startRow?: number; offset?: number }
@@ -47,8 +48,8 @@ export async function readUpload(
   }
   const ext = extname(real).toLowerCase()
   const picture = ['.png', '.jpg', '.jpeg', '.webp'].includes(ext)
-  if (!picture && !['.csv', '.tsv', '.txt', '.xls', '.xlsx', '.pdf'].includes(ext))
-    return refuse('FILE_TYPE_UNSUPPORTED', '支持 CSV、TSV、TXT、XLS、XLSX、PDF、PNG、JPEG 和 WebP。')
+  if (!picture && !['.csv', '.tsv', '.txt', '.xls', '.xlsx', '.pdf', '.xml', '.ofd'].includes(ext))
+    return refuse('FILE_TYPE_UNSUPPORTED', '支持 CSV、TSV、TXT、XLS、XLSX、PDF、XML、OFD、PNG、JPEG 和 WebP。')
   let bytes: Buffer
   try { bytes = readFileSync(real) }
   catch { return refuse('FILE_NOT_FOUND', '找不到可读取的附件。请重新发送这份材料。') }
@@ -77,10 +78,25 @@ export function parseReferencedPdf(bytes: Uint8Array, page: number, signal?: Abo
 
 async function parseUpload(bytes: Buffer, ext: string, options: UploadOptions, signal?: AbortSignal): Promise<UploadResult> {
   if ((ext === '.xlsx' && !bytes.subarray(0, 4).equals(Buffer.from('504b0304', 'hex'))) ||
+      (ext === '.ofd' && !bytes.subarray(0, 4).equals(Buffer.from('504b0304', 'hex'))) ||
       (ext === '.xls' && !bytes.subarray(0, 8).equals(Buffer.from('d0cf11e0a1b11ae1', 'hex'))) ||
       (ext === '.pdf' && !bytes.subarray(0, 1024).includes(Buffer.from('%PDF-'))))
-    return refuse('FILE_FORMAT_MISMATCH', '文件内容与扩展名不符。请重新导出有效的 XLS/XLSX/PDF 文件，不要只修改文件名。')
-  if (['.csv', '.tsv', '.txt'].includes(ext)) {
+    return refuse('FILE_FORMAT_MISMATCH', '文件内容与扩展名不符。请重新导出有效的 XLS/XLSX/PDF/OFD 文件，不要只修改文件名。')
+  if (ext === '.ofd') {
+    const parsed = parseOfdDocument(bytes)
+    if (!parsed) return refuse('FILE_PARSE_FAILED', '未能从这份 OFD 文件中读取有效发票或文本内容。')
+    return {
+      accepted: true,
+      format: 'ofd',
+      text: parsed.text,
+      truncated: false,
+      ...(parsed.structured ? { structured: parsed.structured } : {}),
+      guidance: parsed.structured?.verified
+        ? '已直接解析数电票 OFD 原生结构化字段并通过金额核验（structured），可直接核对后调用 moneycome_check_invoice。读取不会记账。'
+        : '已提取 OFD 文本内容，请核对后调用对应业务工具。读取不会记账。',
+    }
+  }
+  if (['.csv', '.tsv', '.txt', '.xml'].includes(ext)) {
     let text: string
     const bom = bytes.subarray(0, 2).toString('hex')
     if (bom === 'fffe' || bom === 'feff') {
@@ -93,7 +109,16 @@ async function parseUpload(bytes: Buffer, ext: string, options: UploadOptions, s
     const offset = options.offset ?? 0
     if (offset > text.length) return refuse('POSITION_INVALID', 'offset 超出文件长度。')
     const end = Math.min(offset + 200_000, text.length)
-    return { accepted: true, format: ext.slice(1), text: text.slice(offset, end), truncated: end < text.length, nextOffset: end < text.length ? end : null }
+    const structured = ext === '.xml' && offset === 0 ? extractInvoiceFromXml(text, 'xml') : undefined
+    return {
+      accepted: true,
+      format: ext.slice(1),
+      text: text.slice(offset, end),
+      truncated: end < text.length,
+      nextOffset: end < text.length ? end : null,
+      ...(structured ? { structured } : {}),
+      ...(structured?.verified ? { guidance: '已直接解析数电票原生 XML 并通过金额核验（structured），可直接核对后调用 moneycome_check_invoice。读取不会记账。' } : {}),
+    }
   }
   return new Promise(resolve => {
     const worker = new Worker(new URL('./upload-worker.js', import.meta.url), {
