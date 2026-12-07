@@ -83,4 +83,66 @@ describe('财务报表补资料', () => {
     expect(input.pickFiles).toHaveBeenCalledTimes(1)
     expect(render(props).children.find(child => child?.role === 'status')?.children).toContain('文件入口')
   })
+
+  it('确认生成 XLSX 成功后立即触发右侧工作台刷新，失败时不刷新', async () => {
+    let render
+    const prevWindow = globalThis.window
+    globalThis.window = { AbortSignal }
+    try {
+      const rpcCall = vi.fn()
+      const workbenchClient = { refresh: vi.fn() }
+      registerCompanyReportChat({
+        inject(names, mount) {
+          if (names[0] === 'connection') {
+            mount({ connection: { rpc: { call: rpcCall } }, conversation: { input: {} }, effect: install => install() })
+          }
+        },
+        slots: {
+          inject(_name, mount) { mount() },
+          register(_descriptor, component) { render = component },
+        },
+      }, {
+        jsx: (type, props) => ({ type, ...props }),
+        useState: initial => [initial, vi.fn()],
+        useRef: initial => ({ current: initial }),
+        usePreset: () => 'moneycome-zhangjie',
+        workbenchClient,
+      })
+
+      const node = project([
+        call('report-gen'),
+        result('report-gen', {
+          accepted: true,
+          periodKey: '2026-11',
+          fingerprint: 'fp-v2',
+          versions: [{ id: 'v1', version: 1, fingerprint: 'fp-v1' }],
+        }),
+        end(),
+      ])
+      const props = { node, sessionId: 'session-wb' }
+      const findGenerateButton = () => render(props).children
+        .filter(child => child?.type === 'div')
+        .flatMap(div => Array.isArray(div.children) ? div.children : [div.children])
+        .find(btn => btn?.children === '确认生成 XLSX')
+
+      rpcCall.mockResolvedValueOnce({ ok: true, value: { accepted: false, message: '校验失败' } })
+      findGenerateButton().onClick()
+      await vi.waitFor(() => expect(rpcCall).toHaveBeenCalledTimes(1))
+      expect(workbenchClient.refresh).not.toHaveBeenCalled()
+
+      rpcCall.mockResolvedValueOnce({
+        ok: true,
+        value: {
+          accepted: true,
+          reused: false,
+          artifact: { id: 'v2', version: 2, fingerprint: 'fp-v2' },
+          workbookSummary: { description: 'XLSX 含 3 张表' },
+        },
+      })
+      findGenerateButton().onClick()
+      await vi.waitFor(() => expect(workbenchClient.refresh).toHaveBeenCalledExactlyOnceWith('session-wb', '2026-11'))
+    } finally {
+      globalThis.window = prevWindow
+    }
+  })
 })
