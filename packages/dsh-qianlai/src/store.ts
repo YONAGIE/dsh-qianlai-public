@@ -1,8 +1,11 @@
+import { randomInt } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
 import { parseAmountToCents, type LedgerPosting } from '@moneycome/fintax-core'
+
+import type { OnboardingRecord } from './company-onboarding.js'
 
 /**
  * 本机一本账。一个 SQLite 文件只放一家企业。
@@ -120,13 +123,13 @@ const MIGRATIONS: readonly string[] = [
     result_json TEXT NOT NULL
   );
   `,
-  // Keep the schema sequence shared with the existing onboarding and reporting builds.
   `
   CREATE TABLE company_onboarding (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     payload_json TEXT NOT NULL
   );
   `,
+  // Keep the reporting schema compatible with existing fork databases.
   `
   CREATE TABLE work_material (
     id INTEGER PRIMARY KEY,
@@ -161,6 +164,18 @@ const MIGRATIONS: readonly string[] = [
     UNIQUE (kind, period_key, version)
   );
   `,
+  `
+  CREATE TABLE work_material_original (
+    material_id INTEGER PRIMARY KEY REFERENCES work_material(id) ON DELETE CASCADE,
+    content BLOB NOT NULL
+  );
+  `,
+  `
+  CREATE TABLE historical_book_period (
+    period_key TEXT PRIMARY KEY,
+    opening_json TEXT NOT NULL
+  );
+  `,
 ]
 
 export interface Company {
@@ -188,6 +203,48 @@ export interface WorkEvent {
   readonly request: Record<string, unknown>
   readonly result: Record<string, unknown>
   readonly createdAt: string
+}
+
+export interface WorkMaterial {
+  readonly id: number
+  readonly name: string
+  readonly status: 'read' | 'failed'
+  readonly code: string | null
+  readonly updatedAt: string
+}
+
+export interface WorkMaterialLink {
+  readonly materialId: number
+  readonly replacesMaterialId?: number
+}
+
+export interface WorkMatter {
+  readonly id: number
+  readonly title: string
+  readonly period: string | null
+  readonly missing: readonly string[]
+  readonly materialLinks: readonly WorkMaterialLink[]
+  readonly revision: number
+  readonly voucherNo: string | null
+  readonly postingHash: string | null
+  readonly updatedAt: string
+}
+
+type WorkMatterRow = Omit<WorkMatter, 'missing' | 'materialLinks'> & { missingJson: string; linksJson: string }
+
+const MATERIAL_COLUMNS = 'id, display_name AS name, status, failure_code AS code, updated_at AS updatedAt'
+const MATTER_COLUMNS = `id, title, period, missing_json AS missingJson, material_links_json AS linksJson,
+  revision, voucher_no AS voucherNo, posting_hash AS postingHash, updated_at AS updatedAt`
+
+// IDs can be carried across chats; independent local books should not share a sequence.
+const workId = () => randomInt(1, 2 ** 48)
+
+function matterFromRow({ missingJson, linksJson, ...row }: WorkMatterRow): WorkMatter {
+  return {
+    ...row,
+    missing: JSON.parse(missingJson) as string[],
+    materialLinks: JSON.parse(linksJson) as WorkMaterialLink[],
+  }
 }
 
 export interface SubjectMovement {
@@ -290,6 +347,18 @@ export class BookStore {
     }
   }
 
+  previewTransaction<T>(fn: () => T): T {
+    return this.transaction(() => {
+      this.db.exec('SAVEPOINT historical_preview')
+      try {
+        return fn()
+      } finally {
+        this.db.exec('ROLLBACK TO historical_preview')
+        this.db.exec('RELEASE historical_preview')
+      }
+    })
+  }
+
   company(): Company | undefined {
     const row = this.db
       .prepare('SELECT name, tax_id, accounting_start_month, is_sample FROM company WHERE id = 1')
@@ -301,6 +370,19 @@ export class BookStore {
       accountingStartMonth: row.accounting_start_month,
       isSample: row.is_sample === 1,
     }
+  }
+
+  companyOnboarding(): OnboardingRecord | undefined {
+    const row = this.db.prepare('SELECT payload_json FROM company_onboarding WHERE id = 1').get() as
+      { payload_json: string } | undefined
+    return row && JSON.parse(row.payload_json) as OnboardingRecord
+  }
+
+  saveCompanyOnboarding(record: OnboardingRecord): void {
+    this.db.prepare(`
+      INSERT INTO company_onboarding (id, payload_json) VALUES (1, ?)
+      ON CONFLICT(id) DO UPDATE SET payload_json = excluded.payload_json
+    `).run(JSON.stringify(record))
   }
 
   /** Compare on this same connection, including local and other-connection writes. */
@@ -337,17 +419,8 @@ export class BookStore {
 
   saveReportArtifact(artifact: ReportArtifact, content: Uint8Array): void {
     this.db.prepare(`INSERT INTO report_artifact (id, kind, period_key, version, fingerprint, file_name, content, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(artifact.id, artifact.kind, artifact.periodKey,
-      artifact.version, artifact.fingerprint, artifact.fileName, content, artifact.createdAt)
-  }
-
-  reportPendingMatter(periodKey: string): { id: number; title: string; missing: string[] } | undefined {
-    const row = this.db.prepare(`
-      SELECT id, title, missing_json AS missingJson FROM work_matter
-      WHERE period = ? AND voucher_no IS NULL AND json_array_length(missing_json) > 0
-      ORDER BY id ASC LIMIT 1
-    `).get(periodKey) as { id: number; title: string; missingJson: string } | undefined
-    if (row) return { id: row.id, title: row.title, missing: JSON.parse(row.missingJson) as string[] }
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(artifact.id, artifact.kind, artifact.periodKey, artifact.version, artifact.fingerprint,
+      artifact.fileName, content, artifact.createdAt)
   }
 
   createCompany(company: Company): void {
@@ -356,16 +429,19 @@ export class BookStore {
       .run(company.name, company.taxId ?? null, company.accountingStartMonth, company.isSample ? 1 : 0)
   }
 
+  updateCompanyName(name: string): void {
+    this.db.prepare('UPDATE company SET name = ? WHERE id = 1').run(name)
+  }
+
   /** 清空整本账，换一家企业重新开。只在把样本账换成老板自己的账时用。 */
   clearBook(): void {
-    if (this.db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name = 'historical_book_period'").get())
-      this.db.exec('DELETE FROM historical_book_period')
     for (const table of [
       'tool_receipt',
       'work_event',
       'work_matter',
+      'work_material_original',
+      'historical_book_period',
       'work_material',
-      'company_onboarding',
       'report_artifact',
       'opening_balance',
       'statement_line',
@@ -388,16 +464,94 @@ export class BookStore {
     ).run(operation, json(request), json(result), now.toISOString()).lastInsertRowid)
   }
 
-  workEvents(beforeId?: number, limit = 20): WorkEvent[] {
+  workEvents(beforeId?: number, limit = 20, operation?: string): WorkEvent[] {
     const rows = this.db.prepare(
-      'SELECT id, operation, request_json, result_json, created_at FROM work_event WHERE id < ? ORDER BY id DESC LIMIT ?',
-    ).all(beforeId ?? Number.MAX_SAFE_INTEGER, limit) as {
+      "SELECT id, operation, request_json, result_json, created_at FROM work_event WHERE id < ? AND ((? IS NULL AND operation NOT LIKE 'local-work:%') OR operation = ?) ORDER BY id DESC LIMIT ?",
+    ).all(beforeId ?? Number.MAX_SAFE_INTEGER, operation ?? null, operation ?? null, limit) as {
       id: number; operation: string; request_json: string; result_json: string; created_at: string
     }[]
     return rows.map(row => ({
       id: row.id, operation: row.operation, request: JSON.parse(row.request_json) as Record<string, unknown>,
       result: JSON.parse(row.result_json) as Record<string, unknown>, createdAt: row.created_at,
     }))
+  }
+
+  workEventsByOperation(operation: string): WorkEvent[] {
+    return this.workEvents(undefined, Number.MAX_SAFE_INTEGER, operation)
+  }
+
+  workMaterial(id: number): WorkMaterial | undefined {
+    return this.db.prepare(`SELECT ${MATERIAL_COLUMNS} FROM work_material WHERE id = ?`).get(id) as unknown as WorkMaterial | undefined
+  }
+
+  hasWorkMaterialOriginal(id: number): boolean {
+    return this.db.prepare('SELECT 1 FROM work_material_original WHERE material_id = ?').get(id) !== undefined
+  }
+
+  workMaterialOriginal(id: number): Uint8Array | undefined {
+    const row = this.db.prepare('SELECT content FROM work_material_original WHERE material_id = ?')
+      .get(id) as { content: Uint8Array } | undefined
+    return row?.content
+  }
+
+  saveWorkMaterialOriginal(id: number, content: Uint8Array): void {
+    this.db.prepare('INSERT OR IGNORE INTO work_material_original (material_id, content) VALUES (?, ?)').run(id, content)
+  }
+
+  recentWorkMaterials(): WorkMaterial[] {
+    return this.db.prepare(`SELECT ${MATERIAL_COLUMNS} FROM work_material ORDER BY updated_at DESC, id DESC LIMIT 20`).all() as unknown as WorkMaterial[]
+  }
+
+  saveWorkMaterial(fingerprint: string, name: string, status: WorkMaterial['status'], code: string | null): WorkMaterial {
+    return this.db.prepare(`
+      INSERT INTO work_material (id, fingerprint, display_name, status, failure_code, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(fingerprint) DO UPDATE SET status = excluded.status, failure_code = excluded.failure_code, updated_at = excluded.updated_at
+      RETURNING ${MATERIAL_COLUMNS}
+    `).get(workId(), fingerprint, name, status, code, new Date().toISOString()) as unknown as WorkMaterial
+  }
+
+  workMatter(id: number): WorkMatter | undefined {
+    const row = this.db.prepare(`SELECT ${MATTER_COLUMNS} FROM work_matter WHERE id = ?`).get(id) as unknown as WorkMatterRow | undefined
+    return row && matterFromRow(row)
+  }
+
+  pendingWorkMatters(): WorkMatter[] {
+    return (this.db.prepare(`
+      SELECT ${MATTER_COLUMNS} FROM work_matter WHERE voucher_no IS NULL ORDER BY updated_at DESC, id DESC LIMIT 20
+    `).all() as unknown as WorkMatterRow[]).map(matterFromRow)
+  }
+
+  reportPendingMatter(periodKey: string): WorkMatter | undefined {
+    const row = this.db.prepare(`
+      SELECT ${MATTER_COLUMNS} FROM work_matter
+      WHERE period = ? AND voucher_no IS NULL AND json_array_length(missing_json) > 0
+      ORDER BY id ASC LIMIT 1
+    `).get(periodKey) as unknown as WorkMatterRow | undefined
+    return row && matterFromRow(row)
+  }
+
+  createWorkMatter(title: string, period: string | null, missing: readonly string[]): WorkMatter {
+    return matterFromRow(this.db.prepare(`
+      INSERT INTO work_matter (id, title, period, missing_json, updated_at) VALUES (?, ?, ?, ?, ?) RETURNING ${MATTER_COLUMNS}
+    `).get(workId(), title, period, JSON.stringify(missing), new Date().toISOString()) as unknown as WorkMatterRow)
+  }
+
+  updateWorkMatter(matter: WorkMatter): WorkMatter {
+    const updated = this.db.prepare(`
+      UPDATE work_matter
+      SET missing_json = ?, material_links_json = ?, revision = revision + 1, updated_at = ?
+      WHERE id = ? AND revision = ?
+    `).run(JSON.stringify(matter.missing), JSON.stringify(matter.materialLinks), new Date().toISOString(), matter.id, matter.revision)
+    if (updated.changes !== 1) throw new Error('待办事项已更新')
+    return this.workMatter(matter.id)!
+  }
+
+  finishWorkMatter(id: number, revision: number, voucherNo: string, postingHash: string): void {
+    const updated = this.db.prepare(`
+      UPDATE work_matter SET voucher_no = ?, posting_hash = ?, revision = revision + 1, updated_at = ?
+      WHERE id = ? AND revision = ? AND voucher_no IS NULL
+    `).run(voucherNo, postingHash, new Date().toISOString(), id, revision)
+    if (updated.changes !== 1) throw new Error('待办事项在写入凭证时发生变化')
   }
 
   /** 录过期初余额的时间，没录过为 undefined。录的是空表（新成立的公司）也算录过。 */
@@ -418,6 +572,24 @@ export class BookStore {
       subjectName: r.name,
       netDebitCents: r.net,
     }))
+  }
+
+  historicalPeriods(): string[] {
+    const periods = this.db.prepare('SELECT period_key FROM historical_book_period ORDER BY period_key').all() as { period_key: string }[]
+    return periods.map(period => period.period_key)
+  }
+
+  historicalOpening(periodKey: string): SubjectMovement[] | undefined {
+    const row = this.db.prepare('SELECT opening_json FROM historical_book_period WHERE period_key = ?')
+      .get(periodKey) as { opening_json: string } | undefined
+    if (row === undefined) return undefined
+    const balances = JSON.parse(row.opening_json) as (Omit<SubjectMovement, 'netDebitCents'> & { netDebitCents: string })[]
+    return balances.map(balance => ({ ...balance, netDebitCents: BigInt(balance.netDebitCents) }))
+  }
+
+  saveHistoricalOpening(periodKey: string, rows: readonly SubjectMovement[]): void {
+    const encoded = JSON.stringify(rows.map(row => ({ ...row, netDebitCents: row.netDebitCents.toString() })))
+    this.db.prepare('INSERT INTO historical_book_period (period_key, opening_json) VALUES (?, ?)').run(periodKey, encoded)
   }
 
   /** 整体替换期初余额。 */
@@ -595,6 +767,10 @@ export class BookStore {
    * `excludeEventKinds` 里的凭证不算，查利润时用它排除损益结转。
    */
   movements(toPeriod: string, fromPeriod = '', excludeEventKinds: readonly string[] = []): SubjectMovement[] {
+    const takeover = fromPeriod === '' ? this.company()?.accountingStartMonth : undefined
+    const historical = takeover && toPeriod < takeover ? this.historicalOpening(toPeriod) : undefined
+    const lower = fromPeriod || (historical ? toPeriod : takeover ?? '')
+    const anchorAtTakeover = fromPeriod === '' && (takeover === undefined || toPeriod >= takeover)
     const placeholders = excludeEventKinds.map(() => '?').join(', ')
     const stmt = this.db.prepare(
       `SELECT code, max(name) AS name, sum(net) AS net FROM (
@@ -604,12 +780,16 @@ export class BookStore {
          WHERE v.period_key <= ? AND v.period_key >= ? AND v.voided_at IS NULL
            ${excludeEventKinds.length ? `AND v.event_kind NOT IN (${placeholders})` : ''}
          UNION ALL
-         SELECT subject_code, subject_name, net_debit_cents FROM opening_balance WHERE ? = ''
+         SELECT subject_code, subject_name, net_debit_cents FROM opening_balance WHERE ? = 1
        ) GROUP BY code ORDER BY code`,
     )
     stmt.setReadBigInts(true)
-    const rows = stmt.all(toPeriod, fromPeriod, ...excludeEventKinds, fromPeriod) as { code: string; name: string; net: bigint }[]
-    return rows.map((r) => ({ subjectCode: r.code, subjectName: r.name, netDebitCents: r.net }))
+    const rows = stmt.all(toPeriod, lower, ...excludeEventKinds, anchorAtTakeover ? 1 : 0) as { code: string; name: string; net: bigint }[]
+    const movements = new Map(rows.map(row => [row.code, { subjectCode: row.code, subjectName: row.name, netDebitCents: row.net }]))
+    for (const prior of historical ?? []) {
+      movements.set(prior.subjectCode, { ...prior, netDebitCents: prior.netDebitCents + (movements.get(prior.subjectCode)?.netDebitCents ?? 0n) })
+    }
+    return [...movements.values()].sort((a, b) => a.subjectCode.localeCompare(b.subjectCode))
   }
 
   saveInvoice(input: {

@@ -5,11 +5,6 @@ const reportUploadLabels = {
   'transaction-evidence': '上传本笔发票或凭据',
   invoice: '上传发票',
 }
-const reportPanelStyle = {
-  border: '1px solid color-mix(in srgb, currentColor 14%, transparent)',
-  borderRadius: 12, margin: '0 0 12px', padding: '14px clamp(10px, 4%, 18px)', minWidth: 0,
-  background: 'color-mix(in srgb, var(--dsw-static-deepseek-600, #1b6f4a) 2%, var(--dsw-alias-fill-primary, transparent))',
-}
 
 export function companyReportDefinition(toolResultText) {
   const role = (event, kind = 'update') => Number.isSafeInteger(event.data?.turn)
@@ -67,7 +62,7 @@ export function downloadCompanyReport(file) {
   window.setTimeout(() => window.URL.revokeObjectURL(url), 60_000)
 }
 
-export function registerCompanyReportChat(ctx, { jsx, usePreset, useState, useRef, toolResultText, buttonStyle }) {
+export function registerCompanyReportChat(ctx, { jsx, usePreset, useState, useRef, toolResultText, buttonStyle, panelSectionStyle }) {
   ctx.inject(['uiConversation'], scope => {
     scope.effect(() => scope.uiConversation.events.register(companyReportDefinition(toolResultText)), 'dsh-qianlai: company report')
   })
@@ -129,7 +124,7 @@ export function registerCompanyReportChat(ctx, { jsx, usePreset, useState, useRe
       const versions = data.versions ?? []
       const current = generated ? [generated.artifact, ...versions.filter(item => item.id !== generated.artifact.id)] : versions
       const summary = generated?.workbookSummary ?? data.workbookSummary
-      return jsx('section', { 'aria-label': title, style: reportPanelStyle,
+      return jsx('section', { 'aria-label': title, style: panelSectionStyle,
         children: [
           jsx('strong', { children: title }),
           jsx('p', { style: { margin: '7px 0 10px' }, children:

@@ -39,7 +39,7 @@ function validPeriod(store: BookStore, periodKey: string, now: Date) {
   const company = store.company()
   if (!company) return refuse('NO_BOOK', '本机还没有账本。')
   if (!PERIOD_KEY.test(periodKey)) return refuse('PERIOD_INVALID', `月份要写成 YYYY-MM，收到的是 ${periodKey}。`)
-  if (periodKey < company.accountingStartMonth)
+  if (periodKey < company.accountingStartMonth && !store.historicalOpening(periodKey))
     return refuse('PERIOD_BEFORE_BOOK', `这本账从 ${company.accountingStartMonth} 开始记，没有 ${periodKey} 的账。`)
   if (periodKey > todayInChina(now).slice(0, 7)) return refuse('PERIOD_FUTURE', `${periodKey} 还没到。`)
   return company
@@ -50,7 +50,7 @@ function validPeriod(store: BookStore, periodKey: string, now: Date) {
  * 每个账户的月末余额 = 盖住月末那份流水的期初余额 + 这份流水里月末及以前的收支。
  * 流水没交齐时先不核，免得同一个缺口报两遍。
  */
-function bankBalanceCheck(store: BookStore, bankSubject: string, periodKey: string, statementsComplete: boolean) {
+export function bankBalanceCheck(store: BookStore, bankSubject: string, periodKey: string, statementsComplete: boolean) {
   const blockers: Record<string, unknown>[] = []
   if (!statementsComplete) {
     blockers.push({ kind: 'bank_balance_pending', message: '银行流水交齐以后再核对余额。' })
@@ -89,12 +89,17 @@ function bankBalanceCheck(store: BookStore, bankSubject: string, periodKey: stri
 
 function runChecks(store: BookStore, pack: LoadedPack, periodKey: string, startMonth: string, now: Date) {
   const range = monthRange(periodKey)
+  const businessDate = todayInChina(now)
+  const periodEnded = range.to < businessDate
+  const statementRange = { from: range.from, to: periodEnded ? range.to : businessDate }
   const transferIds = new Set(balanceTransferItems(pack.payload).map((i) => i.itemId))
   const vouchers = store.vouchers({ periodKey }).filter((v) => !transferIds.has(v.eventKind))
   const lines = store.statementLines(range)
 
   const coverage = new Map<string, { from: string; to: string }[]>()
-  for (const c of store.statementCoverage()) coverage.set(c.accountRef, [...(coverage.get(c.accountRef) ?? []), c])
+  for (const c of store.statementCoverage()) {
+    if (c.to >= startMonth + '-01') coverage.set(c.accountRef, [...(coverage.get(c.accountRef) ?? []), c])
+  }
   const bankSubject = packParameter(pack.payload, 'transaction.account.bank.subject')
   if (coverage.size === 0 && bankSubject && vouchers.some((v) => v.legs.some((l) => l.subjectCode === bankSubject)))
     coverage.set(UNREGISTERED_BANK_ACCOUNT, [])
@@ -106,7 +111,7 @@ function runChecks(store: BookStore, pack: LoadedPack, periodKey: string, startM
       periodKey === startMonth
         ? { kind: 'first_period' }
         : { kind: store.lockedPeriods().includes(prev) ? 'locked' : 'open', periodKey: prev },
-    accounts: [...coverage].map(([accountRef, coveredRanges]) => ({ accountRef, coveredRanges })),
+    accounts: [...coverage].map(([accountRef, coveredRanges]) => ({ accountRef, coveredRanges, requiredRange: statementRange })),
     unexplainedTransactionRefs: lines.filter((l) => !l.voucherNo).map((l) => String(l.id)),
     events: vouchers.map((v) => ({
       eventRef: v.voucherNo,
@@ -172,13 +177,17 @@ function runChecks(store: BookStore, pack: LoadedPack, periodKey: string, startM
     }
   }
   const checks: { check: string; passed: boolean; blockers: object[] }[] = report.checks.map((c) => ({
-    check: CHECK_NAMES[c.checkId],
+    check: c.checkId === 'statement_complete' && !periodEnded
+      ? `银行流水覆盖检查截至 ${statementRange.to}`
+      : CHECK_NAMES[c.checkId],
     passed: c.passed,
     blockers: c.blockers.map(describe),
   }))
   if (bankSubject) {
     const complete = report.checks.find((c) => c.checkId === 'statement_complete')?.passed ?? true
-    checks.push(bankBalanceCheck(store, bankSubject, periodKey, complete))
+    checks.push(periodEnded
+      ? bankBalanceCheck(store, bankSubject, periodKey, complete)
+      : { check: BANK_BALANCE_CHECK, passed: false, blockers: [{ kind: 'bank_balance_pending', message: '月末余额待本期结束后核对。' }] })
   }
   const openingConfirmed = store.openingBalancesSetAt() !== undefined
   const corrections = store.pendingCorrections(periodKey)
@@ -186,12 +195,14 @@ function runChecks(store: BookStore, pack: LoadedPack, periodKey: string, startM
     check: '已确认在本月补记的更正凭证已入账', passed: false,
     blockers: corrections.map(row => ({ kind: 'correction_pending', ...row, replacementPeriod: periodKey })),
   })
-  const periodEnded = periodKey < todayInChina(now).slice(0, 7)
   checks.push(
     { check: '期初余额已经确认（含全零）', passed: openingConfirmed, blockers: openingConfirmed ? [] : [{ kind: 'opening_balances_unconfirmed' }] },
     { check: '本月业务期间已经结束', passed: periodEnded, blockers: periodEnded ? [] : [{ kind: 'period_not_ended', periodKey }] },
   )
   return {
+    businessDate,
+    periodEnded,
+    statementRange,
     canClose: checks.every((c) => c.passed),
     checks,
     atClose: [...transferIds].map(itemName),
@@ -202,8 +213,11 @@ function runChecks(store: BookStore, pack: LoadedPack, periodKey: string, startM
 export function closingCheck(store: BookStore, pack: LoadedPack, periodKey: string, now: Date) {
   const company = validPeriod(store, periodKey, now)
   if ('accepted' in company) return company
-  if (store.lockedPeriods().includes(periodKey))
-    return { accepted: true as const, periodKey, locked: true, canClose: false, message: `${periodKey} 已经结过账了。` }
+  if (store.lockedPeriods().includes(periodKey)) {
+    const history = periodKey < company.accountingStartMonth
+    return { accepted: true as const, periodKey, locked: true, canClose: false,
+      message: history ? `${periodKey} 的历史补账已核对并确认。` : `${periodKey} 已经结过账了。` }
+  }
   return {
     accepted: true as const,
     periodKey,
@@ -213,12 +227,52 @@ export function closingCheck(store: BookStore, pack: LoadedPack, periodKey: stri
   }
 }
 
-/**
- * 结账：所有检查通过才做。先按包声明做损益结转（把这个月损益科目的余额转进声明的科目），再把这个月锁住，
- * 之后不能再往里记账或导流水。
- *
- * 结转分录按余额算、不按规则推，做法与 moneycome `finance-ledger/balance-transfer.ts` 相同。
- */
+/** 按会计包结转当月损益。调用者在核对通过的事务内执行。 */
+export function postBalanceTransfers(store: BookStore, pack: LoadedPack, periodKey: string, now: Date): string[] {
+  const subjects = new Map(pack.payload.catalogs[0]!.subjects.map((s) => [s.subjectCode, s]))
+  const posted: string[] = []
+  for (const item of balanceTransferItems(pack.payload)) {
+    const transfer = item.balanceTransfer!
+    const inScope = new Set(
+      pack.payload.reportLines.filter((l) => l.reportId === transfer.fromReportId).flatMap((l) => l.subjectCodes),
+    )
+    const legs: LedgerPosting['legs'][number][] = []
+    let net = 0n
+    for (const m of store.movements(periodKey, periodKey)) {
+      if (!inScope.has(m.subjectCode) || m.netDebitCents === 0n) continue
+      // 借方余额就贷方冲平，贷方余额就借方冲平。
+      const debit = m.netDebitCents < 0n
+      const amount = debit ? -m.netDebitCents : m.netDebitCents
+      net += debit ? amount : -amount
+      legs.push({ direction: debit ? 'debit' : 'credit', subjectCode: m.subjectCode, subjectName: m.subjectName, amount: formatCents(amount), amountSource: 'balance' })
+    }
+    if (legs.length === 0) continue
+    const target = subjects.get(transfer.toSubjectCode)!
+    if (net !== 0n)
+      legs.push({
+        direction: net > 0n ? 'credit' : 'debit',
+        subjectCode: target.subjectCode,
+        subjectName: target.subjectName,
+        amount: formatCents(net > 0n ? net : -net),
+        amountSource: 'balance',
+      })
+    const saved = store.postVoucher({
+      periodKey,
+      voucherDate: monthRange(periodKey).to,
+      summary: `${periodKey} ${item.itemName}`,
+      eventKind: item.itemId,
+      facts: {},
+      posting: { eventId: `close-${periodKey}-${item.itemId}`, packRef: pack.packRef, ruleId: item.itemId, legs },
+      requiredRoles: [],
+      evidenceRoles: [],
+      now,
+    })
+    posted.push(saved.voucherNo)
+  }
+  return posted
+}
+
+/** 全部检查通过后结转并锁月。 */
 export function closePeriod(store: BookStore, pack: LoadedPack, periodKey: string, now: Date) {
   const company = validPeriod(store, periodKey, now)
   if ('accepted' in company) return company
@@ -228,48 +282,10 @@ export function closePeriod(store: BookStore, pack: LoadedPack, periodKey: strin
   if (!checks.canClose) return refuse('CLOSING_BLOCKED', '还有没过的检查项，这个月先不能结账。', checks.checks.filter((c) => !c.passed))
 
   const profit = store.postedPeriods().includes(periodKey) ? readProfit(store, pack, periodKey) : undefined
-  const subjects = new Map(pack.payload.catalogs[0]!.subjects.map((s) => [s.subjectCode, s]))
-  const posted: string[] = []
-  store.transaction(() => {
-    for (const item of balanceTransferItems(pack.payload)) {
-      const transfer = item.balanceTransfer!
-      const inScope = new Set(
-        pack.payload.reportLines.filter((l) => l.reportId === transfer.fromReportId).flatMap((l) => l.subjectCodes),
-      )
-      const legs: LedgerPosting['legs'][number][] = []
-      let net = 0n
-      for (const m of store.movements(periodKey, periodKey)) {
-        if (!inScope.has(m.subjectCode) || m.netDebitCents === 0n) continue
-        // 借方余额就贷方冲平，贷方余额就借方冲平。
-        const debit = m.netDebitCents < 0n
-        const amount = debit ? -m.netDebitCents : m.netDebitCents
-        net += debit ? amount : -amount
-        legs.push({ direction: debit ? 'debit' : 'credit', subjectCode: m.subjectCode, subjectName: m.subjectName, amount: formatCents(amount), amountSource: 'balance' })
-      }
-      if (legs.length === 0) continue
-      const target = subjects.get(transfer.toSubjectCode)!
-      if (net !== 0n)
-        legs.push({
-          direction: net > 0n ? 'credit' : 'debit',
-          subjectCode: target.subjectCode,
-          subjectName: target.subjectName,
-          amount: formatCents(net > 0n ? net : -net),
-          amountSource: 'balance',
-        })
-      const saved = store.postVoucher({
-        periodKey,
-        voucherDate: monthRange(periodKey).to,
-        summary: `${periodKey} ${item.itemName}`,
-        eventKind: item.itemId,
-        facts: {},
-        posting: { eventId: `close-${periodKey}-${item.itemId}`, packRef: pack.packRef, ruleId: item.itemId, legs },
-        requiredRoles: [],
-        evidenceRoles: [],
-        now,
-      })
-      posted.push(saved.voucherNo)
-    }
+  const posted = store.transaction(() => {
+    const vouchers = postBalanceTransfers(store, pack, periodKey, now)
     store.lockPeriod(periodKey, now)
+    return vouchers
   })
   return {
     accepted: true as const,
