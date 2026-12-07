@@ -10,6 +10,7 @@ import type { BookStore, WorkEvent } from './store.js'
 const SCHEDULE = 'local-work:payroll-schedule'
 const DRAFT = 'local-work:payroll-draft'
 const PAYMENT = 'local-work:payroll-payment'
+const PAYMENT_BATCH = 'local-work:payroll-payment-batch'
 const PAYMENT_STATUS = 'local-work:payroll-payment-status'
 
 const amounts = ['gross', 'personalSocial', 'personalHousing', 'individualTax', 'otherDeduction', 'net'] as const
@@ -23,12 +24,26 @@ type PayrollRow = Readonly<Record<AmountKey, string>> & {
 interface Draft { materialId?: number; rows: PayrollRow[] }
 interface Schedule { mode: 'recurring' | 'once' | 'paused'; payday?: number }
 interface Payment { employeeId: string; paidOn: string; amount: string; statementLineId?: number; materialId?: number; reference?: string }
+interface PaymentBatch { statementLineId: number; paidOn: string; totalAmount: string; payments: Payment[] }
 interface PaymentStatus { employeeId: string; status: 'unpaid' | 'unknown' }
+
+export interface PayrollStatementMatch {
+  readonly kind: 'batch-all' | 'single-employee'
+  readonly statementLineId: number
+  readonly accountRef: string
+  readonly paidOn: string
+  readonly amount: string
+  readonly availableAmount: string
+  readonly counterparty: string
+  readonly description: string
+  readonly allocations: readonly { readonly employeeId: string; readonly name: string; readonly amount: string }[]
+}
 
 export type PayrollProposal =
   | { operation: typeof SCHEDULE; periodKey: string; revision: number; value: Schedule; summary: string[] }
   | { operation: typeof DRAFT; periodKey: string; revision: number; value: Draft; summary: string[] }
   | { operation: typeof PAYMENT; periodKey: string; revision: number; value: Payment; summary: string[] }
+  | { operation: typeof PAYMENT_BATCH; periodKey: string; revision: number; value: PaymentBatch; summary: string[] }
   | { operation: typeof PAYMENT_STATUS; periodKey: string; revision: number; value: PaymentStatus; summary: string[] }
 
 const clean = (value: unknown, limit: number): string => typeof value === 'string' && !/[\p{C}]/u.test(value)
@@ -65,6 +80,79 @@ function scheduleAt(store: BookStore, periodKey: string) {
   }
 }
 
+function nextMonth(periodKey: string): string {
+  const [y, m] = periodKey.split('-').map(Number) as [number, number]
+  return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`
+}
+
+function suggestPayrollStatements(
+  store: BookStore,
+  periodKey: string,
+  rows: readonly (PayrollRow & { remaining: string })[],
+): PayrollStatementMatch[] {
+  const unpaid = rows
+    .map(row => ({ employeeId: row.employeeId, name: row.name, remaining: row.remaining, cents: parseAmountToCents(row.remaining) ?? 0n }))
+    .filter(row => row.cents > 0n)
+  if (!unpaid.length) return []
+  const remainingTotal = unpaid.reduce((sum, row) => sum + row.cents, 0n)
+  const allPayments = events(store, PAYMENT)
+  const usedInOtherPeriod = new Set<number>()
+  const usedInThisPeriod = new Map<number, bigint>()
+  for (const event of allPayments) {
+    const lineId = event.result.statementLineId
+    if (!positiveId(lineId)) continue
+    if (event.request.periodKey !== periodKey) {
+      usedInOtherPeriod.add(lineId)
+    } else {
+      const amt = parseAmountToCents(String(event.result.amount ?? '')) ?? 0n
+      usedInThisPeriod.set(lineId, (usedInThisPeriod.get(lineId) ?? 0n) + amt)
+    }
+  }
+  const from = monthRange(periodKey).from
+  const to = monthRange(nextMonth(periodKey)).to
+  const candidates: (PayrollStatementMatch & { score: number })[] = []
+  for (const line of store.statementLines({ from, to })) {
+    if (line.signedCents >= 0n || usedInOtherPeriod.has(line.id)) continue
+    const outflow = -line.signedCents
+    const available = outflow - (usedInThisPeriod.get(line.id) ?? 0n)
+    if (available <= 0n) continue
+    const keywordBonus = /工资|代发|薪/.test((line.description ?? '') + ' ' + (line.counterparty ?? '')) ? 10 : 0
+    if (unpaid.length > 1 && available === remainingTotal) {
+      candidates.push({
+        score: 100 + keywordBonus,
+        kind: 'batch-all',
+        statementLineId: line.id,
+        accountRef: line.accountRef,
+        paidOn: line.occurredOn,
+        amount: formatCents(outflow),
+        availableAmount: formatCents(available),
+        counterparty: line.counterparty ?? '',
+        description: line.description ?? '',
+        allocations: unpaid.map(row => ({ employeeId: row.employeeId, name: row.name, amount: row.remaining })),
+      })
+      continue
+    }
+    const single = unpaid.filter(row => row.cents === available)
+    if (single.length === 1) {
+      const target = single[0]!
+      candidates.push({
+        score: 50 + keywordBonus,
+        kind: 'single-employee',
+        statementLineId: line.id,
+        accountRef: line.accountRef,
+        paidOn: line.occurredOn,
+        amount: formatCents(outflow),
+        availableAmount: formatCents(available),
+        counterparty: line.counterparty ?? '',
+        description: line.description ?? '',
+        allocations: [{ employeeId: target.employeeId, name: target.name, amount: target.remaining }],
+      })
+    }
+  }
+  candidates.sort((a, b) => b.score - a.score || a.paidOn.localeCompare(b.paidOn) || a.statementLineId - b.statementLineId)
+  return candidates.map(({ score: _score, ...rest }) => rest)
+}
+
 function readPayroll(store: BookStore, periodKey: string, now: Date) {
   const draft = events(store, DRAFT, periodKey)[0]
   const payments = events(store, PAYMENT, periodKey)
@@ -79,6 +167,7 @@ function readPayroll(store: BookStore, periodKey: string, now: Date) {
     return { ...row, paid: formatCents(paid), remaining: formatCents(remainder), receipts: receiptRows, paymentStatus }
   })
   const schedule = scheduleAt(store, periodKey)
+  const suggestedStatementMatches = draft ? suggestPayrollStatements(store, periodKey, rows) : []
   const nextAction = !draft ? {
     kind: schedule?.mode === 'paused' ? 'paused' : 'collect-sheet',
     message: schedule?.mode === 'paused' ? '这个月已暂停发薪安排。' : '请发这个月的工资表，我先按员工核对应发、实发和扣款。',
@@ -87,12 +176,15 @@ function readPayroll(store: BookStore, periodKey: string, now: Date) {
   } : rows.every(row => row.paymentStatus === 'unpaid' || row.paymentStatus === 'not-due') ? {
     kind: 'unpaid', message: '付款仍未开始。先保留工资准备稿，实际支付后再核对。',
   } : rows.some(row => row.paymentStatus === 'partial' || row.paymentStatus === 'unconfirmed' || row.paymentStatus === 'unpaid') ? {
-    kind: 'collect-payment-proof', message: '请发已支付部分的银行回单。我会按员工逐笔核对并保留待确认的金额。',
+    kind: 'collect-payment-proof',
+    message: suggestedStatementMatches.length
+      ? '已从已导入银行流水中命中可能的工资发放记录，请确认按员工核对。'
+      : '请发已支付部分的银行回单。我会按员工逐笔核对并保留待确认的金额。',
   } : {
     kind: 'complete', message: '本期实发金额已逐笔核对。凭证和个税状态仍以相关账本和申报记录为准。',
   }
   return { accepted: true as const, periodKey, schedule, revision: draft?.id ?? 0,
-    sourceMaterialId: draft?.result.materialId, rows, nextAction }
+    sourceMaterialId: draft?.result.materialId, rows, suggestedStatementMatches, nextAction }
 }
 
 function readRow(input: unknown): PayrollRow | undefined {
@@ -230,29 +322,40 @@ function proposePayment(store: BookStore, periodKey: string, input: Record<strin
   if (!employeeId || amount === undefined || amount <= 0n)
     return refuse('PAYROLL_PAYMENT_INVALID', '请选择已核对的员工，并填写这次实际支付的金额。')
   const draft = events(store, DRAFT, periodKey)[0]
-  const row = draft && eventValue<Draft>(draft).rows.find(employee => employee.employeeId === employeeId)
+  const draftRows = draft ? eventValue<Draft>(draft).rows : []
+  const row = draftRows.find(employee => employee.employeeId === employeeId)
   if (!draft || !row) return refuse('PAYROLL_EMPLOYEE_UNKNOWN', '请先核对这个月该员工的工资资料。')
   if (input.revision !== draft.id) return refuse('PAYROLL_REVISION_CHANGED', '工资草稿已更新，请先核对最新版本。')
+  const receipts = events(store, PAYMENT)
   let value: Payment
   if (positiveId(input.statementLineId) && input.materialId === undefined && input.reference === undefined) {
     const line = store.statementLines({ ids: [input.statementLineId] })[0]
-    if (!line || line.occurredOn !== paidOn || line.signedCents !== -amount)
+    if (!line || line.occurredOn !== paidOn || line.signedCents >= 0n)
       return refuse('PAYROLL_PAYMENT_SOURCE_INVALID', '流水日期、支出方向或金额与这一笔付款不符。请核对回单。')
     value = { employeeId, paidOn, amount: formatCents(amount), statementLineId: input.statementLineId }
+    const sameLine = receipts.filter(e => e.result.statementLineId === input.statementLineId)
+    const exactDuplicate = sameLine.find(e => e.request.periodKey === periodKey && JSON.stringify(e.result) === JSON.stringify(value))
+    if (exactDuplicate)
+      return { accepted: true as const, duplicate: true, paymentId: exactDuplicate.id, message: '这笔付款已经核对。' }
+    if (sameLine.some(e => e.request.periodKey !== periodKey || e.result.employeeId === employeeId))
+      return refuse('PAYROLL_PAYMENT_ALREADY_USED', '这笔付款凭据已用于工资核对，请先查看原记录。', { paymentId: sameLine[0]!.id })
+    const outflow = -line.signedCents
+    const allocated = sameLine.reduce((sum, e) => sum + (parseAmountToCents(String(e.result.amount ?? '')) ?? 0n), 0n)
+    const draftNetTotal = draftRows.reduce((sum, item) => sum + (parseAmountToCents(item.net) ?? 0n), 0n)
+    if (allocated + amount > outflow || (outflow !== amount && outflow > draftNetTotal))
+      return refuse('PAYROLL_PAYMENT_SOURCE_INVALID', '流水日期、支出方向或金额与这一笔付款不符。请核对回单。')
   } else if (positiveId(input.materialId) && input.statementLineId === undefined && store.workMaterial(input.materialId)?.status === 'read') {
     const reference = keyText(input.reference, 100)
     if (!reference) return refuse('PAYROLL_RECEIPT_REFERENCE_NEEDED', '请先核对回单的交易号或原件中唯一的付款行号。')
     value = { employeeId, paidOn, amount: formatCents(amount), materialId: input.materialId, reference }
+    const duplicate = receipts.find(e => e.result.materialId === value.materialId && e.result.reference === value.reference)
+    if (duplicate) {
+      if (JSON.stringify(duplicate.result) === JSON.stringify(value) && duplicate.request.periodKey === periodKey)
+        return { accepted: true as const, duplicate: true, paymentId: duplicate.id, message: '这笔付款已经核对。' }
+      return refuse('PAYROLL_PAYMENT_ALREADY_USED', '这笔付款凭据已用于工资核对，请先查看原记录。', { paymentId: duplicate.id })
+    }
   } else {
     return refuse('PAYROLL_PAYMENT_SOURCE_NEEDED', '需要已导入的银行流水，或已读取的付款回单。')
-  }
-  const receipts = events(store, PAYMENT)
-  const duplicate = receipts.find(e => value.statementLineId !== undefined ? e.result.statementLineId === value.statementLineId
-    : e.result.materialId === value.materialId && e.result.reference === value.reference)
-  if (duplicate) {
-    if (JSON.stringify(duplicate.result) === JSON.stringify(value) && duplicate.request.periodKey === periodKey)
-      return { accepted: true as const, duplicate: true, paymentId: duplicate.id, message: '这笔付款已经核对。' }
-    return refuse('PAYROLL_PAYMENT_ALREADY_USED', '这笔付款凭据已用于工资核对，请先查看原记录。', { paymentId: duplicate.id })
   }
   const paid = receipts.filter(e => e.request.periodKey === periodKey && e.result.employeeId === employeeId)
     .reduce((sum, receipt) => sum + parseAmountToCents(String(receipt.result.amount))!, 0n)
@@ -261,6 +364,76 @@ function proposePayment(store: BookStore, periodKey: string, input: Record<strin
   return { operation: PAYMENT, periodKey, revision: receipts[0]?.id ?? 0, value, summary: [
     row.name, '工资所属月 ' + periodKey, '实付日 ' + paidOn, '核对付款 ' + value.amount + ' 元。',
     '本次只保存付款核对结果。',
+  ] } satisfies PayrollProposal
+}
+
+function proposePaymentBatch(store: BookStore, periodKey: string, input: Record<string, unknown>, now: Date) {
+  const paidOn = typeof input.paidOn === 'string' ? input.paidOn : ''
+  const company = store.company()!
+  if (!isCalendarDate(paidOn) || paidOn < monthRange(company.accountingStartMonth).from || paidOn > todayInChina(now))
+    return refuse('PAYROLL_PAYMENT_DATE_INVALID', '请填写账本期间内已经发生的实际付款日期。')
+  if (!positiveId(input.statementLineId))
+    return refuse('PAYROLL_PAYMENT_SOURCE_NEEDED', '请选择用于批量代发工资的已导入银行支出流水。')
+  const draft = events(store, DRAFT, periodKey)[0]
+  if (!draft) return refuse('PAYROLL_DRAFT_MISSING', '请先核对并保存这个月的工资准备稿。')
+  if (input.revision !== draft.id) return refuse('PAYROLL_REVISION_CHANGED', '工资草稿已更新，请先核对最新版本。')
+  const line = store.statementLines({ ids: [input.statementLineId] })[0]
+  if (!line || line.occurredOn !== paidOn || line.signedCents >= 0n)
+    return refuse('PAYROLL_PAYMENT_SOURCE_INVALID', '流水日期、支出方向或金额与本次批量代发不符。请核对银行对账单。')
+  const receipts = events(store, PAYMENT)
+  const sameLine = receipts.filter(e => e.result.statementLineId === input.statementLineId)
+  if (sameLine.some(e => e.request.periodKey !== periodKey))
+    return refuse('PAYROLL_PAYMENT_ALREADY_USED', '这笔银行支出流水已用于其他月份的工资核对。')
+  const draftRows = eventValue<Draft>(draft).rows
+  const rowById = new Map(draftRows.map(row => [row.employeeId, row]))
+  const paidByEmployee = new Map<string, bigint>()
+  for (const e of receipts) {
+    if (e.request.periodKey !== periodKey) continue
+    const id = String(e.result.employeeId ?? '')
+    const amt = parseAmountToCents(String(e.result.amount ?? '')) ?? 0n
+    paidByEmployee.set(id, (paidByEmployee.get(id) ?? 0n) + amt)
+  }
+  const outflow = -line.signedCents
+  const allocatedOnLine = sameLine.reduce((sum, e) => sum + (parseAmountToCents(String(e.result.amount ?? '')) ?? 0n), 0n)
+  const availableOnLine = outflow - allocatedOnLine
+  const rawAllocations = input.allocations === undefined
+    ? draftRows.flatMap(row => {
+      const rem = (parseAmountToCents(row.net) ?? 0n) - (paidByEmployee.get(row.employeeId) ?? 0n)
+      return rem > 0n ? [{ employeeId: row.employeeId, amount: formatCents(rem) }] : []
+    })
+    : input.allocations
+  if (!Array.isArray(rawAllocations) || !rawAllocations.length)
+    return refuse('PAYROLL_PAYMENT_INVALID', '没有待核对的员工实发金额。')
+  const seen = new Set<string>()
+  const payments: Payment[] = []
+  let batchTotal = 0n
+  for (const entry of rawAllocations) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry))
+      return refuse('PAYROLL_PAYMENT_INVALID', '请按员工核对每笔分摊金额。')
+    const rec = entry as Record<string, unknown>
+    const empId = keyText(rec.employeeId, 64)
+    const amt = money(rec.amount)
+    const row = rowById.get(empId)
+    if (!empId || !row || amt === undefined || amt <= 0n || seen.has(empId))
+      return refuse('PAYROLL_PAYMENT_INVALID', '请按已核对的员工填写不重复的实发分摊金额。')
+    if (sameLine.some(e => e.result.employeeId === empId))
+      return refuse('PAYROLL_PAYMENT_ALREADY_USED', `${row.name}已在这笔银行流水中核对过，请勿重复分摊。`)
+    seen.add(empId)
+    const alreadyPaid = paidByEmployee.get(empId) ?? 0n
+    if (alreadyPaid + amt > (parseAmountToCents(row.net) ?? 0n))
+      return refuse('PAYROLL_OVERPAYMENT', `${row.name}的分摊金额超出本月剩余实发金额。`)
+    batchTotal += amt
+    payments.push({ employeeId: empId, paidOn, amount: formatCents(amt), statementLineId: input.statementLineId })
+  }
+  if (batchTotal !== availableOnLine)
+    return refuse('PAYROLL_PAYMENT_SOURCE_INVALID', `员工分摊合计 ${formatCents(batchTotal)} 元，与该笔银行流水可用支出 ${formatCents(availableOnLine)} 元不一致。请核对明细。`)
+  const namesSummary = payments.map(p => `${rowById.get(p.employeeId)!.name} ${p.amount} 元`).join('；')
+  const value: PaymentBatch = { statementLineId: input.statementLineId, paidOn, totalAmount: formatCents(batchTotal), payments }
+  return { operation: PAYMENT_BATCH, periodKey, revision: receipts[0]?.id ?? 0, value, summary: [
+    '工资所属月 ' + periodKey,
+    `银行批量代发 ${paidOn} 共 ${value.totalAmount} 元（${line.accountRef}）`,
+    namesSummary,
+    '本次按员工分别保存付款核对结果。',
   ] } satisfies PayrollProposal
 }
 
@@ -309,6 +482,7 @@ export function reviewPayroll(store: BookStore, input: Record<string, unknown>, 
   if (input.action === 'schedule') return proposeSchedule(store, periodKey, input)
   if (input.action === 'draft') return proposeDraft(store, periodKey, input)
   if (input.action === 'payment') return proposePayment(store, periodKey, input, now)
+  if (input.action === 'payment-batch') return proposePaymentBatch(store, periodKey, input, now)
   if (input.action === 'payment-state') return proposePaymentStatus(store, periodKey, input)
   return refuse('PAYROLL_ACTION_INVALID', '请选择当前需要办理的工资事项。')
 }
@@ -318,12 +492,30 @@ export function savePayroll(store: BookStore, old: PayrollProposal, input: Recor
     const next = reviewPayroll(store, input, now, '')
     if (!('operation' in next) || JSON.stringify(next) !== JSON.stringify(old))
       return refuse('PAYROLL_CHANGED', '确认期间工资资料有变动，请重新核对。')
+    if (old.operation === PAYMENT_BATCH) {
+      let lastId = 0
+      for (const payment of old.value.payments) {
+        lastId = store.recordWork(PAYMENT, { periodKey: old.periodKey }, payment, now)
+      }
+      const status = readPayroll(store, old.periodKey, now)
+      return {
+        accepted: true as const,
+        periodKey: old.periodKey,
+        revision: lastId,
+        savedCount: old.value.payments.length,
+        message: `已按银行批量代发记录核对 ${old.value.payments.length} 名员工实发付款。`,
+        nextAction: status.nextAction,
+        suggestedStatementMatches: status.suggestedStatementMatches,
+      }
+    }
     const current = events(store, old.operation, old.periodKey)[0]
     if (old.operation !== PAYMENT && current && JSON.stringify(current.result) === JSON.stringify(old.value))
       return { accepted: true as const, duplicate: true, periodKey: old.periodKey, revision: current.id }
     const id = store.recordWork(old.operation, { periodKey: old.periodKey }, old.value, now)
+    const status = readPayroll(store, old.periodKey, now)
     return { accepted: true as const, periodKey: old.periodKey, revision: id,
-      message: '已保存本次工资核对结果。', nextAction: readPayroll(store, old.periodKey, now).nextAction }
+      message: '已保存本次工资核对结果。', nextAction: status.nextAction,
+      ...(status.suggestedStatementMatches.length ? { suggestedStatementMatches: status.suggestedStatementMatches } : {}) }
   })
 }
 

@@ -1,14 +1,22 @@
 import { formatCents, parseAmountToCents } from '@moneycome/fintax-core'
 
-import { isCalendarDate, PERIOD_KEY, refuse, todayInChina } from './period.js'
+import { isCalendarDate, monthRange, PERIOD_KEY, refuse, todayInChina } from './period.js'
 import type { BookStore, WorkEvent } from './store.js'
 
 type Benefit = 'insurance' | 'housing'
 type EnrollmentStatus = 'pending' | 'verified' | 'failed'
 interface Enrollment { employeeId: string; name: string; status: EnrollmentStatus; materialId?: number; reason?: string }
 interface Row { employeeId: string; name: string; companyAmount: string; personalAmount: string }
-interface Paid { paidOn: string; materialId: number; reference: string; paidTotal: string }
+interface Paid { paidOn: string; materialId?: number; statementLineId?: number; reference: string; paidTotal: string }
 interface Contribution { originId?: number; rows: Row[]; materialId?: number; paid?: Paid }
+export interface BenefitStatementMatch {
+  readonly statementLineId: number
+  readonly accountRef: string
+  readonly paidOn: string
+  readonly amount: string
+  readonly counterparty: string
+  readonly description: string
+}
 const ENROLLMENT = 'local-work:benefit-enrollment'
 const CONTRIBUTION = 'local-work:benefit-contribution'
 const label: Record<Benefit, string> = { insurance: '社保', housing: '公积金' }
@@ -41,6 +49,40 @@ function totals(rows: Row[]) {
   return { companyTotal: formatCents(company), personalTotal: formatCents(personal), total: formatCents(company + personal) }
 }
 
+function nextMonthKey(periodKey: string): string {
+  const [y, m] = periodKey.split('-').map(Number) as [number, number]
+  return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`
+}
+
+function suggestBenefitStatements(store: BookStore, benefit: Benefit, periodKey: string, expectedTotal: string): BenefitStatementMatch[] {
+  const expected = parseAmountToCents(expectedTotal)
+  if (expected === undefined || expected <= 0n) return []
+  const usedLineIds = new Set<number>()
+  for (const event of activeContributions(store)) {
+    const lineId = stored<Contribution>(event).paid?.statementLineId
+    if (id(lineId)) usedLineIds.add(lineId)
+  }
+  const keyword = benefit === 'insurance' ? /社保|社会保险|医保|税务/ : /公积金/
+  const from = monthRange(periodKey).from
+  const to = monthRange(nextMonthKey(periodKey)).to
+  const matched: (BenefitStatementMatch & { score: number })[] = []
+  for (const line of store.statementLines({ from, to })) {
+    if (line.signedCents >= 0n || usedLineIds.has(line.id) || -line.signedCents !== expected) continue
+    const score = keyword.test((line.description ?? '') + ' ' + (line.counterparty ?? '')) ? 10 : 1
+    matched.push({
+      score,
+      statementLineId: line.id,
+      accountRef: line.accountRef,
+      paidOn: line.occurredOn,
+      amount: formatCents(-line.signedCents),
+      counterparty: line.counterparty ?? '',
+      description: line.description ?? '',
+    })
+  }
+  matched.sort((a, b) => b.score - a.score || a.paidOn.localeCompare(b.paidOn) || a.statementLineId - b.statementLineId)
+  return matched.map(({ score: _score, ...rest }) => rest)
+}
+
 function benefitStatus(store: BookStore, benefit: Benefit, periodKey: string) {
   const enrollment = new Map<string, Enrollment>()
   for (const event of store.workEventsByOperation(ENROLLMENT).filter(e => belongsTo(e, benefit, periodKey))) {
@@ -50,6 +92,10 @@ function benefitStatus(store: BookStore, benefit: Benefit, periodKey: string) {
   const people = [...enrollment.values()]
   const latest = activeContributions(store).find(e => belongsTo(e, benefit, periodKey))
   const contribution = latest && stored<Contribution>(latest)
+  const contributionSums = contribution ? totals(contribution.rows) : undefined
+  const suggestedStatementMatches = contribution && !contribution.paid && contributionSums
+    ? suggestBenefitStatements(store, benefit, periodKey, contributionSums.total)
+    : []
   const failed = people.find(person => person.status === 'failed')
   const pending = people.find(person => person.status === 'pending')
   const nextAction = failed ? {
@@ -59,12 +105,16 @@ function benefitStatus(store: BookStore, benefit: Benefit, periodKey: string) {
   } : !contribution ? {
     kind: 'collect-contribution', message: '请发这期缴费明细。我会分开核对单位和个人金额。',
   } : !contribution.paid ? {
-    kind: 'collect-payment', message: '这期缴费明细已保存。实际缴费后请发缴费凭据。',
+    kind: 'collect-payment',
+    message: suggestedStatementMatches.length
+      ? '已从已导入银行流水中命中金额一致的缴费支出，请确认核对。'
+      : '这期缴费明细已保存。实际缴费后请发缴费凭据。',
   } : {
     kind: 'complete', message: '本期费用及缴费凭据已核对。留意实际账本的入账状态。',
   }
   return { accepted: true as const, benefit, periodKey, people,
-    contribution: latest && contribution && { ...contribution, revision: latest.id, ...totals(contribution.rows) }, nextAction }
+    contribution: latest && contribution && { ...contribution, revision: latest.id, ...contributionSums! },
+    suggestedStatementMatches, nextAction }
 }
 
 function proposeEnrollment(store: BookStore, benefit: Benefit, periodKey: string, input: Record<string, unknown>) {
@@ -137,22 +187,37 @@ function proposePaid(store: BookStore, benefit: Benefit, periodKey: string, inpu
   if (!latest || input.revision !== latest.id) return refuse('BENEFIT_REVISION_CHANGED', '请先核对这期最新的缴费资料。')
   const current = stored<Contribution>(latest)
   const paidOn = text(input.paidOn, 10)
-  const reference = text(input.reference, 100)
   const paidTotal = amount(input.paidTotal)
   if (!isCalendarDate(paidOn) || paidOn > todayInChina(now) || paidOn.slice(0, 7) < store.company()!.accountingStartMonth ||
-      !hasEvidence(store, input.materialId) || !reference || paidTotal === undefined || paidTotal <= 0n)
+      paidTotal === undefined || paidTotal <= 0n)
     return refuse('BENEFIT_PAYMENT_PROOF_INVALID', '请核对本账本期间内的实际缴费日期、金额及已读取的缴费凭据。')
   if (formatCents(paidTotal) !== totals(current.rows).total)
     return refuse('BENEFIT_PAYMENT_MISMATCH', '本次实缴金额与单位和个人明细的合计不符，请核对回执和明细。')
-  const prior = active.find(e => {
-    const match = stored<Contribution>(e).paid
-    return match?.materialId === input.materialId && match?.reference === reference
-  })
-  if (prior?.id === latest.id && current.paid?.paidOn === paidOn && current.paid.paidTotal === formatCents(paidTotal))
-    return { accepted: true as const, duplicate: true, revision: latest.id, message: '已核对过这份缴费凭据。' }
-  if (prior || current.paid) return refuse('BENEFIT_PAYMENT_ALREADY_USED', '缴费记录已经存在，请核对原记录。')
-  const value: Contribution = { ...current, originId: current.originId ?? latest.id,
-    paid: { paidOn, materialId: input.materialId, reference, paidTotal: formatCents(paidTotal) } }
+  let paid: Paid
+  if (id(input.statementLineId) && input.materialId === undefined) {
+    const line = store.statementLines({ ids: [input.statementLineId] })[0]
+    if (!line || line.occurredOn !== paidOn || line.signedCents !== -paidTotal)
+      return refuse('BENEFIT_PAYMENT_PROOF_INVALID', '银行流水的日期、支出方向或金额与本期实缴合计不符。')
+    const reference = text(input.reference, 100) || `STMT-${line.id}`
+    const prior = active.find(e => stored<Contribution>(e).paid?.statementLineId === line.id)
+    if (prior?.id === latest.id && current.paid?.paidOn === paidOn && current.paid.paidTotal === formatCents(paidTotal))
+      return { accepted: true as const, duplicate: true, revision: latest.id, message: '已核对过这份缴费凭据。' }
+    if (prior || current.paid) return refuse('BENEFIT_PAYMENT_ALREADY_USED', '缴费记录已经存在，请核对原记录。')
+    paid = { paidOn, statementLineId: line.id, reference, paidTotal: formatCents(paidTotal) }
+  } else {
+    const reference = text(input.reference, 100)
+    if (!hasEvidence(store, input.materialId) || !reference)
+      return refuse('BENEFIT_PAYMENT_PROOF_INVALID', '请核对本账本期间内的实际缴费日期、金额及已读取的缴费凭据。')
+    const prior = active.find(e => {
+      const match = stored<Contribution>(e).paid
+      return match?.materialId === input.materialId && match?.reference === reference
+    })
+    if (prior?.id === latest.id && current.paid?.paidOn === paidOn && current.paid.paidTotal === formatCents(paidTotal))
+      return { accepted: true as const, duplicate: true, revision: latest.id, message: '已核对过这份缴费凭据。' }
+    if (prior || current.paid) return refuse('BENEFIT_PAYMENT_ALREADY_USED', '缴费记录已经存在，请核对原记录。')
+    paid = { paidOn, materialId: input.materialId, reference, paidTotal: formatCents(paidTotal) }
+  }
+  const value: Contribution = { ...current, originId: current.originId ?? latest.id, paid }
   return { operation: CONTRIBUTION, benefit, periodKey, revision: latest.id, value, summary: [
     label[benefit] + '所属月 ' + periodKey, '实缴日 ' + paidOn, '实缴 ' + formatCents(paidTotal) + ' 元。',
     '保存缴费凭据。',
@@ -212,7 +277,9 @@ export function saveBenefit(store: BookStore, old: BenefitProposal, input: Recor
     if (current && belongsTo(current, old.benefit, old.periodKey) && JSON.stringify(compared) === JSON.stringify(old.value))
       return { accepted: true as const, duplicate: true, periodKey: old.periodKey, revision: current.id }
     const revision = store.recordWork(old.operation, { benefit: old.benefit, periodKey: old.periodKey }, old.value, now)
+    const status = benefitStatus(store, old.benefit, old.periodKey)
     return { accepted: true as const, revision, periodKey: old.periodKey,
-      nextAction: benefitStatus(store, old.benefit, old.periodKey).nextAction }
+      nextAction: status.nextAction,
+      ...(status.suggestedStatementMatches.length ? { suggestedStatementMatches: status.suggestedStatementMatches } : {}) }
   })
 }
