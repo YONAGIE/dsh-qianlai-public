@@ -1,6 +1,6 @@
 /* global window, AbortController, AbortSignal, setTimeout, clearTimeout, setInterval, clearInterval, registerOnboardingChat, onboardingFieldError, createOnboardingDateInput */
 /* global registerCompanyReportChat, registerInvoiceUpload, registerMaterialRetry */
-/* global registerMaterialArchiveChat, registerPayrollForm */
+/* global registerMaterialArchiveChat, registerPayrollForm, createWorkbenchClient, registerWorkbenchDock */
 /**
  * 张姐会话的界面插件（浏览器端）。
  *
@@ -151,6 +151,7 @@ window.__ModuleLoader__.load({
         onboardingTaxPreviews.delete(sessionId)
       }
       for (const update of onboardingListeners) update(sessionId, { view })
+      if (view.completed) void workbenchClient?.refresh(sessionId)
     }
 
     function subscribeOnboarding(listener) {
@@ -162,6 +163,24 @@ window.__ModuleLoader__.load({
       if (profile) onboardingTaxPreviews.set(sessionId, { profile, draftId })
       else onboardingTaxPreviews.delete(sessionId)
       for (const update of onboardingListeners) update(sessionId, {})
+    }
+
+    function toggleOnboardingSidebar(sessionId) {
+      const target = sidebarRight?.commandTarget(null)
+      if (!target || target.sessionId !== sessionId) return false
+      if (sidebarRight.isExpanded() && sidebarRight.active()?.kind === ONBOARDING_TAB) {
+        if (typeof sidebarRight.close === 'function') {
+          sidebarRight.close()
+          return false
+        }
+        if (typeof sidebarRight.collapse === 'function') {
+          sidebarRight.collapse()
+          return false
+        }
+        return true
+      }
+      sidebarRight.openTabFromTarget(ONBOARDING_TAB, target)
+      return true
     }
 
     function openOnboarding(sessionId, { view } = {}) {
@@ -194,6 +213,7 @@ window.__ModuleLoader__.load({
           if (event.type === 'turn/end') {
             starts.clear()
             openings.clear()
+            if (event.data?.reason?.kind === 'completed') void workbenchClient?.refresh(sessionId)
           }
           if (event.type === 'tool/call') {
             if (event.data.name === 'moneycome_onboarding' && parseJson(event.data.arguments)?.action === 'start')
@@ -710,11 +730,18 @@ window.__ModuleLoader__.load({
       })
     }
 
+    let WorkbenchHeaderPill = () => null
+    let workbenchClient
+
     function ZhangjieAvatar({ sessionId, useSessions }) {
       const active = usePreset(sessionId, useSessions) === PRESET
       useQianlaiTheme(active)
       useEffect(() => active ? watchOnboarding(sessionId) : undefined, [active, sessionId])
-      return active ? jsx('span', { style: { display: 'inline-flex', gap: 10, alignItems: 'center' }, children: [jsx(Avatar, {}), jsx(WechatPanel, { sessionId })] }) : null
+      return active ? jsx('span', { style: { display: 'inline-flex', gap: 10, alignItems: 'center' }, children: [
+        jsx(Avatar, {}),
+        jsx(WechatPanel, { sessionId }),
+        jsx(WorkbenchHeaderPill, { sessionId, active }),
+      ] }) : null
     }
 
     /** 新会话页也提供微信入口。 */
@@ -828,6 +855,15 @@ window.__ModuleLoader__.load({
     /* material-chat-client */
     /* material-archive-chat-client */
     /* payroll-work-client */
+    /* workbench-dock-client */
+
+    workbenchClient = createWorkbenchClient({
+      getConnection: () => connection,
+      openSidebar: sessionId => openOnboarding(sessionId),
+      toggleSidebar: sessionId => toggleOnboardingSidebar(sessionId),
+      sendReply: sendOnboardingReply,
+      pickFiles: pickOnboardingAttachment,
+    })
 
     const OnboardingDateInput = createOnboardingDateInput({ jsx, useState, useRef, useEffect },
       typeof window.HTMLElement?.prototype.showPopover === 'function')
@@ -895,6 +931,8 @@ window.__ModuleLoader__.load({
       registerMaterialArchiveChat(ctx, { jsx, useState, useRef, usePreset, toolResultText, buttonStyle, panelSectionStyle })
       registerPayrollForm(ctx, { jsx, useId, usePreset, useState, toolResultText, panelSectionStyle, buttonStyle,
         OnboardingDateInput, sendOnboardingReply })
+      const dockApi = registerWorkbenchDock(ctx, { jsx, useEffect, useState, usePreset, workbenchClient })
+      WorkbenchHeaderPill = dockApi.WorkbenchHeaderPill
     }
 
     module.exports.apply = apply

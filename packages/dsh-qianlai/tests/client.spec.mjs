@@ -15,6 +15,8 @@ function makeClient() {
     .replace('/* material-chat-client */', () => 'function registerMaterialRetry() {}')
     .replace('/* material-archive-chat-client */', () => 'function registerMaterialArchiveChat() {}')
     .replace('/* payroll-work-client */', () => 'function registerPayrollForm() {}')
+    .replace('/* workbench-dock-client */', () =>
+      readFileSync(new URL('../client/workbench-dock.src.js', import.meta.url), 'utf8').replace(/^export /gm, ''))
     .replace('/* tax-scan-cities */ {}', JSON.stringify(taxScanCities()))
     .replace('/* onboarding-date-client */', () => createOnboardingDateInput.toString())
     .replace('/* report-chat-client */', () => reportChat)
@@ -108,6 +110,7 @@ function makeClient() {
   })
   const connection = { rpc: { call: vi.fn(async (_path, _method, payload) => {
     if (_method === 'qianlai/company-onboarding') return { ok: true, value: await onboarding(payload) }
+    if (_method === 'qianlai/workbench') return { ok: true, value: { accepted: true, ready: false } }
     calls.push(payload.action)
     return { ok: true, value: { ...status } }
   }) } }
@@ -419,7 +422,8 @@ describe('Zhangjie onboarding sidebar', () => {
     client.setOnboarding(respond)
     try {
       expect(client.buttons()).not.toContain('开始建档')
-      expect(client.registrations.some(({ definition }) => definition.name === 'conversation.input.dock')).toBe(false)
+      const dockReg = client.registrations.find(({ definition }) => definition.name === 'conversation.input.dock')
+      expect(dockReg?.definition.id).toBe('moneycome-workbench-dock')
       expect(client.tabTypes).toEqual([expect.objectContaining({ id: 'moneycome-onboarding', keepMounted: true })])
       client.openOnboarding()
       expect(client.sidebarRight.openTabFromTarget).toHaveBeenCalledExactlyOnceWith('moneycome-onboarding', { sessionId: 'synthetic-session', paneId: 'synthetic-pane' })
