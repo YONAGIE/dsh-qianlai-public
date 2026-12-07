@@ -1,0 +1,67 @@
+import { inspectZhangjie, type OnboardingSessions } from './onboarding-rpc.js'
+import type { LoadedPack } from './pack.js'
+import { PERIOD_KEY, refuse } from './period.js'
+import { isReportKind, MAX_REPORT_BYTES } from './report-export.js'
+import type { BookStore } from './store.js'
+import { isIntroductionSession, isWechatSession, type RpcConnection } from './wechat/control.js'
+import { readWorkbench } from './workbench.js'
+
+const METHOD = 'qianlai/workbench'
+const UUID = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i
+
+function record(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
+}
+
+export function registerWorkbench(
+  connection: RpcConnection,
+  store: BookStore,
+  pack: LoadedPack,
+  sessions?: OnboardingSessions,
+  now: () => Date = () => new Date(),
+) {
+  return connection.fetch.register({
+    path: '/api/qianlai/workbench',
+    methods: ['POST'],
+    requestBody: 'buffered',
+    async fetch(request) {
+      let envelope: Record<string, unknown>
+      try { envelope = record(await request.json()) } catch { return new Response('Invalid request', { status: 400 }) }
+      if (envelope.type !== 'client-request' || envelope.method !== METHOD ||
+        typeof envelope.rpcId !== 'string' || envelope.rpcId.length > 128) {
+        return new Response('Invalid request', { status: 400 })
+      }
+      const reply = (value: unknown) => Response.json(
+        { type: 'server-response', rpcId: envelope.rpcId, result: { ok: true, value } },
+        { headers: { 'Cache-Control': 'no-store' } },
+      )
+      const payload = record(envelope.payload)
+      const sessionId = payload.sessionId
+      if (typeof sessionId !== 'string' || isWechatSession(sessionId) || isIntroductionSession(sessionId)) {
+        return reply(refuse('WORKBENCH_SESSION_INVALID', '请在桌面或网页的钱来张姐对话中使用工作台。'))
+      }
+      const session = await inspectZhangjie(sessions, sessionId, request.signal)
+      if (!session || request.signal.aborted) {
+        return reply(refuse('WORKBENCH_SESSION_INVALID', '请在钱来张姐对话中使用工作台。'))
+      }
+      const action = typeof payload.action === 'string' ? payload.action : 'snapshot'
+      if (action === 'download-report') {
+        const { id, kind, periodKey } = payload
+        if (typeof id !== 'string' || !UUID.test(id) || !isReportKind(kind) ||
+          typeof periodKey !== 'string' || !PERIOD_KEY.test(periodKey)) {
+          return reply(refuse('REPORT_REQUEST_INVALID', '请选择有效的报表版本下载。'))
+        }
+        const artifact = store.reportArtifact(id)
+        if (!artifact || artifact.kind !== kind || artifact.periodKey !== periodKey || artifact.content.byteLength > MAX_REPORT_BYTES) {
+          return reply(refuse('REPORT_FILE_UNAVAILABLE', '这份报表文件暂时无法打开，请刷新后重试。'))
+        }
+        return reply({ accepted: true, fileName: artifact.fileName, base64: Buffer.from(artifact.content).toString('base64') })
+      }
+      if (action !== 'snapshot') {
+        return reply(refuse('WORKBENCH_ACTION_INVALID', '不支持的工作台请求。'))
+      }
+      const periodKey = typeof payload.periodKey === 'string' && PERIOD_KEY.test(payload.periodKey) ? payload.periodKey : undefined
+      return reply(readWorkbench(store, pack, now(), periodKey))
+    },
+  })
+}
