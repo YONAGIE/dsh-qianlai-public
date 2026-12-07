@@ -272,6 +272,11 @@ export interface VoucherRecord {
   }[]
 }
 
+export interface ActiveVoucherWithFacts extends VoucherRecord {
+  readonly periodKey: string
+  readonly facts: Readonly<Record<string, string>>
+}
+
 export interface StatementImport {
   readonly id: number
   readonly accountRef: string
@@ -484,6 +489,24 @@ export class BookStore {
     return this.db.prepare(`SELECT ${MATERIAL_COLUMNS} FROM work_material WHERE id = ?`).get(id) as unknown as WorkMaterial | undefined
   }
 
+  /** 按已读取材料的 ID（数字或 material:ID）或原始文件名解析真实已读取材料，不接受未读取或编造的名称。 */
+  findReadWorkMaterial(ref: string): WorkMaterial | undefined {
+    const trimmed = ref.trim()
+    if (!trimmed) return undefined
+    const idMatch = /^(?:material:)?(\d+)$/u.exec(trimmed)
+    if (idMatch) {
+      const numericId = Number(idMatch[1])
+      if (Number.isSafeInteger(numericId) && numericId > 0) {
+        const byId = this.db.prepare(`SELECT ${MATERIAL_COLUMNS} FROM work_material WHERE id = ? AND status = 'read'`)
+          .get(numericId) as unknown as WorkMaterial | undefined
+        if (byId) return byId
+      }
+    }
+    return this.db.prepare(
+      `SELECT ${MATERIAL_COLUMNS} FROM work_material WHERE display_name = ? AND status = 'read' ORDER BY updated_at DESC, id DESC LIMIT 1`,
+    ).get(trimmed) as unknown as WorkMaterial | undefined
+  }
+
   hasWorkMaterialOriginal(id: number): boolean {
     return this.db.prepare('SELECT 1 FROM work_material_original WHERE material_id = ?').get(id) !== undefined
   }
@@ -673,6 +696,73 @@ export class BookStore {
       .prepare(`SELECT voucher_no FROM voucher WHERE voided_at IS NULL AND json_extract(facts_json, '$."' || ? || '"') = ?`)
       .get(key, voucherNo) as { voucher_no: string } | undefined
     return row?.voucher_no
+  }
+
+  /** 查所有未作废且未被冲销、facts 中指定键等于给定值的凭证号（例如核销同一笔原垫付的有效还款凭证）。 */
+  activeVouchersByFact(key: string, value: string): string[] {
+    const rows = this.db.prepare(`
+      SELECT v.voucher_no AS voucherNo
+      FROM voucher v
+      WHERE v.voided_at IS NULL
+        AND json_extract(v.facts_json, '$."' || ? || '"') = ?
+        AND NOT EXISTS (
+          SELECT 1 FROM voucher r
+          WHERE r.voided_at IS NULL AND json_extract(r.facts_json, '$."correction.reverses"') = v.voucher_no
+        )
+      ORDER BY v.period_key, v.id
+    `).all(key, value) as { voucherNo: string }[]
+    return rows.map(r => r.voucherNo)
+  }
+
+  /** 全账本未作废凭证及其 facts 与分录，用于逐笔核销台账等只读派生。 */
+  activeVouchersWithFacts(): ActiveVoucherWithFacts[] {
+    const rows = this.db
+      .prepare(
+        `SELECT id, period_key, voucher_no, voucher_date, summary, event_kind, rule_id, facts_json, required_roles_json
+         FROM voucher WHERE voided_at IS NULL ORDER BY period_key, id`,
+      )
+      .all() as {
+      id: number
+      period_key: string
+      voucher_no: string
+      voucher_date: string
+      summary: string
+      event_kind: string
+      rule_id: string
+      facts_json: string
+      required_roles_json: string
+    }[]
+    const legStmt = this.db.prepare(
+      'SELECT direction, subject_code, subject_name, amount_cents FROM voucher_leg WHERE voucher_id = ? ORDER BY seq',
+    )
+    legStmt.setReadBigInts(true)
+    const evidenceStmt = this.db.prepare('SELECT role FROM voucher_evidence WHERE voucher_id = ? ORDER BY role')
+    return rows.map(r => ({
+      id: r.id,
+      periodKey: r.period_key,
+      voucherNo: r.voucher_no,
+      voucherDate: r.voucher_date,
+      summary: r.summary,
+      eventKind: r.event_kind,
+      ruleId: r.rule_id,
+      facts: JSON.parse(r.facts_json) as Record<string, string>,
+      requiredRoles: JSON.parse(r.required_roles_json) as string[],
+      evidenceRoles: (evidenceStmt.all(r.id) as { role: string }[]).map(e => e.role),
+      voided: false,
+      legs: (
+        legStmt.all(r.id) as {
+          direction: 'debit' | 'credit'
+          subject_code: string
+          subject_name: string
+          amount_cents: bigint
+        }[]
+      ).map(l => ({
+        direction: l.direction,
+        subjectCode: l.subject_code,
+        subjectName: l.subject_name,
+        amountCents: l.amount_cents,
+      })),
+    }))
   }
 
   /** 凭证内部保存的更正关系，调用方另行检查该凭证的有效状态。 */
