@@ -96,6 +96,21 @@ export function parseReferencedPdf(
   return parseUpload(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), '.pdf', { page }, signal, ocrOptions)
 }
 
+function workerExecArgv(): string[] {
+  const args: string[] = []
+  const argv = process.execArgv
+  for (let i = 0; i < argv.length; i++) {
+    const cur = argv[i]!
+    if (cur === '--input-type') {
+      i++
+      continue
+    }
+    if (cur.startsWith('--input-type=')) continue
+    args.push(cur)
+  }
+  return args
+}
+
 async function parseUpload(bytes: Buffer, ext: string, options: UploadOptions, signal?: AbortSignal, ocrOptions?: LocalOcrOptions): Promise<UploadResult> {
   if ((ext === '.xlsx' && !bytes.subarray(0, 4).equals(Buffer.from('504b0304', 'hex'))) ||
       (ext === '.ofd' && !bytes.subarray(0, 4).equals(Buffer.from('504b0304', 'hex'))) ||
@@ -143,6 +158,7 @@ async function parseUpload(bytes: Buffer, ext: string, options: UploadOptions, s
   const parsed = await new Promise<UploadResult>(resolve => {
     const worker = new Worker(new URL('./upload-worker.js', import.meta.url), {
       workerData: { bytes, ext, page: options.page ?? 1, sheet: options.sheet ?? 1, startRow: options.startRow ?? 1 },
+      execArgv: workerExecArgv(),
       resourceLimits: { maxOldGenerationSizeMb: 256 },
     })
     let finished = false

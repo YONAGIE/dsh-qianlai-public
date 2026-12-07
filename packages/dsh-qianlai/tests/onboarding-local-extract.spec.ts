@@ -119,5 +119,5 @@ describe('R-2 建档三证文字层零费用本地直出', () => {
       new AbortController().signal,
     )
     expect(noModel).toMatchObject({ accepted: false, code: 'MODEL_UNAVAILABLE' })
-  })
+  }, 20_000)
 })

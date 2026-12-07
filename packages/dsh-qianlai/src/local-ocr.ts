@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -29,8 +30,13 @@ export interface LocalOcrOptions {
 
 const MIN_IMAGE_BYTES = 512
 const DEFAULT_TIMEOUT_MS = 10_000
+const MACOS_COLD_TOTAL_TIMEOUT_MS = 22_000
+const MACOS_MIN_RUN_BUDGET_MS = 4_000
 let rapidCliMissing = false
 let tesseractCliMissing = false
+let macOsSwiftcMissing = false
+let macOsBinaryWarmed = false
+const macOsCompileInflight = new Map<string, Promise<string | null>>()
 
 function isEnoent(error: unknown): boolean {
   return Boolean(error && typeof error === 'object' && 'code' in error && (error as { code?: unknown }).code === 'ENOENT')
@@ -224,35 +230,204 @@ try {
 
 const MACOS_VISION_OCR_SCRIPT = `
 import Foundation
+import ImageIO
 import Vision
-import AppKit
 
 guard CommandLine.arguments.count > 1 else { exit(2) }
 let url = URL(fileURLWithPath: CommandLine.arguments[1])
-guard let image = NSImage(contentsOf: url),
-      let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { exit(3) }
+guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+      let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else { exit(3) }
 
 let request = VNRecognizeTextRequest()
 request.recognitionLevel = .accurate
 request.usesLanguageCorrection = true
 request.recognitionLanguages = ["zh-Hans", "en-US"]
 let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
-try handler.perform([request])
-let results = request.results ?? []
-var lines: [[String: Any]] = []
-for obs in results {
-  guard let top = obs.topCandidates(1).first else { continue }
-  lines.append([
-    "text": top.string,
-    "x": round(obs.boundingBox.origin.x * 1000) / 10,
-    "y": round(obs.boundingBox.origin.y * 1000) / 10
-  ])
+do {
+  try handler.perform([request])
+} catch {
+  exit(4)
 }
-let data = try JSONSerialization.data(withJSONObject: lines, options: [])
-if let json = String(data: data, encoding: .utf8) {
-  print(json)
+
+struct OcrItem {
+  let text: String
+  let x: Double
+  let y: Double
+}
+
+var items: [OcrItem] = []
+for obs in request.results ?? [] {
+  guard let top = obs.topCandidates(1).first else { continue }
+  let topY = max(0.0, min(1.0, 1.0 - Double(obs.boundingBox.origin.y + obs.boundingBox.size.height)))
+  let leftX = max(0.0, min(1.0, Double(obs.boundingBox.origin.x)))
+  items.append(OcrItem(
+    text: top.string,
+    x: (leftX * 1000.0).rounded() / 10.0,
+    y: (topY * 1000.0).rounded() / 10.0
+  ))
+}
+items.sort { a, b in
+  if abs(a.y - b.y) <= 1.2 {
+    return a.x < b.x
+  }
+  return a.y < b.y
+}
+let lines: [[String: Any]] = items.map { ["text": $0.text, "x": $0.x, "y": $0.y] }
+do {
+  let data = try JSONSerialization.data(withJSONObject: lines, options: [])
+  if let json = String(data: data, encoding: .utf8) {
+    print(json)
+  }
+} catch {
+  exit(5)
 }
 `
+
+const MACOS_VISION_SCRIPT_HASH = createHash('sha256')
+  .update(MACOS_VISION_OCR_SCRIPT)
+  .update('\0')
+  .update(process.arch)
+  .digest('hex')
+  .slice(0, 16)
+
+async function isTrustedUserBinary(binPath: string): Promise<boolean> {
+  try {
+    const info = await stat(binPath)
+    if (!info.isFile()) return false
+    if (typeof process.getuid === 'function' && info.uid !== process.getuid()) return false
+    if ((info.mode & 0o022) !== 0) return false
+    return true
+  } catch {
+    return false
+  }
+}
+
+const MACOS_COMPILE_LOCK_STALE_MS = 45_000
+
+async function waitForBinaryOrStaleLock(
+  binPath: string,
+  lockDir: string,
+  timeoutMs: number,
+  signal?: AbortSignal,
+): Promise<'ready' | 'retry-lock' | 'timeout'> {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    if (signal?.aborted) return 'timeout'
+    if (existsSync(binPath) && await isTrustedUserBinary(binPath)) return 'ready'
+    try {
+      const lockStat = await stat(lockDir)
+      if (Date.now() - lockStat.mtimeMs > MACOS_COMPILE_LOCK_STALE_MS) {
+        await rm(lockDir, { recursive: true, force: true }).catch(() => {})
+        return 'retry-lock'
+      }
+    } catch {
+      return 'retry-lock'
+    }
+    await new Promise(resolve => setTimeout(resolve, 150))
+  }
+  return (existsSync(binPath) && await isTrustedUserBinary(binPath)) ? 'ready' : 'timeout'
+}
+
+async function ensureMacOsVisionBinary(
+  cacheDir: string | undefined,
+  timeoutMs: number,
+  signal?: AbortSignal,
+): Promise<string | null> {
+  if (macOsSwiftcMissing) return null
+  const uidTag = typeof process.getuid === 'function' ? String(process.getuid()) : 'u'
+  // 辅助工具是与脚本内容和架构强绑定的无状态二进制，优先放当前用户私有临时目录共享复用，
+  // 避免多工作区或多进程并行触发重复 swiftc 编译争抢 CPU。
+  const candidateDirs = [
+    join(tmpdir(), `qianlai-macos-vision-ocr-${uidTag}`),
+    ...(cacheDir ? [join(cacheDir, 'macos-vision-ocr')] : []),
+  ]
+  let binDir: string | undefined
+  for (const dir of candidateDirs) {
+    try {
+      await mkdir(dir, { recursive: true, mode: 0o700 })
+      const dirInfo = await stat(dir)
+      if (!dirInfo.isDirectory()) continue
+      if (typeof process.getuid === 'function' && dirInfo.uid !== process.getuid()) continue
+      if ((dirInfo.mode & 0o022) !== 0) continue
+      binDir = dir
+      break
+    } catch {
+      // Try next candidate directory
+    }
+  }
+  if (!binDir) return null
+
+  const binPath = join(binDir, `vision-ocr-${MACOS_VISION_SCRIPT_HASH}`)
+  if (existsSync(binPath) && await isTrustedUserBinary(binPath)) return binPath
+
+  const existing = macOsCompileInflight.get(binPath)
+  if (existing) return existing
+
+  const task = (async (): Promise<string | null> => {
+    const lockDir = join(binDir, `.compile-${MACOS_VISION_SCRIPT_HASH}.lock`)
+    const compileBudget = Math.max(1_000, timeoutMs)
+    let acquired = false
+    let buildDir: string | undefined
+    try {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        if (signal?.aborted) return null
+        if (existsSync(binPath) && await isTrustedUserBinary(binPath)) return binPath
+        try {
+          await mkdir(lockDir, { mode: 0o700 })
+          acquired = true
+          break
+        } catch (lockErr) {
+          const code = lockErr && typeof lockErr === 'object' && 'code' in lockErr ? (lockErr as { code?: unknown }).code : undefined
+          if (code !== 'EEXIST') return null
+          const waited = await waitForBinaryOrStaleLock(binPath, lockDir, compileBudget, signal)
+          if (waited === 'ready') return binPath
+          if (waited === 'timeout') return null
+        }
+      }
+      if (!acquired) return (existsSync(binPath) && await isTrustedUserBinary(binPath)) ? binPath : null
+      if (existsSync(binPath) && await isTrustedUserBinary(binPath)) return binPath
+
+      buildDir = await mkdtemp(join(binDir, '.build-'))
+      const srcPath = join(buildDir, 'main.swift')
+      const tmpBin = join(buildDir, 'vision-ocr')
+      await writeFile(srcPath, MACOS_VISION_OCR_SCRIPT, { encoding: 'utf8', mode: 0o600 })
+      // Vision.framework 本身已是系统预编译原生代码；用 -Onone 跳过 LLVM 优化可大幅降低编译耗时与 CPU 争抢。
+      await execFileAsync(
+        'swiftc',
+        ['-Onone', srcPath, '-o', tmpBin],
+        compileBudget,
+        signal,
+      )
+      await chmod(tmpBin, 0o700)
+      await rename(tmpBin, binPath)
+      return (await isTrustedUserBinary(binPath)) ? binPath : null
+    } catch (error) {
+      if (isEnoent(error)) macOsSwiftcMissing = true
+      return null
+    } finally {
+      if (buildDir) await rm(buildDir, { recursive: true, force: true }).catch(() => {})
+      if (acquired) await rm(lockDir, { recursive: true, force: true }).catch(() => {})
+      macOsCompileInflight.delete(binPath)
+    }
+  })()
+
+  macOsCompileInflight.set(binPath, task)
+  return task
+}
+
+export function parseNativeOcrJson(rawStdout: string): LocalOcrLine[] {
+  const trimmed = rawStdout.trim()
+  if (!trimmed) return []
+  const parsed = JSON.parse(trimmed) as { text?: unknown; x?: unknown; y?: unknown } | { text?: unknown; x?: unknown; y?: unknown }[]
+  const arr = Array.isArray(parsed) ? parsed : [parsed]
+  return arr
+    .map(item => ({
+      text: normalizeOcrText(String(item?.text ?? '')),
+      ...(typeof item?.x === 'number' && Number.isFinite(item.x) ? { x: item.x } : {}),
+      ...(typeof item?.y === 'number' && Number.isFinite(item.y) ? { y: item.y } : {}),
+    }))
+    .filter(line => line.text.length > 0)
+}
 
 interface NativeOcrAttempt {
   readonly ran: boolean
@@ -271,17 +446,7 @@ async function tryWindowsNativeOcr(bytes: Uint8Array, mediaType: string, timeout
         timeoutMs,
         signal,
       )
-      const trimmed = stdout.trim()
-      if (!trimmed) return { ran: true, result: null }
-      const parsed = JSON.parse(trimmed) as { text?: string; x?: number; y?: number } | { text?: string; x?: number; y?: number }[]
-      const arr = Array.isArray(parsed) ? parsed : [parsed]
-      const lines: LocalOcrLine[] = arr
-        .map(item => ({
-          text: normalizeOcrText(String(item?.text ?? '')),
-          ...(typeof item?.x === 'number' ? { x: item.x } : {}),
-          ...(typeof item?.y === 'number' ? { y: item.y } : {}),
-        }))
-        .filter(line => line.text.length > 0)
+      const lines = parseNativeOcrJson(stdout)
       if (!lines.length) return { ran: true, result: null }
       return {
         ran: true,
@@ -297,24 +462,36 @@ async function tryWindowsNativeOcr(bytes: Uint8Array, mediaType: string, timeout
   }
 }
 
-async function tryMacOsVisionOcr(bytes: Uint8Array, mediaType: string, timeoutMs: number, signal?: AbortSignal): Promise<NativeOcrAttempt> {
+async function tryMacOsVisionOcr(
+  bytes: Uint8Array,
+  mediaType: string,
+  cacheDir: string | undefined,
+  explicitTimeoutMs: number | undefined,
+  signal?: AbortSignal,
+): Promise<NativeOcrAttempt> {
   if (process.platform !== 'darwin') return { ran: false, result: null }
+  const totalBudget = explicitTimeoutMs ?? (macOsBinaryWarmed ? DEFAULT_TIMEOUT_MS : MACOS_COLD_TOTAL_TIMEOUT_MS)
+  const deadline = Date.now() + totalBudget
   try {
+    const compileBudget = Math.max(1_000, totalBudget - MACOS_MIN_RUN_BUDGET_MS)
+    const compiledBin = await ensureMacOsVisionBinary(cacheDir, compileBudget, signal)
+    const remaining = deadline - Date.now()
+    if (remaining < 1_000 || signal?.aborted) return { ran: false, result: null }
     return await withTempImage(bytes, mediaType, async (dir, imagePath) => {
-      const scriptPath = join(dir, 'ocr.swift')
-      await writeFile(scriptPath, MACOS_VISION_OCR_SCRIPT, 'utf8')
-      const stdout = await execFileAsync('swift', [scriptPath, imagePath], timeoutMs, signal)
-      const trimmed = stdout.trim()
-      if (!trimmed) return { ran: true, result: null }
-      const parsed = JSON.parse(trimmed) as { text?: string; x?: number; y?: number }[]
-      if (!Array.isArray(parsed)) return { ran: true, result: null }
-      const lines: LocalOcrLine[] = parsed
-        .map(item => ({
-          text: normalizeOcrText(String(item?.text ?? '')),
-          ...(typeof item?.x === 'number' ? { x: item.x } : {}),
-          ...(typeof item?.y === 'number' ? { y: item.y } : {}),
-        }))
-        .filter(line => line.text.length > 0)
+      let stdout: string
+      if (compiledBin) {
+        stdout = await execFileAsync(compiledBin, [imagePath], remaining, signal)
+        macOsBinaryWarmed = true
+      } else if (macOsSwiftcMissing) {
+        const scriptPath = join(dir, 'main.swift')
+        await writeFile(scriptPath, MACOS_VISION_OCR_SCRIPT, 'utf8')
+        stdout = await execFileAsync('swift', [scriptPath, imagePath], remaining, signal)
+        macOsBinaryWarmed = true
+      } else {
+        // swiftc 存在但已因高负载超时或失败时，不再叠加启动第二轮 swift 解释器拖慢调用方超时。
+        return { ran: false, result: null }
+      }
+      const lines = parseNativeOcrJson(stdout)
       if (!lines.length) return { ran: true, result: null }
       return {
         ran: true,
@@ -378,7 +555,7 @@ export async function recognizeImageLocally(
     if (win.result) return win.result
     if (win.ran) return null
   } else if (process.platform === 'darwin') {
-    const mac = await tryMacOsVisionOcr(bytes, mediaType, timeoutMs, options.signal)
+    const mac = await tryMacOsVisionOcr(bytes, mediaType, options.cacheDir, options.timeoutMs, options.signal)
     if (mac.result) return mac.result
     if (mac.ran) return null
   }

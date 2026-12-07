@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Optimize macOS Apple Vision offline OCR (`local-ocr.ts`): switch from `AppKit`/`NSImage` to lightweight `ImageIO`, compile and cache a user-owned native helper binary once via `swiftc -Onone` with a cross-process atomic compile lock (eliminating Intel Mac 10s cold-start timeouts and multi-process Swift compiler contention, with 25s cold fallback if `swiftc` is unavailable), normalize Vision coordinates to top-down `(y, x)` reading order, and filter `--input-type` from `Worker` `execArgv` in `uploads.ts`.
+
 - Ensure all tool return payloads are lossless JSON (omit `undefined` properties in `moneycome_payroll` / `moneycome_benefits` status responses and sanitize tool outputs centrally in `index.ts` while preserving `imageAttachments`), fixing DSH runtime `ToolOutputError: INVALID_TOOL_OUTPUT (value is not lossless JSON)` on fresh months.
 
 - Trigger an immediate Zhangjie Workbench refresh (`workbenchClient.refresh`) right after confirming XLSX report generation in chat (`report-chat.src.js`), so the right-hand workbench panel, header status pill, and bottom dock immediately reflect the latest V1/V2 report without waiting for another turn or page reload.

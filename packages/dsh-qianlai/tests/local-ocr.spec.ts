@@ -2,7 +2,7 @@ import { createCanvas } from '@napi-rs/canvas'
 import { PDFDocument } from 'pdf-lib'
 import { describe, expect, it, vi } from 'vitest'
 
-import { normalizeOcrText, recognizeImageLocally } from '../lib/local-ocr.js'
+import { normalizeOcrText, parseNativeOcrJson, recognizeImageLocally } from '../lib/local-ocr.js'
 import { recognizeCompanyDocument } from '../lib/onboarding-document.js'
 import { parseReferencedPdf } from '../lib/uploads.js'
 
@@ -200,12 +200,34 @@ describe('R-3 免费开源本地 OCR 级联与纯文本模型适配', () => {
     expect(nullRunner).toHaveBeenCalledTimes(1)
   }, 15_000)
 
+  it('解析系统原生 OCR JSON 输出并过滤空行与非法坐标', () => {
+    expect(parseNativeOcrJson('')).toEqual([])
+    expect(parseNativeOcrJson('{"text":"  营 业 执 照  ","x":4.5,"y":12.3}')).toEqual([
+      { text: '营业执照', x: 4.5, y: 12.3 },
+    ])
+    expect(parseNativeOcrJson(JSON.stringify([
+      { text: '  ', x: 1, y: 1 },
+      { text: '成 立 日 期 ： 2024 年 12 月 08 日', x: 5, y: 20 },
+      { text: '合计 100.00', x: 'bad', y: null },
+    ]))).toEqual([
+      { text: '成立日期：2024年12月08日', x: 5, y: 20 },
+      { text: '合计 100.00' },
+    ])
+  })
+
   it('在系统内置 OCR 可用的环境中能完成离线图片识别（不可用时安全返回 null）', async () => {
     const png = makeSamplePng(['INVOICE 2026-12-07', 'TOTAL 1234.56'])
-    const res = await recognizeImageLocally(png, 'image/png', { timeoutMs: 12_000 })
+    const res = await recognizeImageLocally(png, 'image/png', { timeoutMs: 22_000 })
     if (res !== null) {
       expect(['rapidocr-onnx', 'windows-winrt-ocr', 'macos-vision-ocr', 'tesseract-cli']).toContain(res.engine)
       expect(res.text).toMatch(/2026|1234/)
+      if (res.engine === 'macos-vision-ocr' && res.lines.length >= 2) {
+        const firstY = res.lines[0]?.y
+        const lastY = res.lines.at(-1)?.y
+        if (typeof firstY === 'number' && typeof lastY === 'number') {
+          expect(firstY).toBeLessThanOrEqual(lastY)
+        }
+      }
     }
-  }, 15_000)
+  }, 30_000)
 })

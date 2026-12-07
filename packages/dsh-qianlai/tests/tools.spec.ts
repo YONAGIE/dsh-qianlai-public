@@ -89,7 +89,7 @@ describe('工具入口', () => {
       try { seedSampleBook(legacy, loadPack(), new Date('2026-04-01T00:00:00Z')) } finally { legacy.close() }
       mkdirSync(join(home, 'attachments'))
       const pdf = await PDFDocument.create()
-      pdf.addPage([100, 100]).drawText('synthetic')
+      pdf.addPage([200, 100]).drawText('synthetic statement text')
       const path = join(home, 'attachments', 'test.pdf')
       writeFileSync(path, await pdf.save())
       applyBuilt({

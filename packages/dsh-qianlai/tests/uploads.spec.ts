@@ -84,7 +84,7 @@ describe('财务上传解析', () => {
     expect(second).toMatchObject({ accepted: true, nextPage: null, text: '' })
     expect(second.images?.[0]?.data.length).toBeGreaterThan(100)
     expect(await readUpload(home, path, { page: 3 })).toMatchObject({ accepted: false, code: 'FILE_PARSE_FAILED' })
-  }, 15_000)
+  }, 30_000)
 
   it('拒绝越界、符号链接逃逸、伪造格式与非法分页', async () => {
     const { home, directory } = fixture()
