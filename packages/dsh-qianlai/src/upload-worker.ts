@@ -5,6 +5,8 @@ import { parentPort, workerData } from 'node:worker_threads'
 import { createCanvas } from '@napi-rs/canvas'
 import type * as SheetJS from 'xlsx'
 
+import { extractStructuredFromPdfLayout, type LayoutToken } from './document-extractors.js'
+
 // The official self-contained distribution is copied unchanged during build;
 // archive consumers do not need an exotic URL dependency in their runtime graph.
 const XLSX = createRequire(import.meta.url)('./vendor/xlsx.cjs') as typeof SheetJS
@@ -27,8 +29,19 @@ async function parse() {
       const page = await doc.getPage(input.page)
       const content = await page.getTextContent()
       const text = content.items.map(item => 'str' in item ? item.str + (item.hasEOL ? '\n' : ' ') : '').join('')
-      // Always include the page image: mixed text/scan pages must not silently lose image-only rows.
       const base = page.getViewport({ scale: 1 })
+      const tokens: LayoutToken[] = []
+      for (const item of content.items) {
+        if (tokens.length >= 4_000) break
+        if (!('str' in item) || !item.str.trim() || !Array.isArray(item.transform) || item.transform.length < 6) continue
+        tokens.push({
+          x: Math.round(Number(item.transform[4]) * 10) / 10,
+          y: Math.round(Number(item.transform[5]) * 10) / 10,
+          text: item.str.trim(),
+        })
+      }
+      const structured = tokens.length ? extractStructuredFromPdfLayout({ width: base.width, height: base.height, tokens }, text) : undefined
+      // Always include the page image: mixed text/scan pages must not silently lose image-only rows.
       const viewport = page.getViewport({ scale: Math.min(2, 1800 / Math.max(base.width, base.height)) })
       const canvas = createCanvas(Math.ceil(viewport.width), Math.ceil(viewport.height))
       await page.render({ canvas: canvas as never, canvasContext: canvas.getContext('2d') as never, viewport }).promise
@@ -36,8 +49,11 @@ async function parse() {
         accepted: true, format: 'pdf', page: input.page, totalPages: doc.numPages,
         nextPage: input.page < doc.numPages ? input.page + 1 : null,
         text: text.slice(0, 200_000), truncated: text.length > 200_000,
+        ...(structured ? { structured } : {}),
         images: [{ type: 'image', mediaType: 'image/png', data: canvas.toBuffer('image/png').toString('base64') }],
-        guidance: '逐页核对原图与文字层；扫描页和混合页以图中可辨识内容为准。读不清标记 unreadable，不猜。nextPage 非空必须继续读取，不能把当前页当整份文件。读取不会导入或记账，仍须核票/流水自查与用户确认。',
+        guidance: structured?.verified
+          ? '已通过本地坐标引擎完成结构化预抽取并通过数值核验（structured），可直接核对后调用核票/流水导入等工具；扫描页和混合页仍须核对原图，nextPage 非空必须继续读取。读取不会导入或记账。'
+          : '逐页核对原图与文字层；扫描页和混合页以图中可辨识内容为准。读不清标记 unreadable，不猜。nextPage 非空必须继续读取，不能把当前页当整份文件。读取不会导入或记账，仍须核票/流水自查与用户确认。',
       }
     } finally {
       await loading.destroy()
