@@ -378,13 +378,15 @@ export function readWorkbench(store: BookStore, pack: LoadedPack, now: Date, req
       : '个人垫付往来已独立核算并结清，全程不误扣对公银行账户余额。'
     : undefined
 
-  // 工资与社保状态（仅聚合态，绝不泄露个人薪资明细；社保复用 reviewBenefit 以准确识别改月、增员与流水重匹）
+  // 工资与社保状态（仅聚合态，绝不泄露个人薪资明细；社保复用 reviewBenefit，同时兜底识别已正式入账的工资/社保凭证以免误报「待上传」）
   const payrollInfo = hasPayroll ? reviewPayroll(store, { action: 'status', periodKey: activePeriod }, now, '') : null
   const payrollRows = payrollInfo && 'accepted' in payrollInfo && payrollInfo.accepted && 'rows' in payrollInfo ? payrollInfo.rows : []
   const payrollDone = payrollRows.length > 0 && payrollRows.every(r => r.paymentStatus === 'complete' || r.paymentStatus === 'not-due')
   const payrollMatches = payrollInfo && 'accepted' in payrollInfo && payrollInfo.accepted && 'suggestedStatementMatches' in payrollInfo
     ? payrollInfo.suggestedStatementMatches.length
     : 0
+  const payrollVouchers = vouchers.filter(v => v.eventKind === 'payroll' || v.eventKind === 'closing.payroll_accrual')
+  const payrollPaidPosted = payrollVouchers.some(v => v.eventKind === 'payroll')
   const insuranceStatus = activePeriod >= company.accountingStartMonth
     ? reviewBenefit(store, { action: 'status', benefit: 'insurance', periodKey: activePeriod }, now)
     : null
@@ -403,8 +405,16 @@ export function readWorkbench(store: BookStore, pack: LoadedPack, now: Date, req
   const housingPeopleCount = housingStatus && 'accepted' in housingStatus && housingStatus.accepted && 'people' in housingStatus
     ? housingStatus.people.filter(p => p.status !== 'failed').length
     : 0
+  const socialVouchers = vouchers.filter(v =>
+    v.eventKind === 'social_insurance' ||
+    v.eventKind === 'housing_fund' ||
+    v.eventKind === 'closing.social_accrual' ||
+    v.eventKind === 'closing.social_insurance_accrual' ||
+    v.eventKind === 'closing.housing_fund_accrual',
+  )
+  const socialPaidPosted = socialVouchers.some(v => v.eventKind === 'social_insurance' || v.eventKind === 'housing_fund')
   const hasBenefitActivity = Boolean(insuranceContribution || housingContribution || insurancePeopleCount > 0 || housingPeopleCount > 0)
-  const hasSocial = hasBenefitActivity || (draft?.payroll?.social ? draft.payroll.social !== 'none' : hasPayroll)
+  const hasSocial = hasBenefitActivity || socialVouchers.length > 0 || (draft?.payroll?.social ? draft.payroll.social !== 'none' : hasPayroll)
   const socialDone = Boolean(insuranceContribution?.paid || housingContribution?.paid)
   const socialMatches = (insuranceStatus && 'accepted' in insuranceStatus && insuranceStatus.accepted && 'suggestedStatementMatches' in insuranceStatus
     ? insuranceStatus.suggestedStatementMatches.length : 0) +
@@ -496,13 +506,25 @@ export function readWorkbench(store: BookStore, pack: LoadedPack, now: Date, req
     progressItems.push({
       id: 'payroll',
       title: '员工工资与发放核对',
-      status: payrollDone ? 'done' : payrollRows.length > 0 ? 'attention' : 'pending',
-      statusText: payrollDone ? '已结清' : payrollRows.length > 0 ? (payrollMatches ? '命中银行代发' : '待核实付') : '待上传',
+      status: payrollDone || payrollPaidPosted ? 'done' : (payrollRows.length > 0 || payrollVouchers.length > 0) ? 'attention' : 'pending',
+      statusText: payrollDone
+        ? '已结清'
+        : payrollRows.length > 0
+          ? (payrollMatches ? '命中银行代发' : '待核实付')
+          : payrollPaidPosted
+            ? '已入账'
+            : payrollVouchers.length > 0
+              ? '已计提待发'
+              : '待上传',
       detail: payrollDone
         ? `${activePeriod} 工资实发已全员核对完成。`
         : payrollRows.length > 0
           ? (payrollMatches ? '已从银行流水命中匹配代发支出，可一键确认。' : '工资表已保存，请核对实际发放流水或回单。')
-          : '上传本月工资表后自动按员工核对并匹配银行代发流水。',
+          : payrollPaidPosted
+            ? `${activePeriod} 工资已按原件正式入账（${payrollVouchers.length} 张凭证）；如需按员工导出明细稿，可继续补充工资花名册。`
+            : payrollVouchers.length > 0
+              ? `${activePeriod} 工资费用已计提入账，待核对银行实发流水或回单。`
+              : '上传本月工资表后自动按员工核对并匹配银行代发流水。',
       prompt: `核对 ${activePeriod} 工资`,
     })
   } else {
@@ -514,13 +536,25 @@ export function readWorkbench(store: BookStore, pack: LoadedPack, now: Date, req
     progressItems.push({
       id: 'social',
       title: '社保 / 公积金缴费',
-      status: socialDone ? 'done' : hasBenefitActivity ? 'attention' : 'pending',
-      statusText: socialDone ? '已核对' : hasBenefitActivity ? (socialMatches > 0 ? '命中扣款流水' : '待核实缴') : '待上传',
+      status: socialDone || socialPaidPosted ? 'done' : (hasBenefitActivity || socialVouchers.length > 0) ? 'attention' : 'pending',
+      statusText: socialDone
+        ? '已核对'
+        : hasBenefitActivity
+          ? (socialMatches > 0 ? '命中扣款流水' : '待核实缴')
+          : socialPaidPosted
+            ? '已入账'
+            : socialVouchers.length > 0
+              ? '已计提待缴'
+              : '待上传',
       detail: socialDone
         ? `${enrolledNote}${activePeriod} 社保/公积金缴费明细与实缴凭据已核对。`
         : hasBenefitActivity
           ? `${enrolledNote}${socialMatches > 0 ? '已从银行流水命中金额一致的社保扣款，可一键核对。' : '已登记部分社保资料，待补齐实缴凭据。'}`
-          : '上传社保缴费证明或明细，自动拆分单位与个人部分。',
+          : socialPaidPosted
+            ? `${enrolledNote}${activePeriod} 社保/公积金缴费已按原件正式入账（${socialVouchers.length} 张凭证）；如需维护分人在保名册，可继续补充登记。`
+            : socialVouchers.length > 0
+              ? `${enrolledNote}${activePeriod} 单位社保已计提入账，待核对实际扣款流水或缴费证明。`
+              : '上传社保缴费证明或明细，自动拆分单位与个人部分。',
       prompt: `核对 ${activePeriod} 社保缴费`,
     })
   } else {
