@@ -1,6 +1,6 @@
 /* global window, AbortController, AbortSignal, setTimeout, clearTimeout, setInterval, clearInterval, registerOnboardingChat, onboardingFieldError, createOnboardingDateInput */
 /* global registerCompanyReportChat, registerInvoiceUpload, registerMaterialRetry */
-/* global registerMaterialArchiveChat, registerPayrollForm, createWorkbenchClient, registerWorkbenchDock */
+/* global registerMaterialArchiveChat, registerPayrollForm, createWorkbenchClient, registerWorkbenchDock, registerBatchTriageChat */
 /**
  * 张姐会话的界面插件（浏览器端）。
  *
@@ -856,6 +856,7 @@ window.__ModuleLoader__.load({
     /* material-archive-chat-client */
     /* payroll-work-client */
     /* workbench-dock-client */
+    /* batch-triage-chat-client */
 
     workbenchClient = createWorkbenchClient({
       getConnection: () => connection,
@@ -933,6 +934,7 @@ window.__ModuleLoader__.load({
         OnboardingDateInput, sendOnboardingReply })
       const dockApi = registerWorkbenchDock(ctx, { jsx, useEffect, useState, usePreset, workbenchClient })
       WorkbenchHeaderPill = dockApi.WorkbenchHeaderPill
+      registerBatchTriageChat(ctx, { jsx, useState, usePreset, toolResultText, panelSectionStyle, workbenchClient, pickOnboardingAttachment })
     }
 
     module.exports.apply = apply

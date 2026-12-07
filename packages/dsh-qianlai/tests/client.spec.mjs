@@ -17,6 +17,8 @@ function makeClient() {
     .replace('/* payroll-work-client */', () => 'function registerPayrollForm() {}')
     .replace('/* workbench-dock-client */', () =>
       readFileSync(new URL('../client/workbench-dock.src.js', import.meta.url), 'utf8').replace(/^export /gm, ''))
+    .replace('/* batch-triage-chat-client */', () =>
+      readFileSync(new URL('../client/batch-triage-chat.src.js', import.meta.url), 'utf8').replace(/^export /gm, ''))
     .replace('/* tax-scan-cities */ {}', JSON.stringify(taxScanCities()))
     .replace('/* onboarding-date-client */', () => createOnboardingDateInput.toString())
     .replace('/* report-chat-client */', () => reportChat)
