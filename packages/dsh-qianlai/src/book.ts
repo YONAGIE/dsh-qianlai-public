@@ -33,11 +33,8 @@ export function bookStatus(store: BookStore, deadlines?: { pack: LoadedPack; now
   }
 }
 
-/**
- * 开老板自己公司的账。账本里是样本账时，要老板同意清掉样本账（`replaceSampleBook: true`）才开；
- * 已经是老板自己的账时拒绝，免得把真账清掉。
- */
-export function openBook(
+/** 校验开账参数与当前账本状态，供审批和开账共用。 */
+export function prepareOpenBook(
   store: BookStore,
   input: { companyName: string; taxId?: string; accountingStartMonth: string; replaceSampleBook?: boolean },
 ) {
@@ -50,16 +47,37 @@ export function openBook(
     return refuse('BOOK_EXISTS', `本机已经有「${current.name}」的账了。体验版一台电脑只记一家公司的账。`)
   if (current?.isSample && input.replaceSampleBook !== true)
     return refuse('CONFIRM_REQUIRED', '开账会清掉现在的样本账。老板同意后，带上 replaceSampleBook: true 再开。')
+  const taxId = input.taxId?.trim() || undefined
+  return {
+    accepted: true as const,
+    companyName: name,
+    ...(taxId ? { taxId } : {}),
+    accountingStartMonth: input.accountingStartMonth,
+    replacesSampleBook: Boolean(current?.isSample),
+    ...(current?.isSample ? { previousSampleName: current.name } : {}),
+  }
+}
+
+/**
+ * 开老板自己公司的账。账本里是样本账时，要老板同意清掉样本账（`replaceSampleBook: true`）才开；
+ * 已经是老板自己的账时拒绝，免得把真账清掉。
+ */
+export function openBook(
+  store: BookStore,
+  input: { companyName: string; taxId?: string; accountingStartMonth: string; replaceSampleBook?: boolean },
+) {
+  const prepared = prepareOpenBook(store, input)
+  if (!prepared.accepted) return prepared
   store.transaction(() => {
     store.clearBook()
     store.createCompany({
-      name,
-      ...(input.taxId?.trim() ? { taxId: input.taxId.trim() } : {}),
-      accountingStartMonth: input.accountingStartMonth,
+      name: prepared.companyName,
+      ...(prepared.taxId ? { taxId: prepared.taxId } : {}),
+      accountingStartMonth: prepared.accountingStartMonth,
       isSample: false,
     })
   })
-  return { accepted: true as const, company: name, accountingStartMonth: input.accountingStartMonth }
+  return { accepted: true as const, company: prepared.companyName, accountingStartMonth: prepared.accountingStartMonth }
 }
 
 /**

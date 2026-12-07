@@ -272,8 +272,8 @@ export function postBalanceTransfers(store: BookStore, pack: LoadedPack, periodK
   return posted
 }
 
-/** 全部检查通过后结转并锁月。 */
-export function closePeriod(store: BookStore, pack: LoadedPack, periodKey: string, now: Date) {
+/** 校验月末结账条件并汇总本期凭证、利润与待结转项，供审批和结账共用。 */
+export function prepareClosePeriod(store: BookStore, pack: LoadedPack, periodKey: string, now: Date) {
   const company = validPeriod(store, periodKey, now)
   if ('accepted' in company) return company
   if (company.isSample) return refuse('SAMPLE_BOOK', '样本账只用来演示，不结账。')
@@ -282,6 +282,21 @@ export function closePeriod(store: BookStore, pack: LoadedPack, periodKey: strin
   if (!checks.canClose) return refuse('CLOSING_BLOCKED', '还有没过的检查项，这个月先不能结账。', checks.checks.filter((c) => !c.passed))
 
   const profit = store.postedPeriods().includes(periodKey) ? readProfit(store, pack, periodKey) : undefined
+  return {
+    accepted: true as const,
+    companyName: company.name,
+    periodKey,
+    voucherCount: store.vouchers({ periodKey }).length,
+    transferItems: checks.atClose,
+    ...(profit && profit.accepted ? { profit: profit.month.totals } : {}),
+  }
+}
+
+/** 全部检查通过后结转并锁月。 */
+export function closePeriod(store: BookStore, pack: LoadedPack, periodKey: string, now: Date) {
+  const prepared = prepareClosePeriod(store, pack, periodKey, now)
+  if (!prepared.accepted) return prepared
+
   const posted = store.transaction(() => {
     const vouchers = postBalanceTransfers(store, pack, periodKey, now)
     store.lockPeriod(periodKey, now)
@@ -292,6 +307,6 @@ export function closePeriod(store: BookStore, pack: LoadedPack, periodKey: strin
     periodKey,
     locked: true,
     transferVouchers: posted,
-    ...(profit && profit.accepted ? { profit: profit.month.totals } : {}),
+    ...(prepared.profit !== undefined ? { profit: prepared.profit } : {}),
   }
 }
