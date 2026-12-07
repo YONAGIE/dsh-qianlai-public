@@ -42,6 +42,7 @@ import {
 } from './referenced-pdf.js'
 import { compareEquipmentReport, isReportKind, listReports, previewReport, REPORT_TITLES, type ReportKind } from './report-export.js'
 import { registerCompanyReport, reportSessionAccess, type ReportSessionQuery } from './report-rpc.js'
+import { registerWorkbench } from './workbench-rpc.js'
 import { balanceTransferItems, readProfit, readStatements } from './reports.js'
 import { receiptMatch } from './receipt-match.js'
 import { exportReviewPack } from './review-pack.js'
@@ -281,11 +282,13 @@ export function apply(ctx: Context, config: Config = {}): void {
           attachments: scope.get?.('attachments') as OnboardingHostServices['attachments'],
           agentDefaultModel: scope.get?.('agentDefaultModel') as OnboardingHostServices['agentDefaultModel'],
         })
+        const pack = loadPack()
         const stopCompany = registerCompanyOnboarding(connection, onboarding, sessions, services)
-        const stopReport = registerCompanyReport(connection, store, loadPack(), sessions)
+        const stopReport = registerCompanyReport(connection, store, pack, sessions)
         const stopArchive = registerMaterialArchive(connection, store, sessions)
+        const stopWorkbench = registerWorkbench(connection, store, pack, sessions)
         const stopTax = registerTaxOnboarding(connection, dshHome(), companyTaxDraftAccess(onboarding, sessions))
-        return () => { stopTax(); stopArchive(); stopReport(); stopCompany(); store.close() }
+        return () => { stopTax(); stopWorkbench(); stopArchive(); stopReport(); stopCompany(); store.close() }
       })
     })
     return
