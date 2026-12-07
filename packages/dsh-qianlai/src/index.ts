@@ -146,6 +146,23 @@ const renderJson = (_args: unknown, value: unknown) => [
   { type: 'text' as const, text: JSON.stringify(value, (_k, v) => (typeof v === 'bigint' ? v.toString() : v)) },
 ]
 
+/**
+ * DSH 运行时会校验工具返回值必须为 lossless JSON（对象不能含值为 undefined 的键、bigint 或 NaN/Infinity）。
+ * 统一清理所有工具返回结构，保留 `imageAttachments` 原宿主附件句柄不动。
+ */
+function toLosslessJson(value: unknown): unknown {
+  if (typeof value === 'bigint') return value.toString()
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null
+  if (value === null || typeof value !== 'object') return value
+  if (Array.isArray(value)) return value.map(item => (item === undefined ? null : toLosslessJson(item)))
+  const out: Record<string, unknown> = {}
+  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+    if (entry === undefined) continue
+    out[key] = key === 'imageAttachments' ? entry : toLosslessJson(entry)
+  }
+  return out
+}
+
 const renderUpload = (args: unknown, value: unknown) => {
   const { imageAttachments = [], ...text } = value as UploadResult & { imageAttachments?: unknown[] }
   return [...renderJson(args, text), ...imageAttachments.map(attachment => ({ type: 'image' as const, attachment }))]
@@ -444,7 +461,7 @@ export function apply(ctx: Context, config: Config = {}): void {
             if (exec?.signal.aborted) return refuse('TOOL_CANCELLED', '操作已取消，没有改动账本。')
             if (isIntroductionSession(exec?.agent?.session.id) && (WORK_OPERATIONS.has(name) || name === 'moneycome_save_work_note' || (name === 'moneycome_wechat' && args.action !== 'status')))
               return refuse('INTRODUCTION_READ_ONLY', '本轮只整理微信接入后的业务摘要，不执行或批准账务操作。请等老板明确提出后再办理。')
-            if (asynchronous) return await run(args, exec?.signal, exec)
+            if (asynchronous) return toLosslessJson(await run(args, exec?.signal, exec))
             const entryPreview = name === 'moneycome_record_entry' && args.preview === true
             const confirmEntry = name === 'moneycome_record_entry' && args.requestApproval === true
             if (entryPreview && confirmEntry) return refuse('ENTRY_MODE_CONFLICT', '请分别选择只看预演或发起正式记账确认。')
@@ -689,8 +706,8 @@ export function apply(ctx: Context, config: Config = {}): void {
                 store.saveToolReceipt(receiptKey, name, argsHash, result)
               const sessionId = exec?.agent?.session.id
               if (sessionId && (isWechatSession(sessionId) || isIntroductionSession(sessionId)))
-                return compactWechatWorkResult(name, result)
-              return result
+                return toLosslessJson(compactWechatWorkResult(name, result))
+              return toLosslessJson(result)
             })
           } catch (error) {
             // 出错时整个事务回滚，账本保持调用前的样子。

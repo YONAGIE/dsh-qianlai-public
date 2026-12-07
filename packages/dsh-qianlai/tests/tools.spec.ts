@@ -283,4 +283,21 @@ describe('工具入口', () => {
     expect(await call('moneycome_record_entry', ENTRY)).toMatchObject({ accepted: true })
     await once(holder, 'exit')
   })
+
+  it('所有工具输出均为 lossless JSON（不含值为 undefined 的对象键），防止 DSH 报 INVALID_TOOL_OUTPUT', async () => {
+    const { call } = await ownBook()
+    const hasUndefinedProp = (val: unknown): boolean => {
+      if (val === undefined) return true
+      if (val === null || typeof val !== 'object') return false
+      if (Array.isArray(val)) return val.some(hasUndefinedProp)
+      return Object.entries(val as Record<string, unknown>).some(([, v]) => hasUndefinedProp(v))
+    }
+    const payrollStatus = await call('moneycome_payroll', { action: 'status', periodKey: '2026-03' })
+    expect(payrollStatus).toMatchObject({ accepted: true, periodKey: '2026-03', revision: 0 })
+    expect(hasUndefinedProp(payrollStatus)).toBe(false)
+
+    const benefitStatus = await call('moneycome_benefits', { action: 'status', benefit: 'insurance', periodKey: '2026-03' })
+    expect(benefitStatus).toMatchObject({ accepted: true, benefit: 'insurance', periodKey: '2026-03' })
+    expect(hasUndefinedProp(benefitStatus)).toBe(false)
+  })
 })

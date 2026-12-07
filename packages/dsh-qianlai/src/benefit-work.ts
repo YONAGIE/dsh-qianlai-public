@@ -112,9 +112,15 @@ function benefitStatus(store: BookStore, benefit: Benefit, periodKey: string) {
   } : {
     kind: 'complete', message: '本期费用及缴费凭据已核对。留意实际账本的入账状态。',
   }
-  return { accepted: true as const, benefit, periodKey, people,
-    contribution: latest && contribution && { ...contribution, revision: latest.id, ...contributionSums! },
-    suggestedStatementMatches, nextAction }
+  return {
+    accepted: true as const,
+    benefit,
+    periodKey,
+    people,
+    ...(latest && contribution ? { contribution: { ...contribution, revision: latest.id, ...contributionSums! } } : {}),
+    suggestedStatementMatches,
+    nextAction,
+  }
 }
 
 function proposeEnrollment(store: BookStore, benefit: Benefit, periodKey: string, input: Record<string, unknown>) {

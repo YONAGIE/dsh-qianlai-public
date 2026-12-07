@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Ensure all tool return payloads are lossless JSON (omit `undefined` properties in `moneycome_payroll` / `moneycome_benefits` status responses and sanitize tool outputs centrally in `index.ts` while preserving `imageAttachments`), fixing DSH runtime `ToolOutputError: INVALID_TOOL_OUTPUT (value is not lossless JSON)` on fresh months.
+
 - Trigger an immediate Zhangjie Workbench refresh (`workbenchClient.refresh`) right after confirming XLSX report generation in chat (`report-chat.src.js`), so the right-hand workbench panel, header status pill, and bottom dock immediately reflect the latest V1/V2 report without waiting for another turn or page reload.
 
 - Fix batch-triage chat receipt cards (`batch-triage-chat.src.js`) to extract JSON text from multi-part `[text, image]` upload tool results emitted by real PDF/image reads in DSH, and add direct document upload recognition buttons and a continue-onboarding action to the right-hand onboarding form.
