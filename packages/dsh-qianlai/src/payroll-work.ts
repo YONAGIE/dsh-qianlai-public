@@ -183,8 +183,16 @@ function readPayroll(store: BookStore, periodKey: string, now: Date) {
   } : {
     kind: 'complete', message: '本期实发金额已逐笔核对。凭证和个税状态仍以相关账本和申报记录为准。',
   }
-  return { accepted: true as const, periodKey, schedule, revision: draft?.id ?? 0,
-    sourceMaterialId: draft?.result.materialId, rows, suggestedStatementMatches, nextAction }
+  return {
+    accepted: true as const,
+    periodKey,
+    schedule,
+    revision: draft?.id ?? 0,
+    ...(draft?.result.materialId !== undefined ? { sourceMaterialId: draft.result.materialId } : {}),
+    rows,
+    suggestedStatementMatches,
+    nextAction,
+  }
 }
 
 function readRow(input: unknown): PayrollRow | undefined {
