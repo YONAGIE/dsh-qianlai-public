@@ -163,6 +163,114 @@ const fieldsFor = {
 } as const
 const documentNames = { license: '营业执照', tax: '税务资料', bank: '银行开户资料' } as const
 
+const TAX_ID_LABELED = /(?:统一社会信用代码|纳税人识别号|税号)[^\n0-9A-Z]{0,16}([0-9A-Z]{18})(?![0-9A-Z])/u
+const TAX_ID_SCAN = /(?<![0-9A-Z])([0-9A-HJ-NPQRTUWXY]{2}\d{6}[0-9A-HJ-NPQRTUWXY]{10})(?![0-9A-Z])/u
+
+function extractTaxId(text: string): string | undefined {
+  return (TAX_ID_LABELED.exec(text)?.[1] ?? TAX_ID_SCAN.exec(text)?.[1])?.toUpperCase()
+}
+
+function parseCnOrIsoDate(raw: string | undefined): string | undefined {
+  if (!raw) return undefined
+  const m = /((?:19|20)\d{2})\s*[-年/.]\s*(\d{1,2})\s*[-月/.]\s*(\d{1,2})\s*日?/.exec(raw)
+  if (!m) return undefined
+  const candidate = `${m[1]}-${m[2]!.padStart(2, '0')}-${m[3]!.padStart(2, '0')}`
+  return isCalendarDate(candidate) ? candidate : undefined
+}
+
+function cleanLabelValue(raw: string | undefined): string | undefined {
+  if (!raw) return undefined
+  const cleaned = raw.replace(/\s+/g, ' ').trim()
+  return cleaned.length > 0 ? cleaned : undefined
+}
+
+/**
+ * 确定性本地抽取建档三证（营业执照 / 税务登记表 / 银行开户资料）文字层字段（0 模型费用）。
+ * 仅提取材料明示且通过严格格式校验的值；核心字段齐备时标记 `complete: true`，可直接免调用大模型返回。
+ */
+export function extractOnboardingFieldsFromText(
+  kind: 'license' | 'tax' | 'bank',
+  text: string,
+): { readonly fields: Record<string, string>; readonly complete: boolean } {
+  const fields: Record<string, string> = {}
+  const normalized = text.replace(/\r\n?/g, '\n')
+  if (!normalized.trim()) return { fields, complete: false }
+
+  const put = (key: keyof typeof fieldPatterns, value: string | undefined) => {
+    if (!value) return
+    const v = value.trim()
+    if (fieldPatterns[key].test(v)) fields[key] = v
+  }
+
+  if (kind === 'license') {
+    const nameMatch = /(?:企业名称|公司名称|名\s*称)\s*[:：]?\s*([^\n]{2,120}?)(?:\s+(?:统一社会信用代码|类\s*型|法定代表人|注册资本|住所|成立日期)|$)/m.exec(normalized)
+    put('companyName', cleanLabelValue(nameMatch?.[1]))
+    put('taxId', extractTaxId(normalized))
+    const dateMatch = /成立日期\s*[:：]?\s*([^\n]{6,24})/m.exec(normalized)
+    put('establishedOn', parseCnOrIsoDate(dateMatch?.[1]))
+    return {
+      fields,
+      complete: Boolean(fields.companyName && fields.taxId && fields.establishedOn),
+    }
+  }
+
+  if (kind === 'tax') {
+    const nameMatch = /(?:纳税人名称|企业名称)\s*[:：]?\s*([^\n]{2,120}?)(?:\s+(?:统一社会信用代码|纳税人识别号|税号)|$)/m.exec(normalized)
+    put('companyName', cleanLabelValue(nameMatch?.[1]))
+    put('taxId', extractTaxId(normalized))
+
+    const qualLine = /(?:纳税人资格类型|纳税人身份|资格类型)\s*[:：]?\s*([^\n]{2,40})/m.exec(normalized)?.[1] ?? normalized
+    if (/小规模纳税人/.test(qualLine)) put('taxpayerIdentity', 'small-scale')
+    else if (/一般纳税人/.test(qualLine)) put('taxpayerIdentity', 'general')
+
+    const statusMatch = /纳税人状态\s*[:：]?\s*(非正常注销|非正常|正常|注销|停业|清算)/.exec(normalized)
+    put('taxStatus', statusMatch?.[1])
+
+    const authMatch = /主管税务机关\s*[:：]?\s*([^\n]{3,120}?)(?:\s+(?:企业所得税征收方式|企业所得税|纳税人状态|征收方式|登记状态)|$)/m.exec(normalized)
+    put('taxAuthority', cleanLabelValue(authMatch?.[1]))
+
+    const incomeMatch = /企业所得税征收方式\s*[:：]?\s*(查账征收|核定征收)/.exec(normalized)
+    put('incomeMethod', incomeMatch?.[1])
+
+    const sysMatch = /(?:适用会计制度|会计制度)\s*[:：]?\s*(小企业会计准则|企业会计准则（一般企业）|企业会计准则)/.exec(normalized)
+    if (sysMatch?.[1]) {
+      put('accountingSystem', sysMatch[1] === '企业会计准则' ? '企业会计准则（一般企业）' : sysMatch[1])
+    }
+
+    return {
+      fields,
+      complete: Boolean(fields.companyName && fields.taxId && fields.taxpayerIdentity && fields.taxAuthority),
+    }
+  }
+
+  // kind === 'bank'
+  const holderMatch = /(?:账户名称|存款人名称|户\s*名)\s*[:：]?\s*([^\n]{2,120}?)(?:\s+(?:银行账号|账\s*号|开户银行|开户网点)|$)/m.exec(normalized)
+  put('holder', cleanLabelValue(holderMatch?.[1]))
+  const bankMatch = /(?:开户银行|开户网点|开户行)\s*[:：]?\s*([^\n]{2,120}?)(?:\s+(?:账户性质|币种|银行账号|账\s*号|开户日期)|$)/m.exec(normalized)
+  put('bank', cleanLabelValue(bankMatch?.[1]))
+
+  // 完整未遮挡银行账号；检测到多个不同账号或包含星号掩码时省略 number
+  const accountCandidates = [...normalized.matchAll(/(?:银行账号|账\s*号)\s*[:：]?\s*([0-9* -]{8,42})/g)]
+    .map(m => m[1]!.trim())
+    .filter(raw => !raw.includes('*'))
+    .map(raw => raw.replace(/[ -]+/g, ''))
+    .filter(digits => fieldPatterns.number.test(digits))
+  const uniqueAccounts = [...new Set(accountCandidates)]
+  if (uniqueAccounts.length === 1) put('number', uniqueAccounts[0])
+
+  const currMatch = /(?:币\s*种|账户性质\s*\/\s*币种)\s*[:：]?\s*[^\n]{0,30}?(CNY|USD|HKD|EUR|JPY|GBP|SGD|AUD|CAD|人民币|美元|港元|欧元)/.exec(normalized)
+  const currMap: Record<string, string> = { 人民币: 'CNY', 美元: 'USD', 港元: 'HKD', 欧元: 'EUR' }
+  if (currMatch?.[1]) put('currency', currMap[currMatch[1]] ?? currMatch[1])
+
+  const openMatch = /开户日期\s*[:：]?\s*([^\n]{6,24})/m.exec(normalized)
+  put('openedOn', parseCnOrIsoDate(openMatch?.[1]))
+
+  return {
+    fields,
+    complete: uniqueAccounts.length <= 1 && Boolean(fields.holder && fields.bank && (fields.number || fields.openedOn)),
+  }
+}
+
 export async function recognizeCompanyDocument(
   services: DocumentRecognitionServices,
   sessionId: string,
@@ -180,7 +288,6 @@ export async function recognizeCompanyDocument(
   const bytes = Buffer.from(base64, 'base64')
   if (bytes.length === 0 || bytes.length > MAX_FILE_BYTES || bytes.toString('base64') !== base64)
     return refuse('DOCUMENT_INVALID', '文件内容无效，请重新选择。')
-  if (!services.llm || !route) return refuse('MODEL_UNAVAILABLE', '当前对话没有可用的识别模型，可以手动补填。')
 
   const signal = AbortSignal.any([requestSignal, AbortSignal.timeout(55_000)])
   try {
@@ -189,6 +296,7 @@ export async function recognizeCompanyDocument(
     let image: { data: Uint8Array; mediaType: string } | undefined
     let totalPages: number | undefined
     let textObligations: ExtractedTaxObligation[] = []
+    let localExtracted: { readonly fields: Record<string, string>; readonly complete: boolean } | undefined
     if (mimeType === 'application/pdf' || name.toLowerCase().endsWith('.pdf')) {
       const page = await parseReferencedPdf(bytes, 1, signal)
       if (!page.accepted) return refuse('DOCUMENT_READ_FAILED', '这份 PDF 暂时读不了。请重试、上传截图，或手动填写。')
@@ -197,6 +305,16 @@ export async function recognizeCompanyDocument(
       if (text.length >= 24) {
         content.push({ type: 'text', text: text.slice(0, 18_000) })
         if (kind === 'tax') textObligations = extractTaxObligationsFromText(text)
+        localExtracted = extractOnboardingFieldsFromText(kind, text)
+        // 电子原件文字层核心字段已完整通过格式校验时，零费用本地直出，不消耗大模型调用。
+        if (localExtracted.complete) {
+          return {
+            accepted: true as const,
+            fields: localExtracted.fields,
+            ...(textObligations.length ? { obligations: textObligations } : {}),
+            ...(totalPages ? { pagesRead: 1, totalPages } : {}),
+          }
+        }
       }
       if (page.images?.[0]) image = { data: Buffer.from(page.images[0].data, 'base64'), mediaType: page.images[0].mediaType }
       if (!image && content.length === 1) return refuse('DOCUMENT_READ_FAILED', '这份 PDF 的第一页没有可读内容，请上传清晰截图。')
@@ -204,6 +322,18 @@ export async function recognizeCompanyDocument(
       image = { data: bytes, mediaType: mimeType }
     } else {
       return refuse('DOCUMENT_TYPE', '请上传 PDF、JPG、PNG 或 WebP 文件。')
+    }
+
+    if (!services.llm || !route) {
+      if (localExtracted && Object.keys(localExtracted.fields).length) {
+        return {
+          accepted: true as const,
+          fields: localExtracted.fields,
+          ...(textObligations.length ? { obligations: textObligations } : {}),
+          ...(totalPages ? { pagesRead: 1, totalPages } : {}),
+        }
+      }
+      return refuse('MODEL_UNAVAILABLE', '当前对话没有可用的识别模型，可以手动补填。')
     }
 
     const prepared = await services.llm.prepareCall({ ...route, maxTokens: 2048 }, signal)

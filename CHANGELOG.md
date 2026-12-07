@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Extract business license, tax registration (with filing obligations), and bank account onboarding fields deterministically from electronic PDF text layers at zero LLM cost before falling back to the conversation model.
+
 - Add zero-dependency native Chinese e-invoice `.xml`/`.ofd` parsing and `pdfjs-dist` coordinate-level structured extractors (`document-extractors.ts`) for e-invoices, bank statements (verified with `fintax-core` balance continuity), opening trial balances, and social-insurance proofs, attaching verified `structured` summaries to upload and PDF read results at zero LLM cost.
 
 - Fix audited workbench and closing edge cases: preserve accurate taxpayer identity labels (`一般纳税人` / `小规模纳税人` / `待核实`), deduplicate registered and statement bank accounts by bank and tail with accurate historical period balances, read social-insurance status via `reviewBenefit` while respecting `social: 'none'`, avoid deadlocking month-end closing/reporting on `closing.housing_fund_accrual` when a payroll company has confirmed zero housing fund, render personal advance outstanding balances in the Funds sub-page, and add full-chain L1–L6 integration tests.
