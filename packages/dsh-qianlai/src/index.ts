@@ -27,6 +27,7 @@ import { commitHistoricalBackfill, historicalBackfillStatus, prepareHistoricalBa
 import { checkInvoice, type InvoiceReading } from './invoices.js'
 import { historicalHandoffProgress, planHistoricalHandoff, recordHandoffBalance } from './historical-handoff.js'
 import { inspectMaterialArchive, registerMaterialArchive } from './material-archive.js'
+import { triageDocumentText } from './material-triage.js'
 import { companyTaxDraftAccess, registerCompanyOnboarding, type OnboardingHostServices, type OnboardingSessions } from './onboarding-rpc.js'
 import { loadPack } from './pack.js'
 import { reviewPayroll, savePayroll } from './payroll-work.js'
@@ -409,8 +410,11 @@ export function apply(ctx: Context, config: Config = {}): void {
         if (!store.company()) return result
         const code = typeof result.code === 'string' ? result.code : null
         const material = store.saveWorkMaterial(source.fingerprint, source.name, result.accepted ? 'read' : 'failed', code)
-          store.saveWorkMaterialOriginal(material.id, source.bytes)
-        return { ...result, material }
+        store.saveWorkMaterialOriginal(material.id, source.bytes)
+        const triage = result.accepted && typeof result.text === 'string' && result.text.trim()
+          ? triageDocumentText(source.name, result.text, store.company()?.name)
+          : undefined
+        return { ...result, material, ...(triage ? { triage } : {}) }
       })
     }
     const tool = (
