@@ -269,12 +269,8 @@ export function recordEntry(store: BookStore, pack: LoadedPack, input: RecordEnt
   return { accepted: true as const, voucherNo: voucher.voucherNo, ...(corrected ? { correctsVoucherNo: corrected } : {}), ...view }
 }
 
-/**
- * 冲销一张已结账月份的凭证：在还没结账的月份里记一张逐行反向的凭证，金额相同、借贷对调。
- * 结了账的月份不动。只在老板确认需要补记时记录其更正月份。
- * 结账生成的结转凭证不能冲，同一张凭证不能冲两次。
- */
-export function reverseVoucher(
+/** 校验冲销条件并推算反向分录，供审批和冲销共用。 */
+export function prepareReverseVoucher(
   store: BookStore,
   pack: LoadedPack,
   transferKinds: readonly string[],
@@ -325,10 +321,40 @@ export function reverseVoucher(
       amountSource: 'reversal',
     })),
   }
+  return {
+    accepted: true as const,
+    companyName: company.name,
+    original,
+    originalPeriod,
+    periodKey,
+    date: input.date,
+    reason,
+    ...(intent ? { intent } : {}),
+    ...(replacementPeriod ? { replacementPeriod } : {}),
+    posting,
+    legs: legView(posting.legs),
+  }
+}
+
+/**
+ * 冲销一张已结账月份的凭证：在还没结账的月份里记一张逐行反向的凭证，金额相同、借贷对调。
+ * 结了账的月份不动。只在老板确认需要补记时记录其更正月份。
+ * 结账生成的结转凭证不能冲，同一张凭证不能冲两次。
+ */
+export function reverseVoucher(
+  store: BookStore,
+  pack: LoadedPack,
+  transferKinds: readonly string[],
+  input: { voucherNo: string; date: string; reason: string; intent?: string; replacementPeriod?: string },
+  now: Date,
+) {
+  const prepared = prepareReverseVoucher(store, pack, transferKinds, input, now)
+  if (!prepared.accepted) return prepared
+  const { original, periodKey, date, reason, intent, replacementPeriod, posting, legs } = prepared
   const saved = store.transaction(() =>
     store.postVoucher({
       periodKey,
-      voucherDate: input.date,
+      voucherDate: date,
       summary: `冲销 ${original.voucherNo}：${reason}`,
       eventKind: REVERSAL_KIND,
       facts: {
@@ -346,7 +372,7 @@ export function reverseVoucher(
     accepted: true as const,
     voucherNo: saved.voucherNo,
     reverses: original.voucherNo,
-    legs: legView(posting.legs),
+    legs,
     ...(intent ? { intent } : {}),
     ...(replacementPeriod ? { replacementPeriod } : {}),
     next: intent === 'cancel'
@@ -502,15 +528,11 @@ export function listVouchers(store: BookStore, periodKey: string) {
   }))
 }
 
-/**
- * 作废一张记错的凭证。只能作废还没结账的月份里、按业务记的凭证；结账时生成的结转凭证不能单独作废。
- * 作废不删记录，挂在上面的发票和流水解开，可以重新记。
- */
-export function voidVoucher(
+/** 校验作废条件并汇总原凭证与关联票据流水，供审批和作废共用。 */
+export function prepareVoidVoucher(
   store: BookStore,
   transferKinds: readonly string[],
   input: { voucherNo: string; reason: string },
-  now: Date,
 ) {
   const [voucher] = store.vouchers({ voucherNo: input.voucherNo })
   if (!voucher) return refuse('VOUCHER_NOT_FOUND', `没有凭证 ${input.voucherNo}。`)
@@ -528,6 +550,31 @@ export function voidVoucher(
   const reason = input.reason.trim()
   if (reason.length < VOID_REASON_MIN_LENGTH || reason.length > VOID_REASON_MAX_LENGTH)
     return refuse('REASON_REQUIRED', `作废要写清原因，${VOID_REASON_MIN_LENGTH} 到 ${VOID_REASON_MAX_LENGTH} 个字。`)
-  store.transaction(() => store.voidVoucher(voucher.id, reason, now))
-  return { accepted: true as const, voucherNo: voucher.voucherNo, voided: true }
+  const linkedInvoiceNumber = store.invoiceForVoucher(voucher.id)?.invoiceNumber
+  return {
+    accepted: true as const,
+    companyName: store.company()?.name ?? '未开账',
+    voucher,
+    periodKey,
+    reason,
+    legs: legView(voucher.legs.map((l) => ({ ...l, amount: formatCents(l.amountCents) }))),
+    ...(linkedInvoiceNumber ? { linkedInvoiceNumber } : {}),
+    linkedStatementLineCount: store.statementLines({ voucherNo: voucher.voucherNo }).length,
+  }
+}
+
+/**
+ * 作废一张记错的凭证。只能作废还没结账的月份里、按业务记的凭证；结账时生成的结转凭证不能单独作废。
+ * 作废不删记录，挂在上面的发票和流水解开，可以重新记。
+ */
+export function voidVoucher(
+  store: BookStore,
+  transferKinds: readonly string[],
+  input: { voucherNo: string; reason: string },
+  now: Date,
+) {
+  const prepared = prepareVoidVoucher(store, transferKinds, input)
+  if (!prepared.accepted) return prepared
+  store.transaction(() => store.voidVoucher(prepared.voucher.id, prepared.reason, now))
+  return { accepted: true as const, voucherNo: prepared.voucher.voucherNo, voided: true }
 }

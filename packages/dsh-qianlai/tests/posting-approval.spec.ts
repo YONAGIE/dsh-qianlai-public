@@ -8,6 +8,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { openBook } from '../src/book.js'
 import { apply } from '../src/index.js'
+import { loadPack } from '../src/pack.js'
+import { seedSampleBook } from '../src/sample-book.js'
 import { BookStore } from '../src/store.js'
 import { registerLoginControl } from '../src/wechat/control.js'
 
@@ -386,5 +388,159 @@ describe('期初余额的审批内容', () => {
     expect(await call.execute({ balances: [] }, execution())).toMatchObject({ code: 'PERIOD_LOCKED' })
     expect(test.request).not.toHaveBeenCalled()
     expect(await test.tools.get('moneycome_book_status')!.execute({})).toMatchObject({ openingBalancesEntered: false })
+  })
+})
+
+describe('开账、作废、冲销与结账的业务影响审批内容', () => {
+  it('开账审批区分新开账本与替换样本账，未确认替换不弹窗且拒绝不变更', async () => {
+    const emptyRoot = mkdtempSync(join(tmpdir(), 'qianlai-open-empty-'))
+    roots.push(emptyRoot)
+    const emptyPath = join(emptyRoot, 'book.sqlite')
+    const emptyTest = fixture(async () => 'rejected', emptyPath)
+    const openTool = emptyTest.tools.get('moneycome_open_book')!
+    expect(await openTool.execute({ companyName: '杭州合成新创有限公司', taxId: '91330100MA2SYN0001', accountingStartMonth: '2026-03' }, execution()))
+      .toMatchObject({ code: 'APPROVAL_REQUIRED' })
+    const { reason: freshReason } = emptyTest.request.mock.calls[0]![0] as { reason: string }
+    expect(freshReason).toContain('操作：建立企业账本')
+    expect(freshReason).toContain('企业：杭州合成新创有限公司')
+    expect(freshReason).toContain('纳税人识别号：91330100MA2SYN0001')
+    expect(freshReason).toContain('起账月份：2026 年 3 月')
+    expect(freshReason).toContain('允许一次后将建立「杭州合成新创有限公司」的正式账本')
+    expect(freshReason).not.toMatch(/moneycome_open_book|参数：\{/)
+    expect(await emptyTest.tools.get('moneycome_book_status')!.execute({})).toMatchObject({ code: 'NO_BOOK' })
+
+    const sampleRoot = mkdtempSync(join(tmpdir(), 'qianlai-open-sample-'))
+    roots.push(sampleRoot)
+    const samplePath = join(sampleRoot, 'book.sqlite')
+    const seed = new BookStore(samplePath)
+    try { seedSampleBook(seed, loadPack(), new Date('2026-04-01T00:00:00Z')) } finally { seed.close() }
+    const sampleTest = fixture(async () => 'rejected', samplePath)
+    const sampleOpen = sampleTest.tools.get('moneycome_open_book')!
+    expect(await sampleOpen.execute({ companyName: '杭州合成替换有限公司', accountingStartMonth: '2026-02' }, execution()))
+      .toMatchObject({ code: 'CONFIRM_REQUIRED' })
+    expect(sampleTest.request).not.toHaveBeenCalled()
+    expect(await sampleOpen.execute({ companyName: '杭州合成替换有限公司', accountingStartMonth: '2026-02', replaceSampleBook: true }, execution()))
+      .toMatchObject({ code: 'APPROVAL_REQUIRED' })
+    const { reason: replaceReason } = sampleTest.request.mock.calls[0]![0] as { reason: string }
+    expect(replaceReason).toContain('操作：替换样本账并建立企业账本')
+    expect(replaceReason).toContain('清空当前样本账并建立「杭州合成替换有限公司」的正式账本')
+    expect(replaceReason).not.toMatch(/moneycome_open_book|replaceSampleBook|参数：\{/)
+    expect(await sampleTest.tools.get('moneycome_book_status')!.execute({})).toMatchObject({ isSampleBook: true })
+  })
+
+  it('作废凭证审批展示原凭证分录与流水解绑影响，非法请求不发起批准', async () => {
+    let decision = 'allowed-once'
+    const test = fixture(async () => decision)
+    expect(await test.tools.get('moneycome_import_statement')!.execute({
+      accountRef: '工行 尾号 6789',
+      periodStart: '2026-01-01',
+      periodEnd: '2026-01-31',
+      printedOpeningBalance: '1000.00',
+      printedClosingBalance: '990.00',
+      printedPeriodStart: '2026-01-01',
+      printedPeriodEnd: '2026-01-31',
+      rows: [{ rowNumber: 1, occurredAt: '2026-01-10', direction: '支出', amount: '10.00', counterpartyName: '工行', rawDescription: '手续费', balanceAfter: '990.00' }],
+    })).toMatchObject({ accepted: true })
+    const { lines } = await test.tools.get('moneycome_unrecorded_statement_lines')!.execute({ periodKey: '2026-01' }) as { lines: { lineId: number }[] }
+    const posted = await test.call({ ...entry, statementLineIds: [lines[0]!.lineId] }, execution()) as { voucherNo: string }
+    test.request.mockClear()
+
+    decision = 'rejected'
+    const voidTool = test.tools.get('moneycome_void_voucher')!
+    expect(await voidTool.execute({ voucherNo: 'PZ-202601-999', reason: '不存在的凭证' }, execution()))
+      .toMatchObject({ code: 'VOUCHER_NOT_FOUND' })
+    expect(test.request).not.toHaveBeenCalled()
+
+    expect(await voidTool.execute({ voucherNo: posted.voucherNo, reason: '重复记账需作废重记' }, execution()))
+      .toMatchObject({ code: 'APPROVAL_REQUIRED' })
+    const { reason } = test.request.mock.calls[0]![0] as { reason: string }
+    expect(reason).toContain('账本：合成批准企业')
+    expect(reason).toContain('操作：作废凭证')
+    expect(reason).toContain('账期：2026 年 1 月')
+    expect(reason).toContain(`凭证号：${posted.voucherNo}`)
+    expect(reason).toContain('作废原因：重复记账需作废重记')
+    expect(reason).toContain('借　财务费用（6603）　10.00 元')
+    expect(reason).toContain('贷　银行存款（1002）　10.00 元')
+    expect(reason).toContain('将解除 1 笔银行流水的入账关联')
+    expect(reason).toContain('允许一次后将作废该凭证，凭证号不再复用')
+    expect(reason).not.toMatch(/moneycome_void_voucher|参数：\{/)
+    expect(test.count()).toBe(1)
+  })
+
+  it('冲销凭证审批展示反向分录、处理用途与不改已结账月份的影响', async () => {
+    let decision = 'allowed-once'
+    const test = fixture(async () => decision)
+    const posted = await test.call(entry, execution()) as { voucherNo: string }
+    const reverseTool = test.tools.get('moneycome_reverse_voucher')!
+    test.request.mockClear()
+
+    expect(await reverseTool.execute({ voucherNo: posted.voucherNo, date: '2026-02-05', reason: '误记需冲销' }, execution()))
+      .toMatchObject({ code: 'PERIOD_OPEN' })
+    expect(test.request).not.toHaveBeenCalled()
+
+    const store = new BookStore(test.bookPath)
+    try { store.lockPeriod('2026-01', new Date('2026-02-01T00:00:00Z')) } finally { store.close() }
+
+    decision = 'rejected'
+    expect(await reverseTool.execute({
+      voucherNo: posted.voucherNo, date: '2026-02-05', reason: '上月金额记错需冲销更正', intent: 'correct', replacementPeriod: '2026-02',
+    }, execution())).toMatchObject({ code: 'APPROVAL_REQUIRED' })
+    const { reason } = test.request.mock.calls[0]![0] as { reason: string }
+    expect(reason).toContain('操作：冲销已结账月份凭证')
+    expect(reason).toContain(`原凭证：${posted.voucherNo}（2026-01-10，2026 年 1 月已结账）`)
+    expect(reason).toContain('冲销日期：2026-02-05（记入 2026 年 2 月）')
+    expect(reason).toContain('后续处理：冲销后补记（计划在 2026 年 2 月 补记更正凭证）')
+    expect(reason).toContain('贷　财务费用（6603）　10.00 元')
+    expect(reason).toContain('借　银行存款（1002）　10.00 元')
+    expect(reason).toContain('不改动已结账月份')
+    expect(reason).toContain('不退税、不退款、不作废发票')
+    expect(reason).not.toMatch(/moneycome_reverse_voucher|参数：\{/)
+    const verifyStore = new BookStore(test.bookPath)
+    try { expect(verifyStore.vouchers({ periodKey: '2026-02' })).toHaveLength(0) } finally { verifyStore.close() }
+  })
+
+  it('月末结账审批展示凭证数、利润摘要、自动结转项与锁月后果，未过检查不弹窗', async () => {
+    let decision = 'allowed-once'
+    const test = fixture(async () => decision)
+    const closeTool = test.tools.get('moneycome_close_period')!
+    expect(await closeTool.execute({ periodKey: '2026-01' }, execution())).toMatchObject({ code: 'CLOSING_BLOCKED' })
+    expect(test.request).not.toHaveBeenCalled()
+
+    await test.tools.get('moneycome_set_opening_balances')!.execute({
+      balances: [
+        { subjectCode: '1002', side: 'debit', amount: '1000.00' },
+        { subjectCode: '4001', side: 'credit', amount: '1000.00' },
+      ],
+    }, execution())
+    const pack = loadPack()
+    expect(await test.tools.get('moneycome_set_company_facts')!.execute({
+      facts: Object.fromEntries(pack.payload.closingItems.flatMap(item => item.requiredWhen.map(condition => [condition.factKey, 'no']))),
+    })).toMatchObject({ accepted: true })
+    expect(await test.tools.get('moneycome_import_statement')!.execute({
+      accountRef: '工行 尾号 6789',
+      periodStart: '2026-01-01',
+      periodEnd: '2026-01-31',
+      printedOpeningBalance: '1000.00',
+      printedClosingBalance: '990.00',
+      printedPeriodStart: '2026-01-01',
+      printedPeriodEnd: '2026-01-31',
+      rows: [{ rowNumber: 1, occurredAt: '2026-01-10', direction: '支出', amount: '10.00', counterpartyName: '工行', rawDescription: '手续费', balanceAfter: '990.00' }],
+    })).toMatchObject({ accepted: true })
+    const { lines } = await test.tools.get('moneycome_unrecorded_statement_lines')!.execute({ periodKey: '2026-01' }) as { lines: { lineId: number }[] }
+    await test.call({ ...entry, statementLineIds: [lines[0]!.lineId] }, execution())
+    test.request.mockClear()
+
+    decision = 'rejected'
+    expect(await closeTool.execute({ periodKey: '2026-01' }, execution())).toMatchObject({ code: 'APPROVAL_REQUIRED' })
+    const { reason } = test.request.mock.calls[0]![0] as { reason: string }
+    expect(reason).toContain('账本：合成批准企业')
+    expect(reason).toContain('操作：月末结账并锁月')
+    expect(reason).toContain('结账月份：2026 年 1 月')
+    expect(reason).toContain('本期凭证：1 张')
+    expect(reason).toContain('本期利润摘要：营业收入 0.00 元，费用 10.00 元，净利润 -10.00 元')
+    expect(reason).toContain('允许一次后将执行本期损益结转并锁定 2026 年 1 月')
+    expect(reason).toContain('锁月后不能在该月新增、作废凭证、补凭据或导入流水')
+    expect(reason).not.toMatch(/moneycome_close_period|参数：\{/)
+    expect(await test.tools.get('moneycome_book_status')!.execute({})).toMatchObject({ closedPeriods: [] })
   })
 })
