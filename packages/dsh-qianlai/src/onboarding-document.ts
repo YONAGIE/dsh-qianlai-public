@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 
+import { recognizeImageLocally, type LocalOcrOptions } from './local-ocr.js'
 import { isCalendarDate, refuse } from './period.js'
 import { parseReferencedPdf } from './uploads.js'
 
@@ -132,6 +133,7 @@ export interface DocumentRecognitionServices {
   readonly attachments?: {
     saveImage(input: { data: Uint8Array; mediaType: string; name: string }): Promise<unknown>
   } | undefined
+  readonly ocr?: LocalOcrOptions | undefined
 }
 
 function valueObject(value: unknown): Record<string, unknown> {
@@ -297,16 +299,19 @@ export async function recognizeCompanyDocument(
     let totalPages: number | undefined
     let textObligations: ExtractedTaxObligation[] = []
     let localExtracted: { readonly fields: Record<string, string>; readonly complete: boolean } | undefined
-    if (mimeType === 'application/pdf' || name.toLowerCase().endsWith('.pdf')) {
-      const page = await parseReferencedPdf(bytes, 1, signal)
+    const isPdf = mimeType === 'application/pdf' || name.toLowerCase().endsWith('.pdf')
+    if (isPdf) {
+      const page = await parseReferencedPdf(bytes, 1, signal, services.ocr)
       if (!page.accepted) return refuse('DOCUMENT_READ_FAILED', '这份 PDF 暂时读不了。请重试、上传截图，或手动填写。')
       if (typeof page.totalPages === 'number') totalPages = page.totalPages
-      const text = typeof page.text === 'string' ? page.text.trim() : ''
-      if (text.length >= 24) {
+      const pdfText = typeof page.text === 'string' ? page.text.trim() : ''
+      const ocrText = typeof page.ocrText === 'string' ? page.ocrText.trim() : ''
+      const text = pdfText.length >= 24 ? pdfText : (ocrText.length >= 16 ? ocrText : pdfText)
+      if (text.length >= 24 || (ocrText.length >= 16 && text === ocrText)) {
         content.push({ type: 'text', text: text.slice(0, 18_000) })
         if (kind === 'tax') textObligations = extractTaxObligationsFromText(text)
         localExtracted = extractOnboardingFieldsFromText(kind, text)
-        // 电子原件文字层核心字段已完整通过格式校验时，零费用本地直出，不消耗大模型调用。
+        // 电子原件或本地 OCR 文字层核心字段已完整通过格式校验时，零费用本地直出，不消耗大模型调用。
         if (localExtracted.complete) {
           return {
             accepted: true as const,
@@ -322,6 +327,29 @@ export async function recognizeCompanyDocument(
       image = { data: bytes, mediaType: mimeType }
     } else {
       return refuse('DOCUMENT_TYPE', '请上传 PDF、JPG、PNG 或 WebP 文件。')
+    }
+
+    // 上传图片时，先尝试免费本地离线 OCR（扫描 PDF 已在 parseReferencedPdf 内部执行过一次，避免重复启动子进程）：
+    // 若本地规则已完整抽齐且过格式校验，0 大模型费用直出；否则把 OCR 文字交给模型（即使纯文本 DeepSeek 也能识图建档）
+    if (!isPdf && image && content.length === 1) {
+      const ocr = await recognizeImageLocally(image.data, image.mediaType, {
+        ...services.ocr,
+        signal,
+      })
+      if (ocr && ocr.text.trim().length >= 16) {
+        const ocrText = ocr.text.trim()
+        content.push({ type: 'text', text: ocrText.slice(0, 18_000) })
+        if (kind === 'tax' && !textObligations.length) textObligations = extractTaxObligationsFromText(ocrText)
+        localExtracted = extractOnboardingFieldsFromText(kind, ocrText)
+        if (localExtracted.complete) {
+          return {
+            accepted: true as const,
+            fields: localExtracted.fields,
+            ...(textObligations.length ? { obligations: textObligations } : {}),
+            ...(totalPages ? { pagesRead: 1, totalPages } : {}),
+          }
+        }
+      }
     }
 
     if (!services.llm || !route) {

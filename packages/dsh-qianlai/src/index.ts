@@ -282,6 +282,7 @@ export function apply(ctx: Context, config: Config = {}): void {
           llm: scope.get?.('llm') as OnboardingHostServices['llm'],
           attachments: scope.get?.('attachments') as OnboardingHostServices['attachments'],
           agentDefaultModel: scope.get?.('agentDefaultModel') as OnboardingHostServices['agentDefaultModel'],
+          ocr: { cacheDir: join(dshHome(), 'qianlai-ocr') },
         })
         const pack = loadPack()
         const stopCompany = registerCompanyOnboarding(connection, onboarding, sessions, services)
@@ -411,8 +412,12 @@ export function apply(ctx: Context, config: Config = {}): void {
         const code = typeof result.code === 'string' ? result.code : null
         const material = store.saveWorkMaterial(source.fingerprint, source.name, result.accepted ? 'read' : 'failed', code)
         store.saveWorkMaterialOriginal(material.id, source.bytes)
-        const triage = result.accepted && typeof result.text === 'string' && result.text.trim()
-          ? triageDocumentText(source.name, result.text, store.company()?.name)
+        const triageSource = [
+          typeof result.text === 'string' ? result.text.trim() : '',
+          typeof result.ocrText === 'string' ? result.ocrText.trim() : '',
+        ].filter(Boolean).join('\n')
+        const triage = result.accepted && triageSource
+          ? triageDocumentText(source.name, triageSource, store.company()?.name)
           : undefined
         return { ...result, material, ...(triage ? { triage } : {}) }
       })
@@ -1412,7 +1417,7 @@ export function apply(ctx: Context, config: Config = {}): void {
           )
           if (!reference.accepted) return reference
           const source = materialSource(reference.bytes, '.pdf', name)
-          const result = await attachPageImages(await parseReferencedPdf(reference.bytes, page, signal), page, signal)
+          const result = await attachPageImages(await parseReferencedPdf(reference.bytes, page, signal, join(dshHome(), 'qianlai-ocr')), page, signal)
           return { ...rememberMaterial(company, source, result, signal), fileIndex: reference.fileIndex, fileCount: reference.fileCount }
         },
         true,
