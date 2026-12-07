@@ -5,6 +5,7 @@ import { effectiveCompanyFacts } from './company-onboarding.js'
 import { dueSoon } from './deadlines.js'
 import type { LoadedPack } from './pack.js'
 import { PERIOD_KEY, previousPeriod, refuse, todayInChina } from './period.js'
+import { readPersonalAdvances } from './personal-advances.js'
 import { balanceTransferItems } from './reports.js'
 import { bankAccounts, unrecordedStatementLines } from './statements.js'
 import type { BookStore, SubjectMovement } from './store.js'
@@ -15,6 +16,7 @@ export function bookStatus(store: BookStore, deadlines?: { pack: LoadedPack; now
   if (!company) return refuse('NO_BOOK', '本机还没有账本。')
   const facts = effectiveCompanyFacts(store)
   const registration = bankRegistrationView(store, todayInChina(deadlines?.now ?? new Date()))
+  const advances = deadlines && !company.isSample ? readPersonalAdvances(store, deadlines.pack.payload) : undefined
   return {
     accepted: true as const,
     company: company.name,
@@ -28,6 +30,24 @@ export function bookStatus(store: BookStore, deadlines?: { pack: LoadedPack; now
     companyFacts: facts,
     invoicesNotRecorded: store.pendingInvoices().map((i) => ({ invoiceNumber: i.invoiceNumber, issueDate: i.issueDate })),
     statementLinesNotRecorded: unrecordedStatementLines(store).length,
+    ...(advances
+      ? {
+          personalAdvances: {
+            totalRemaining: advances.totalRemaining,
+            openingSourceEvent: advances.openingSourceEvent,
+            unpaid: advances.items
+              .filter(item => item.remainingCents > 0n)
+              .map(item => ({
+                sourceEvent: item.sourceEvent,
+                summary: item.summary,
+                creditor: item.creditor,
+                original: item.originalAmount,
+                repaid: item.repaidAmount,
+                remaining: item.remainingAmount,
+              })),
+          },
+        }
+      : {}),
     recentWork: store.workEvents(undefined, 5),
     continuation: 'recentWork 是同一本机账本的业务记录，笔记未核实，preview 不代表已记账或已获确认；有记录时先核对当前事项再继续，不重复已完成操作。更多记录可用 moneycome_work_progress 分页读取。',
     ...(deadlines ? { businessDate: todayInChina(deadlines.now), dueSoon: dueSoon(store, deadlines.pack, deadlines.now) } : {}),
@@ -199,6 +219,19 @@ export function prepareOpeningBalances(store: BookStore, pack: LoadedPack, balan
     const difference = firstBalanceDifference(rows, store.movements(prior))
     if (difference) return refuse('OPENING_LINKED_TO_HISTORY',
       `期初已与 ${prior} 的正式补账衔接。请先核对${difference.subjectName}的差异，再按账务更正处理。`, difference)
+  }
+  const currentAdvances = readPersonalAdvances(store, pack.payload)
+  const openingAdvance = currentAdvances.items.find(item => item.kind === 'opening')
+  if (openingAdvance && openingAdvance.repaidCents > 0n) {
+    const nextRow = rows.find(row => row.subjectCode === currentAdvances.liabilitySubjectCode)
+    const nextCredit = nextRow ? -nextRow.netDebitCents : 0n
+    if (nextCredit < openingAdvance.repaidCents) {
+      return refuse(
+        'OPENING_ADVANCE_ALREADY_REPAID',
+        `期初个人垫付已有 ${openingAdvance.repaidAmount} 元有效还款凭证，修改后的期初余额不能小于已还金额。请先作废对应还款凭证。`,
+        { repaid: openingAdvance.repaidAmount, subjectCode: currentAdvances.liabilitySubjectCode },
+      )
+    }
   }
   return {
     accepted: true as const,
