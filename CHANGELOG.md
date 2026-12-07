@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Reflect posted payroll and social-insurance vouchers directly in Zhangjie Workbench progress items (avoiding stale "待上传" labels when vouchers are already posted), allow `moneycome_set_company_facts` to persist explicit zero housing fund (`entity.has_housing_fund: "no"`), and fall back to host `approval.request` in `moneycome_payroll` and `moneycome_benefits` when `userQuestions` is unavailable.
+
 - Add a zero-bloat open-source local offline OCR cascade (`local-ocr.ts`: optional isolated `DSH_HOME/qianlai-ocr` PaddleOCR PP-OCRv4 ONNX / `rapidocr_onnxruntime` CLI → zero-download Windows WinRT OCR / macOS Apple Vision → optional `tesseract`) to backfill text on uploaded images and scanned PDFs, enabling zero-LLM extraction on complete onboarding photos and letting text-only models process scanned documents without failing `VISION_UNAVAILABLE`.
 
 - Extract business license, tax registration (with filing obligations), and bank account onboarding fields deterministically from electronic PDF text layers at zero LLM cost before falling back to the conversation model.
