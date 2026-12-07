@@ -337,8 +337,11 @@ window.__ModuleLoader__.load({
       const [serverIssue, setServerIssue] = useState(null)
       const [notice, setNotice] = useState('')
       const [saving, setSaving] = useState(false)
+      const [recognizing, setRecognizing] = useState(false)
       const pendingSave = useRef(false)
+      const uploadInput = useRef(null)
       const officialTax = view.enterprise?.officialTax
+      const uploadKind = !officialTax && section === 'company' ? 'license' : !officialTax && section === 'tax' ? 'tax' : null
       const current = sectionValues(view, section)
       const changed = Object.entries(edits).filter(([key, edit]) => !sameDraftValue(current[key], edit.value))
       const patch = Object.fromEntries(changed.map(([key, { value }]) => [key, value]))
@@ -543,11 +546,67 @@ window.__ModuleLoader__.load({
             field('社保情况', 'social', { list: socialStates })]
           break
       }
+      async function recognizeUpload(file) {
+        if (!file || !uploadKind || recognizing || saving) return
+        if (file.size > 8 * 1024 * 1024) {
+          setError('请选择 8 MB 以内的文件。')
+          return
+        }
+        setRecognizing(true)
+        setError('')
+        setServerIssue(null)
+        setNotice('正在识别 ' + file.name + '…')
+        try {
+          const base64 = await readOnboardingFile(file)
+          const res = await onboardingRequest(sessionId, 'recognize', {
+            draftId: view.draftId,
+            revision: view.revision,
+            kind: uploadKind,
+            file: { name: file.name, mimeType: file.type || '', base64 },
+          })
+          const recognizedFields = res.fields && typeof res.fields === 'object' ? res.fields : {}
+          const allowed = Object.fromEntries(
+            Object.entries(recognizedFields).filter(([key, val]) => Object.hasOwn(current, key) && typeof val === 'string' && val.trim()),
+          )
+          const count = Object.keys(allowed).length
+          if (count > 0) {
+            change(allowed)
+            setNotice(file.name + ' · 已识别 ' + count + ' 项，请核对后点击「保存」。')
+          } else {
+            setNotice(file.name + ' · 未读到可直接填入本组的字段，请手动补充。')
+          }
+        } catch (err) {
+          setNotice('')
+          setError(err.message || '证件识别未完成，请重试或手动填写。')
+        } finally {
+          setRecognizing(false)
+          if (uploadInput.current) uploadInput.current.value = ''
+        }
+      }
+
       return jsx('form', {
         'aria-label': title, style: panelSectionStyle,
         onSubmit: event => { event.preventDefault(); void save(event.currentTarget) },
         children: [
-          jsx('h3', { style: panelSectionHeading, children: title }),
+          jsx('div', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 12 }, children: [
+            jsx('h3', { style: { ...panelSectionHeading, margin: 0 }, children: title }),
+            uploadKind ? jsx('span', { style: { display: 'inline-flex', alignItems: 'center' }, children: [
+              jsx('input', {
+                ref: uploadInput,
+                type: 'file',
+                accept: '.pdf,image/png,image/jpeg,image/webp',
+                style: { display: 'none' },
+                onChange: event => { void recognizeUpload(event.target.files?.[0]) },
+              }),
+              jsx('button', {
+                type: 'button',
+                disabled: saving || recognizing,
+                onClick: () => uploadInput.current?.click(),
+                style: { ...panelAction, minHeight: 28, padding: '3px 9px', fontSize: 12, color: panelAccent, borderColor: '#c4eacf', background: '#edf8f1' },
+                children: recognizing ? '识别中…' : uploadKind === 'license' ? '从执照识别' : '从税务表识别',
+              }),
+            ] }) : null,
+          ] }),
           jsx('div', { style: { ...readoutGrid, gap: '12px 16px' }, children: fields }),
           error ? jsx('p', { role: 'alert', style: { margin: '10px 0 0', color: 'var(--dsw-alias-label-danger, #ad3939)' }, children: error }) : null,
           notice ? jsx('p', { role: 'status', style: { color: muted, margin: '10px 0 0' }, children: notice }) : null,
@@ -625,6 +684,7 @@ window.__ModuleLoader__.load({
       const [view, setView] = useState(null)
       const [preview, setPreview] = useState(() => onboardingTaxPreviews.get(sessionId))
       const [message, setMessage] = useState('')
+      const [continuing, setContinuing] = useState(false)
       useEffect(() => {
         const abort = new AbortController()
         let changed = false
@@ -647,6 +707,17 @@ window.__ModuleLoader__.load({
         }
       }, [sessionId])
       const profile = !preview?.draftId || preview.draftId === view?.draftId ? preview?.profile : undefined
+      const continueOnboarding = async () => {
+        if (continuing) return
+        setContinuing(true)
+        try {
+          await sendOnboardingReply(sessionId, '请按最新资料继续建档。')
+        } catch (err) {
+          setMessage(err.message || '当前对话暂时无法发送消息。')
+        } finally {
+          setContinuing(false)
+        }
+      }
       return jsx('section', { 'aria-label': '建档资料', 'data-qianlai-onboarding': true, style: {
         height: '100%', minHeight: 0, overflowY: 'auto', padding: '16px clamp(10px, 3.5%, 22px)',
         boxSizing: 'border-box', color: 'var(--dsw-alias-label-primary, #26372f)', fontSize: 14,
@@ -661,6 +732,19 @@ window.__ModuleLoader__.load({
         ] }),
         view?.handoffWarning ? jsx('p', { children: view.handoffWarning }) : null,
         view ? jsx(OnboardingReadout, { sessionId, view, profile }) : null,
+        view && !view.completed ? jsx('div', {
+          style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'flex-end', gap: 10, paddingTop: 4 },
+          children: [
+            jsx('span', { style: { marginInlineEnd: 'auto', fontSize: 12, color: muted }, children: '各组修改保存后可直接推进建档' }),
+            jsx('button', {
+              type: 'button',
+              disabled: continuing,
+              onClick: () => { void continueOnboarding() },
+              style: { ...panelAction, background: panelAccent, color: '#fff', borderColor: panelAccent },
+              children: continuing ? '推进中…' : '按最新资料继续建档 ›',
+            }),
+          ],
+        }) : null,
       ] })
     }
 
