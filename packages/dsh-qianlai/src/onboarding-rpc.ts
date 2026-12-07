@@ -185,7 +185,11 @@ export function registerCompanyOnboarding(connection: RpcConnection, onboarding:
             const updated = onboarding.status()
             if (updated.revision !== revision || updated.draftId !== draftId)
               return reply(refuse('ONBOARDING_CHANGED', '识别期间建档资料已变化，请核对后再上传。'))
-            if (!result.accepted || !cardId) return reply(result)
+            if (!result.accepted) return reply(result)
+            if (kind === 'tax' && 'obligations' in result && result.obligations?.length) {
+              onboarding.saveTaxObligations(result.obligations)
+            }
+            if (!cardId) return reply(result)
             const reviewed = onboarding.previewDocumentCard(sessionId, cardId, revision, result.fields)
             return reply(reviewed.accepted ? { ...result, fields: reviewed.fields } : reviewed)
           } finally { recognizing = false }

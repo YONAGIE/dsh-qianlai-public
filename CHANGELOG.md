@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Extract tax filing cycles from uploaded tax registration documents into the company profile, align monthly/quarterly VAT deadlines with registered cycles, and silence duplicate deadline reminders once a filing receipt is recorded for that period.
+
 - Map all accounting evidence roles (including `receipt`) to plain Chinese labels in closing checks, report blockers, and review packs; derive effective company facts from completed onboarding profiles and suppress payroll IIT deadline reminders for zero-payroll companies unless payroll facts or records exist.
 
 - Show clear Chinese business-impact summaries in approval cards for opening a book, voiding a voucher, reversing a closed-period voucher, and closing a period instead of raw tool names and JSON arguments. Validate preconditions before prompting for approval.

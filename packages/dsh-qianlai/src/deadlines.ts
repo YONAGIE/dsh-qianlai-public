@@ -1,7 +1,7 @@
 import { formatCents, parseAmountToCents, type AccountingPackPayload } from '@moneycome/fintax-core'
 
 import { checkPeriod } from './balances.js'
-import { effectiveCompanyFacts } from './company-onboarding.js'
+import { effectiveCompanyFacts, registeredTaxObligations } from './company-onboarding.js'
 import { parseInvoiceTaxRate } from './invoices.js'
 import type { LoadedPack } from './pack.js'
 import { monthRange, refuse, todayInChina } from './period.js'
@@ -12,8 +12,66 @@ type Deadline = AccountingPackPayload['deadlines'][number]
 
 /** 季度增值税申报在会计包期限表里的 id。 */
 const VAT_QUARTERLY = 'vat.quarterly'
+/** 动态按月增值税申报期限 id（当企业税务登记明确核定增值税按月申报时替换按季条目）。 */
+const VAT_MONTHLY = 'vat.monthly'
 /** 工资薪金个税申报在会计包期限表里的 id。 */
 const IIT_MONTHLY = 'iit.monthly'
+/** 税务工作记录事件名（与 tax-work.ts 共用）。 */
+export const TAX_WORK_EVENT = 'local-work:tax'
+
+const DEADLINE_TAX_KIND: Readonly<Record<string, string>> = {
+  [VAT_QUARTERLY]: 'vat',
+  [VAT_MONTHLY]: 'vat',
+  [IIT_MONTHLY]: 'payroll-withholding',
+  'cit.prepay.quarterly': 'income-prepayment',
+  'cit.annual': 'income-annual',
+}
+
+export interface RecordedFilingReceipt {
+  readonly kind: string
+  readonly periodKey: string
+  readonly name: string
+  readonly date?: string
+  readonly amount?: string
+}
+
+/** 读取本账本已归档的申报回执（`filing-receipt`），用于抑制重复催报与工作台展示。 */
+export function recordedFilingReceipts(store: BookStore): RecordedFilingReceipt[] {
+  const seen = new Set<string>()
+  const rows: RecordedFilingReceipt[] = []
+  for (const event of store.workEventsByOperation(TAX_WORK_EVENT)) {
+    if (event.request.action !== 'attach' || event.request.evidenceKind !== 'filing-receipt') continue
+    const kind = typeof event.request.kind === 'string' ? event.request.kind : ''
+    const periodKey = typeof event.request.periodKey === 'string' ? event.request.periodKey : ''
+    if (!kind || !periodKey) continue
+    const key = `${kind}|${periodKey}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    const ev = event.result.evidence as Record<string, unknown> | undefined
+    rows.push({
+      kind,
+      periodKey,
+      name: typeof ev?.name === 'string' ? ev.name : '申报回执',
+      ...(typeof ev?.date === 'string' ? { date: ev.date } : {}),
+      ...(typeof ev?.amount === 'string' ? { amount: ev.amount } : {}),
+    })
+  }
+  return rows
+}
+
+/** 根据已登记税种认定信息解析增值税申报周期（唯一匹配时返回 monthly 或 quarterly）。 */
+export function registeredVatCadence(store: BookStore, onDate: string): 'monthly' | 'quarterly' | undefined {
+  const obligations = registeredTaxObligations(store)
+  const matched = new Set<'monthly' | 'quarterly'>()
+  for (const item of obligations) {
+    if (!/增值税/.test(item.taxItem) || !item.filingCycle) continue
+    if (item.effectiveFrom && item.effectiveFrom > onDate) continue
+    if (item.effectiveTo && item.effectiveTo < onDate) continue
+    if (/月/.test(item.filingCycle)) matched.add('monthly')
+    if (/季/.test(item.filingCycle)) matched.add('quarterly')
+  }
+  return matched.size === 1 ? [...matched][0] : undefined
+}
 /** 利润表里的营业收入行；营业外收入不算增值税销售额。 */
 const REVENUE_LINE = 'line.revenue'
 
@@ -92,7 +150,24 @@ export function upcomingDeadlines(store: BookStore, pack: LoadedPack, now: Date)
   const locked = new Set(store.lockedPeriods())
   const facts = effectiveCompanyFacts(store)
   const noPayroll = facts['entity.has_payroll'] === 'no'
+  const vatCadence = registeredVatCadence(store, today)
+  const receipts = recordedFilingReceipts(store)
   const sources = new Map(pack.payload.sources.map((s) => [s.sourceId, s]))
+  const iitDeadline = pack.payload.deadlines.find((d) => d.deadlineId === IIT_MONTHLY)
+  const effectiveDeadlines: Deadline[] = pack.payload.deadlines.map((deadline) => {
+    if (deadline.deadlineId === VAT_QUARTERLY && vatCadence === 'monthly') {
+      return {
+        ...deadline,
+        deadlineId: VAT_MONTHLY,
+        cadence: 'monthly',
+        title: '月度报税（增值税及附加）',
+        monthOffset: 1,
+        dayOfMonth: 15,
+        ...(iitDeadline?.calendar ? { calendar: iitDeadline.calendar } : {}),
+      }
+    }
+    return deadline
+  })
   // 结账类：建账以来最早一个过了期限还没结的月份，报成逾期。
   const overdueClose = (deadline: Deadline) => {
     if (company.isSample) return undefined
@@ -103,11 +178,13 @@ export function upcomingDeadlines(store: BookStore, pack: LoadedPack, now: Date)
     }
     return undefined
   }
-  const items = pack.payload.deadlines.flatMap((deadline) => {
+  const items = effectiveDeadlines.flatMap((deadline) => {
     if (deadline.deadlineId === IIT_MONTHLY && noPayroll) return []
     const due = (deadline.kind === 'period_close' ? overdueClose(deadline) : undefined) ?? nextDue(deadline, today)
     if (!due) return []
     const basis = due.basisSourceId ? sources.get(due.basisSourceId) : undefined
+    const taxKind = DEADLINE_TAX_KIND[deadline.deadlineId]
+    const receipt = taxKind ? receipts.find((r) => r.kind === taxKind && r.periodKey === due.periodKey) : undefined
     return [
       {
         deadlineId: deadline.deadlineId,
@@ -122,12 +199,26 @@ export function upcomingDeadlines(store: BookStore, pack: LoadedPack, now: Date)
           : {}),
         ...(deadline.kind === 'period_close'
           ? { done: locked.has(due.periodKey) }
-          : { done: null, note: '报没报税插件不知道，要问老板或会计。' }),
+          : receipt
+            ? {
+                done: true as const,
+                receiptRecorded: true as const,
+                receiptName: receipt.name,
+                note: '已归档申报回执，该属期不再重复催报（官方最终结果以电子税务局为准）。',
+              }
+            : { done: null, note: '报没报税插件不知道，要问老板或会计。' }),
       },
     ]
   })
   items.sort((a, b) => a.dueDate.localeCompare(b.dueDate))
-  return { accepted: true as const, today, isSampleBook: company.isSample, companyFacts: facts, items }
+  return {
+    accepted: true as const,
+    today,
+    isSampleBook: company.isSample,
+    companyFacts: facts,
+    ...(vatCadence ? { vatCadence } : {}),
+    items,
+  }
 }
 
 /** Surface only an evidenced source and the three-day or overdue window. */
