@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Mount a compact monthly workbench pill in the Zhangjie conversation header and a single-row next-step action bar in `conversation.input.dock` once company setup is complete, backed by `qianlai/workbench` with zero interference during onboarding.
+
 - Add a deterministic, zero-cost document triage extractor (`material-triage.ts`) covering 12 Chinese accounting/tax document types with real-document formatting support (Chinese dates, vertical e-invoice headers, account tails, social-insurance payer labels, filing receipts, and missing-contract notes), and attach structured `triage` summaries to upload and referenced-PDF tool results.
 
 - Add a read-only `qianlai/workbench` RPC aggregating active periods, profile-tailored progress steps, isolated bank account balances, report versions with staleness detection, tax status, and archived materials; improve `currentWork` priority so non-overdue deadlines do not hide missing-material matters, stale financial reports, pending payroll from prior open months, or tax re-reviews.
