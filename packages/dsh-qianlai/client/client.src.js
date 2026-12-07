@@ -1,6 +1,6 @@
 /* global window, AbortController, AbortSignal, setTimeout, clearTimeout, setInterval, clearInterval, registerOnboardingChat, onboardingFieldError, createOnboardingDateInput */
 /* global registerCompanyReportChat, registerInvoiceUpload, registerMaterialRetry */
-/* global registerMaterialArchiveChat, registerPayrollForm, createWorkbenchClient, registerWorkbenchDock, registerBatchTriageChat */
+/* global registerMaterialArchiveChat, registerPayrollForm, createWorkbenchClient, registerWorkbenchDock, registerBatchTriageChat, createWorkbenchPanelComponents, workbenchTabLabel */
 /**
  * 张姐会话的界面插件（浏览器端）。
  *
@@ -664,9 +664,21 @@ window.__ModuleLoader__.load({
       ] })
     }
 
+    let useWorkbenchState = () => null
+    let ZhangjieWorkbenchPanel = () => null
+
     function ZhangjieOnboardingTab({ sessionId, useSessions }) {
       const active = usePreset(sessionId, useSessions) === PRESET
-      return active && sessionId ? jsx(CompanyOnboardingReadout, { sessionId }, sessionId) : null
+      const wbState = useWorkbenchState(sessionId, active)
+      if (!active || !sessionId) return null
+      if (wbState?.snapshot?.ready) return jsx(ZhangjieWorkbenchPanel, { sessionId, state: wbState }, 'wb:' + sessionId)
+      return jsx(CompanyOnboardingReadout, { sessionId }, sessionId)
+    }
+
+    function ZhangjieTabTitle({ sessionId, useSessions }) {
+      const active = usePreset(sessionId, useSessions) === PRESET
+      const wbState = useWorkbenchState(sessionId, active)
+      return jsx('span', { children: active ? workbenchTabLabel(wbState) : '企业建档' })
     }
 
     // 钱来配色层。DSH 的主色、气泡、选中态、焦点环都引用 deepseek 色阶，整组换成绿色即可跟着变；
@@ -857,6 +869,7 @@ window.__ModuleLoader__.load({
     /* payroll-work-client */
     /* workbench-dock-client */
     /* batch-triage-chat-client */
+    /* workbench-panel-client */
 
     workbenchClient = createWorkbenchClient({
       getConnection: () => connection,
@@ -909,6 +922,9 @@ window.__ModuleLoader__.load({
         scope.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () =>
           ctx.slots.register({ name: 'sidebar.right.pane.tab', key: ONBOARDING_TAB }, ZhangjieOnboardingTab),
         ), 'dsh-qianlai: onboarding tab body')
+        scope.effect(() => ctx.slots.inject('sidebar.right.pane.tab.title', () =>
+          ctx.slots.register({ name: 'sidebar.right.pane.tab.title', key: ONBOARDING_TAB }, ZhangjieTabTitle),
+        ), 'dsh-qianlai: onboarding tab title')
       })
       registerOnboardingChat(ctx, {
         jsx, useEffect, useRef, useState, usePreset, useCurrentOnboardingReply, OnboardingDateInput,
@@ -934,6 +950,9 @@ window.__ModuleLoader__.load({
         OnboardingDateInput, sendOnboardingReply })
       const dockApi = registerWorkbenchDock(ctx, { jsx, useEffect, useState, usePreset, workbenchClient })
       WorkbenchHeaderPill = dockApi.WorkbenchHeaderPill
+      useWorkbenchState = dockApi.useWorkbenchState
+      const panelApi = createWorkbenchPanelComponents({ jsx, useState, workbenchClient })
+      ZhangjieWorkbenchPanel = panelApi.ZhangjieWorkbenchPanel
       registerBatchTriageChat(ctx, { jsx, useState, usePreset, toolResultText, panelSectionStyle, workbenchClient, pickOnboardingAttachment })
     }
 
