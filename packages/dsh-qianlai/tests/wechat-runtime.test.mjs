@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, rmdirSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, rmdirSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, sep } from 'node:path'
@@ -52,12 +52,14 @@ const ctx = {
     prompt: () => { throw new Error('No model/session should be started') },
   },
 }
+const isConnected = (trigger) => messages.some((message) =>
+  message === 'moneycome-wechat: connected' || message.startsWith('moneycome-wechat: connected trigger=' + trigger))
 try {
   apply(ctx, { stateDir })
   const deadline = Date.now() + 5000
-  while (!messages.includes('moneycome-wechat: connected') && Date.now() < deadline)
+  while (!isConnected('scan-confirmed') && Date.now() < deadline)
     await new Promise((resolve) => setTimeout(resolve, 10))
-  assert.ok(messages.includes('moneycome-wechat: connected'), messages.join('\n'))
+  assert.ok(isConnected('scan-confirmed'), messages.join('\n'))
   const png = readFileSync(join(stateDir, 'wechat-login.png'))
   assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a')
   assert.equal(png.readUInt32BE(16), 360)
@@ -68,7 +70,7 @@ try {
   dispose()
   messages.length = 0
   apply(ctx, { stateDir })
-  assert.ok(messages.includes('moneycome-wechat: connected'), 'saved login must reconnect')
+  assert.ok(isConnected('saved-binding'), 'saved login must reconnect')
   assert.equal(qrRequests, 1, 'saved login must not request a new QR')
   assert.equal(readFileSync(join(stateDir, 'wechat.json'), 'utf8'), state)
   process.stdout.write = originalWrite
@@ -91,9 +93,11 @@ for (const globalJunction of [false, true]) {
     const link = join(root, 'node_modules', 'qrcode')
     let linked = false
     try {
-      // Node 22.19 的 Windows cpSync 对本测试的目录复制有异常，逐文件复制实际运行模块。
+      // Node 22.19 的 Windows cpSync 对本测试的目录复制有异常，逐文件复制构建后的微信运行时模块。
       mkdirSync(join(root, 'wechat'))
-      for (const file of ['index.js', 'ilink.js', 'control.js']) copyFileSync(join(builtWechat, file), join(root, 'wechat', file))
+      const modules = readdirSync(builtWechat).filter((file) => file.endsWith('.js'))
+      assert.ok(modules.includes('index.js') && modules.includes('text.js'), `missing built wechat modules: ${modules.join(', ')}`)
+      for (const file of modules) copyFileSync(join(builtWechat, file), join(root, 'wechat', file))
       writeFileSync(join(root, 'package.json'), JSON.stringify({ type: 'module' }))
       mkdirSync(dirname(link), { recursive: true })
       // 显式构造与真实 DSH 受限安装相同的重解析目标；不依赖 DSH 内部执行器。
