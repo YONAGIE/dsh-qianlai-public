@@ -3,7 +3,8 @@ import { readFileSync, realpathSync, statSync } from 'node:fs'
 import { basename, extname, join, sep } from 'node:path'
 import { Worker } from 'node:worker_threads'
 
-import { extractInvoiceFromXml, parseOfdDocument } from './document-extractors.js'
+import { extractInvoiceFromXml, extractSocialProofFromText, parseOfdDocument } from './document-extractors.js'
+import { recognizeImageLocally, type LocalOcrOptions } from './local-ocr.js'
 import { refuse } from './period.js'
 
 export interface UploadOptions { page?: number; sheet?: number; startRow?: number; offset?: number }
@@ -62,21 +63,40 @@ export async function readUpload(
       : webp ? bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP'
         : bytes.subarray(0, 3).equals(Buffer.from('ffd8ff', 'hex'))
     if (!valid) return refuse('FILE_FORMAT_MISMATCH', '图片内容与扩展名不符，请重新发送原图。')
-    return { accepted: true, format: ext.slice(1), images: [{
-      type: 'image', mediaType: png ? 'image/png' : webp ? 'image/webp' : 'image/jpeg', data: bytes.toString('base64'),
-    }] }
+    const mediaType = png ? 'image/png' : webp ? 'image/webp' : 'image/jpeg'
+    const ocr = await recognizeImageLocally(bytes, mediaType, {
+      ...(signal ? { signal } : {}),
+      cacheDir: join(dshHome, 'qianlai-ocr'),
+    })
+    const structured = ocr && ocr.text.length >= 16 ? extractSocialProofFromText(ocr.text) : undefined
+    return {
+      accepted: true,
+      format: ext.slice(1),
+      ...(ocr && ocr.text.length >= 8 ? { text: ocr.text, ocrEngine: ocr.engine } : {}),
+      ...(structured ? { structured } : {}),
+      images: [{ type: 'image', mediaType, data: bytes.toString('base64') }],
+      ...(ocr && ocr.text.length >= 8
+        ? { guidance: '已通过免费本地离线 OCR 提取图片文字（纯文本模型也可直接读取）；如支持看图请同步对照原图核对关键金额与日期。读取不会记账。' }
+        : {}),
+    }
   }
-  return parseUpload(bytes, ext, options, signal)
+  return parseUpload(bytes, ext, options, signal, { cacheDir: join(dshHome, 'qianlai-ocr') })
 }
 
 /** The caller has already authorized and bounded the referenced PDF bytes. */
-export function parseReferencedPdf(bytes: Uint8Array, page: number, signal?: AbortSignal): Promise<UploadResult> {
+export function parseReferencedPdf(
+  bytes: Uint8Array,
+  page: number,
+  signal?: AbortSignal,
+  ocr?: string | LocalOcrOptions,
+): Promise<UploadResult> {
   if (!Number.isSafeInteger(page) || page < 1)
     return Promise.resolve(refuse('POSITION_INVALID', '页码必须是正整数。'))
-  return parseUpload(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), '.pdf', { page }, signal)
+  const ocrOptions = typeof ocr === 'string' ? { cacheDir: ocr } : ocr
+  return parseUpload(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), '.pdf', { page }, signal, ocrOptions)
 }
 
-async function parseUpload(bytes: Buffer, ext: string, options: UploadOptions, signal?: AbortSignal): Promise<UploadResult> {
+async function parseUpload(bytes: Buffer, ext: string, options: UploadOptions, signal?: AbortSignal, ocrOptions?: LocalOcrOptions): Promise<UploadResult> {
   if ((ext === '.xlsx' && !bytes.subarray(0, 4).equals(Buffer.from('504b0304', 'hex'))) ||
       (ext === '.ofd' && !bytes.subarray(0, 4).equals(Buffer.from('504b0304', 'hex'))) ||
       (ext === '.xls' && !bytes.subarray(0, 8).equals(Buffer.from('d0cf11e0a1b11ae1', 'hex'))) ||
@@ -120,7 +140,7 @@ async function parseUpload(bytes: Buffer, ext: string, options: UploadOptions, s
       ...(structured?.verified ? { guidance: '已直接解析数电票原生 XML 并通过金额核验（structured），可直接核对后调用 moneycome_check_invoice。读取不会记账。' } : {}),
     }
   }
-  return new Promise(resolve => {
+  const parsed = await new Promise<UploadResult>(resolve => {
     const worker = new Worker(new URL('./upload-worker.js', import.meta.url), {
       workerData: { bytes, ext, page: options.page ?? 1, sheet: options.sheet ?? 1, startRow: options.startRow ?? 1 },
       resourceLimits: { maxOldGenerationSizeMb: 256 },
@@ -142,4 +162,30 @@ async function parseUpload(bytes: Buffer, ext: string, options: UploadOptions, s
     worker.once('error', () => finish(refuse('FILE_PARSE_FAILED', '文件无法解析或超出解析内存，请检查文件或拆分后重试。没有改动账本。')))
     worker.once('exit', () => { if (!finished) finish(refuse('FILE_PARSE_FAILED', '文件解析提前结束，没有改动账本。')) })
   })
+  // 纯扫描 PDF 页（内嵌文字层少于 12 字）自动尝试本地离线 OCR，独立写入 ocrText（保留原始 text 文字层不破坏旧契约）
+  if (
+    ext === '.pdf' &&
+    parsed.accepted &&
+    typeof parsed.text === 'string' &&
+    parsed.text.trim().length < 12 &&
+    parsed.images?.[0] &&
+    !signal?.aborted
+  ) {
+    const pageImg = Buffer.from(parsed.images[0].data, 'base64')
+    const ocr = await recognizeImageLocally(pageImg, parsed.images[0].mediaType, {
+      ...ocrOptions,
+      ...(signal ? { signal } : {}),
+    })
+    if (ocr && ocr.text.length >= 8) {
+      const structured = parsed.structured ?? extractSocialProofFromText(ocr.text)
+      return {
+        ...parsed,
+        ocrText: ocr.text.slice(0, 200_000),
+        ocrEngine: ocr.engine,
+        ...(structured ? { structured } : {}),
+        guidance: '检测到扫描件页面，已通过免费本地离线 OCR 提取文字（ocrText，纯文本模型也可直接读取）；请核对关键金额与日期，nextPage 非空需继续翻页。读取不会记账。',
+      }
+    }
+  }
+  return parsed
 }
