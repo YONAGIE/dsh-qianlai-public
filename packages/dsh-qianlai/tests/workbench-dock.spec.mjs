@@ -81,6 +81,12 @@ describe('C-6 conversation.input.dock 行动条与顶栏进度丸', () => {
     expect(toggleSidebar).toHaveBeenCalledWith('sess-1')
 
     const dockTree = DockComponent({ sessionId: 'sess-1', useSessions: () => {} })
+    expect(dockTree.style).toMatchObject({
+      boxSizing: 'border-box',
+      width: 'calc(100% - var(--dsh-composer-side-clearance, 16px) - var(--dsh-composer-side-clearance, 16px))',
+      maxWidth: 'var(--dsh-composer-card-max-width, 712px)',
+      margin: '0 auto',
+    })
     expect(collectText(dockTree)).toContain('待补件')
     expect(collectText(dockTree)).toContain('正式合同及交付确认单')
     const buttons = collectButtons(dockTree)

@@ -205,14 +205,18 @@ export function registerWorkbenchDock(ctx, { jsx, useEffect, useState, usePreset
       'aria-label': '当前下一步行动条',
       'data-qianlai-workbench-dock': dock.kind,
       style: {
+        boxSizing: 'border-box',
+        width: 'calc(100% - var(--dsh-composer-side-clearance, 16px) - var(--dsh-composer-side-clearance, 16px))',
+        maxWidth: 'var(--dsh-composer-card-max-width, 712px)',
+        flex: 'none',
         display: 'flex',
         flexWrap: 'wrap',
         alignItems: 'center',
         justifyContent: 'space-between',
         gap: '8px 12px',
-        margin: '0 0 8px',
+        margin: '0 auto',
         padding: '8px 12px',
-        borderRadius: 12,
+        borderRadius: 'var(--dsw-radius-lg, 12px)',
         border: attention ? '1px solid #ebd2b4' : '1px solid #c4eacf',
         background: attention
           ? 'color-mix(in srgb, #f59e0b 7%, var(--dsw-alias-fill-primary, #fff))'
