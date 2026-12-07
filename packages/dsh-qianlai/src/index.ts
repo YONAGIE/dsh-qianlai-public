@@ -5,8 +5,8 @@ import { dirname, join } from 'node:path'
 import { checkArgs } from './args.js'
 import { readBalances } from './balances.js'
 import { reviewBenefit, saveBenefit } from './benefit-work.js'
-import { bookStatus, openBook, prepareOpeningBalances, setCompanyFacts, setOpeningBalances, type OpeningBalanceInput } from './book.js'
-import { closePeriod, closingCheck } from './closing.js'
+import { bookStatus, openBook, prepareOpenBook, prepareOpeningBalances, setCompanyFacts, setOpeningBalances, type OpeningBalanceInput } from './book.js'
+import { closePeriod, closingCheck, prepareClosePeriod } from './closing.js'
 import { checkOnboardingBookOpen, CompanyOnboarding, onboardingBookStatus, type OnboardingGuideAction } from './company-onboarding.js'
 import { currentWork } from './current-work.js'
 import { quarterFilingPrep, upcomingDeadlines } from './deadlines.js'
@@ -15,6 +15,8 @@ import {
   linkStatementLines,
   listVouchers,
   postingGuide,
+  prepareReverseVoucher,
+  prepareVoidVoucher,
   recordEntry,
   reverseVoucher,
   voidVoucher,
@@ -485,14 +487,45 @@ export function apply(ctx: Context, config: Config = {}): void {
                 if (!entryQuestion && !approval?.request)
                   return refuse('APPROVAL_UNAVAILABLE', '当前宿主无法确认这项账务操作，没有改动账本。请使用支持批准交互的 DSH 会话。')
                 approvedRevision = store.approvalRevision()
+                const transferKinds = balanceTransferItems(pack.payload).map((item) => item.itemId)
                 const preview = name === 'moneycome_record_entry'
                   ? recordEntry(store, pack, { ...args, preview: true } as unknown as RecordEntryInput, new Date()) : undefined
                 if (preview && !preview.accepted) return preview
                 const openingPreview = name === 'moneycome_set_opening_balances'
                   ? prepareOpeningBalances(store, pack, args.balances as OpeningBalanceInput[]) : undefined
                 if (openingPreview && !openingPreview.accepted) return openingPreview
+                const openPreview = name === 'moneycome_open_book'
+                  ? prepareOpenBook(store, {
+                      companyName: String(args.companyName ?? ''),
+                      ...(typeof args.taxId === 'string' ? { taxId: args.taxId } : {}),
+                      accountingStartMonth: String(args.accountingStartMonth ?? ''),
+                      ...(args.replaceSampleBook === true ? { replaceSampleBook: true } : {}),
+                    }) : undefined
+                if (openPreview && !openPreview.accepted) return openPreview
+                const voidPreview = name === 'moneycome_void_voucher'
+                  ? prepareVoidVoucher(store, transferKinds, {
+                      voucherNo: String(args.voucherNo ?? ''),
+                      reason: String(args.reason ?? ''),
+                    }) : undefined
+                if (voidPreview && !voidPreview.accepted) return voidPreview
+                const reversePreview = name === 'moneycome_reverse_voucher'
+                  ? prepareReverseVoucher(store, pack, transferKinds, {
+                      voucherNo: String(args.voucherNo ?? ''),
+                      date: String(args.date ?? ''),
+                      reason: String(args.reason ?? ''),
+                      ...(typeof args.intent === 'string' ? { intent: args.intent } : {}),
+                      ...(typeof args.replacementPeriod === 'string' ? { replacementPeriod: args.replacementPeriod } : {}),
+                    }, new Date()) : undefined
+                if (reversePreview && !reversePreview.accepted) return reversePreview
+                const closePreview = name === 'moneycome_close_period'
+                  ? prepareClosePeriod(store, pack, String(args.periodKey ?? ''), new Date()) : undefined
+                if (closePreview && !closePreview.accepted) return closePreview
                 const book = store.company()?.name ?? '未开账'
                 const line = (value: unknown) => String(value ?? '').replace(/[\s\u202a-\u202e\u2066-\u2069]+/g, ' ').trim()
+                const formatMonth = (monthKey: string) => {
+                  const [year, month] = monthKey.split('-')
+                  return `${year} 年 ${Number(month)} 月`
+                }
                 let reason: string
                 if (preview) {
                   reason = [
@@ -510,11 +543,10 @@ export function apply(ctx: Context, config: Config = {}): void {
                   ].join('\n')
                 } else if (openingPreview) {
                   const { accountingStartMonth, balances, debitTotal, creditTotal } = openingPreview.summary
-                  const [year, month] = accountingStartMonth.split('-')
                   reason = [
                     '录入期初余额。',
                     `账本为「${line(openingPreview.companyName)}」。`,
-                    `起账月份为 ${year} 年 ${Number(month)} 月。`,
+                    `起账月份为 ${formatMonth(accountingStartMonth)}。`,
                     ...(balances.length ? [
                       ...balances.map(item => `${line(item.subjectName)}（${item.subjectCode}）${item.side}方余额为 ${item.balance} 元。`),
                       `借方合计 ${debitTotal} 元，贷方合计 ${creditTotal} 元。其余科目按 0 元录入。`,
@@ -522,6 +554,68 @@ export function apply(ctx: Context, config: Config = {}): void {
                     openingPreview.replacesExisting
                       ? '选择「允许一次」后，本次结果将整体替换已录入的期初余额。'
                       : '选择「允许一次」后，将上述期初余额保存到账本。',
+                  ].join('\n')
+                } else if (openPreview) {
+                  reason = [
+                    openPreview.replacesSampleBook ? '操作：替换样本账并建立企业账本' : '操作：建立企业账本',
+                    `企业：${line(openPreview.companyName)}`,
+                    ...(openPreview.taxId ? [`纳税人识别号：${line(openPreview.taxId)}`] : []),
+                    `起账月份：${formatMonth(openPreview.accountingStartMonth)}`,
+                    ...(openPreview.previousSampleName ? [`原样本账：${line(openPreview.previousSampleName)}`] : []),
+                    '',
+                    openPreview.replacesSampleBook
+                      ? `允许一次后将清空当前样本账并建立「${line(openPreview.companyName)}」的正式账本，样本账数据不会保留。拒绝或取消时，账本保持不变。`
+                      : `允许一次后将建立「${line(openPreview.companyName)}」的正式账本。拒绝或取消时，不创建账本。`,
+                  ].join('\n')
+                } else if (voidPreview) {
+                  reason = [
+                    `账本：${line(voidPreview.companyName)}`,
+                    '操作：作废凭证',
+                    `账期：${formatMonth(voidPreview.periodKey)}`,
+                    `凭证号：${line(voidPreview.voucher.voucherNo)}`,
+                    `原日期：${line(voidPreview.voucher.voucherDate)}`,
+                    `原摘要：${line(voidPreview.voucher.summary)}`,
+                    `作废原因：${line(voidPreview.reason)}`,
+                    '',
+                    '原凭证分录',
+                    ...voidPreview.legs.map(leg => `${leg.side}\u3000${line(leg.subjectName)}（${leg.subjectCode}）\u3000${leg.amount} 元`),
+                    ...(voidPreview.linkedInvoiceNumber ? [`关联释放：将解除发票 ${line(voidPreview.linkedInvoiceNumber)} 的入账关联，可重新记账。`] : []),
+                    ...(voidPreview.linkedStatementLineCount > 0 ? [`关联释放：将解除 ${voidPreview.linkedStatementLineCount} 笔银行流水的入账关联，需重新核对记账。`] : []),
+                    '',
+                    '允许一次后将作废该凭证，凭证号不再复用。拒绝或取消时，凭证保持有效。',
+                  ].join('\n')
+                } else if (reversePreview) {
+                  const intentLine = reversePreview.intent === 'cancel'
+                    ? '整笔撤销（无需补记）'
+                    : reversePreview.intent === 'correct' && reversePreview.replacementPeriod
+                      ? `冲销后补记（计划在 ${formatMonth(reversePreview.replacementPeriod)} 补记更正凭证）`
+                      : '待后续确认是否补记'
+                  reason = [
+                    `账本：${line(reversePreview.companyName)}`,
+                    '操作：冲销已结账月份凭证',
+                    `原凭证：${line(reversePreview.original.voucherNo)}（${line(reversePreview.original.voucherDate)}，${formatMonth(reversePreview.originalPeriod)}已结账）`,
+                    `原摘要：${line(reversePreview.original.summary)}`,
+                    `冲销日期：${line(reversePreview.date)}（记入 ${formatMonth(reversePreview.periodKey)}）`,
+                    `冲销原因：${line(reversePreview.reason)}`,
+                    `后续处理：${intentLine}`,
+                    '',
+                    '本次冲销分录',
+                    ...reversePreview.legs.map(leg => `${leg.side}\u3000${line(leg.subjectName)}（${leg.subjectCode}）\u3000${leg.amount} 元`),
+                    '',
+                    `允许一次后将在 ${formatMonth(reversePreview.periodKey)} 生成反向冲销凭证，不改动已结账月份，但会影响冲销当月的损益或科目余额；仅冲销账面记录，不退税、不退款、不作废发票。拒绝或取消时，账本保持不变。`,
+                  ].join('\n')
+                } else if (closePreview) {
+                  reason = [
+                    `账本：${line(closePreview.companyName)}`,
+                    '操作：月末结账并锁月',
+                    `结账月份：${formatMonth(closePreview.periodKey)}`,
+                    `本期凭证：${closePreview.voucherCount} 张`,
+                    ...(closePreview.profit ? [
+                      `本期利润摘要：营业收入 ${closePreview.profit.revenue} 元，费用 ${closePreview.profit.expense} 元，净利润 ${closePreview.profit.profit} 元`,
+                    ] : []),
+                    ...(closePreview.transferItems.length ? [`自动结转：${closePreview.transferItems.map(line).join('、')}`] : []),
+                    '',
+                    `允许一次后将执行本期损益结转并锁定 ${formatMonth(closePreview.periodKey)}；锁月后不能在该月新增、作废凭证、补凭据或导入流水，后续差错须在未结月份冲销处理。拒绝或取消时，本月保持未结账。`,
                   ].join('\n')
                 } else {
                   reason = `账本：${book}\n操作：${name}\n参数：${canonical(args)}\n只批准本次操作；拒绝或取消不会执行。`

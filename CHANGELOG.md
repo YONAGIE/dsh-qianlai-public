@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Show clear Chinese business-impact summaries in approval cards for opening a book, voiding a voucher, reversing a closed-period voucher, and closing a period instead of raw tool names and JSON arguments. Validate preconditions before prompting for approval.
+
 - Prepare and download monthly financial reports and ledger-detail XLSX files in Zhangjie conversations. Confirmed workbooks remain available as separate versions.
 - Show which transaction or voucher needs evidence and let the user select the missing file from the report card.
 - Describe actual workbook sheets and saved versions. Bank transactions without a voucher appear on the bank transactions sheet with a blank voucher reference.
