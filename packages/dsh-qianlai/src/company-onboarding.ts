@@ -461,6 +461,37 @@ export function onboardingBookStatus(store: BookStore) {
   }
 }
 
+/**
+ * 合并显式账务事实与已完成建档的企业画像：
+ * - `store.companyFacts()` 中显式登记的值始终优先；
+ * - 未显式登记时，由已完成建档的经营与发薪画像派生确定性事实（已录入工资草稿/发放记录时仍视为有发薪）。
+ */
+export function effectiveCompanyFacts(store: BookStore): Record<string, string> {
+  const explicit = store.companyFacts()
+  const record = store.companyOnboarding()
+  const company = store.company()
+  if (!record?.completedAt || !record.enterprise || !company || company.isSample ||
+    company.taxId?.toUpperCase() !== record.enterprise.taxId ||
+    normalizeCompanyName(company.name) !== normalizeCompanyName(record.enterprise.companyName)) {
+    return explicit
+  }
+  const derived: Record<string, string> = {}
+  const { enterprise, payroll } = record
+  const hasPayrollWork = store.workEventsByOperation('local-work:payroll-draft').length > 0 ||
+    store.workEventsByOperation('local-work:payroll-payment').length > 0
+  if (hasPayrollWork) {
+    derived['entity.has_payroll'] = 'yes'
+  } else if (payroll?.payroll === 'none' && payroll.social === 'none') {
+    derived['entity.has_payroll'] = 'no'
+  } else if (payroll?.payroll === 'scheduled') {
+    derived['entity.has_payroll'] = 'yes'
+  }
+  if (enterprise.business.includes('none')) {
+    derived['entity.sells_goods'] = 'no'
+  }
+  return { ...derived, ...explicit }
+}
+
 export class CompanyOnboarding {
   constructor(private readonly store: BookStore, private readonly now: () => Date = () => new Date()) {}
 

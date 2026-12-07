@@ -5,20 +5,12 @@ import { join } from 'node:path'
 import { formatCents } from '@moneycome/fintax-core'
 
 import { readBalances } from './balances.js'
-import { closingCheck } from './closing.js'
+import { closingCheck, evidenceRoleName } from './closing.js'
 import { listVouchers } from './entries.js'
 import type { LoadedPack } from './pack.js'
 import { monthRange } from './period.js'
 import { readStatements } from './reports.js'
 import type { BookStore } from './store.js'
-
-const ROLE_NAMES: Record<string, string> = {
-  invoice: '发票',
-  contract: '合同',
-  settlement: '银行回单或流水',
-  payroll_sheet: '工资表',
-  tax_certificate: '完税凭证',
-}
 
 const DIRECTION_NAMES: Record<string, string> = { input: '进项（我方买）', output: '销项（我方卖）' }
 
@@ -137,7 +129,7 @@ export function exportReviewPack(store: BookStore, pack: LoadedPack, periodKey: 
             l.subjectCode,
             l.subjectName,
             l.amount,
-            i === 0 ? v.missingEvidence.map((r) => ROLE_NAMES[r] ?? r).join('、') : '',
+            i === 0 ? v.missingEvidence.map(evidenceRoleName).join('、') : '',
           ]),
         ),
       ),
