@@ -112,6 +112,8 @@ export function setCompanyFacts(store: BookStore, pack: LoadedPack, facts: Reado
   const known = new Map<string, string[]>()
   for (const item of pack.payload.closingItems)
     for (const cond of item.requiredWhen) known.set(cond.factKey, [...(known.get(cond.factKey) ?? []), item.itemName])
+  // 支持老板明确确认「不交住房公积金」（entity.has_housing_fund = no），避免发薪小微企业结账卡死在公积金计提。
+  if (!known.has('entity.has_housing_fund')) known.set('entity.has_housing_fund', ['住房公积金计提'])
   const unknown = Object.keys(facts).filter((k) => !known.has(k))
   if (unknown.length)
     return refuse('FACT_UNKNOWN', `会计包里没有这些情况：${unknown.join('、')}。`, {

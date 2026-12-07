@@ -93,7 +93,7 @@ export function bankBalanceCheck(store: BookStore, bankSubject: string, periodKe
   return { check: BANK_BALANCE_CHECK, passed: blockers.length === 0, blockers }
 }
 
-/** 当月已有核对工资表且全员个人公积金均为 0、且无公积金参保/缴费/凭证记录时，不强求零金额公积金计提（避免不交公积金的小微企业结账死锁）。 */
+/** 当月无公积金参保/缴费/凭证记录，且老板已明确确认不交公积金（entity.has_housing_fund = no）或核对工资表全员个人公积金均为 0 时，不强求零金额公积金计提。 */
 function housingFundConfirmedZero(
   store: BookStore,
   periodKey: string,
@@ -106,6 +106,7 @@ function housingFundConfirmedZero(
   const housingEnroll = store.workEventsByOperation('local-work:benefit-enrollment')
     .filter(e => e.request.benefit === 'housing' && e.request.periodKey === periodKey)
   if (housingEnroll.length > 0) return false
+  if (store.companyFacts()['entity.has_housing_fund'] === 'no') return true
   const draft = store.workEventsByOperation('local-work:payroll-draft')
     .find(e => e.request.periodKey === periodKey)
   const rows = Array.isArray(draft?.result?.rows) ? (draft.result.rows as { personalHousing?: string }[]) : []
