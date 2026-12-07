@@ -1,6 +1,7 @@
 import { formatCents, parseAmountToCents, type AccountingPackPayload } from '@moneycome/fintax-core'
 
 import { checkPeriod } from './balances.js'
+import { effectiveCompanyFacts } from './company-onboarding.js'
 import { parseInvoiceTaxRate } from './invoices.js'
 import type { LoadedPack } from './pack.js'
 import { monthRange, refuse, todayInChina } from './period.js'
@@ -11,6 +12,8 @@ type Deadline = AccountingPackPayload['deadlines'][number]
 
 /** 季度增值税申报在会计包期限表里的 id。 */
 const VAT_QUARTERLY = 'vat.quarterly'
+/** 工资薪金个税申报在会计包期限表里的 id。 */
+const IIT_MONTHLY = 'iit.monthly'
 /** 利润表里的营业收入行；营业外收入不算增值税销售额。 */
 const REVENUE_LINE = 'line.revenue'
 
@@ -87,6 +90,8 @@ export function upcomingDeadlines(store: BookStore, pack: LoadedPack, now: Date)
   if (!company) return refuse('NO_BOOK', '本机还没有账本。')
   const today = todayInChina(now)
   const locked = new Set(store.lockedPeriods())
+  const facts = effectiveCompanyFacts(store)
+  const noPayroll = facts['entity.has_payroll'] === 'no'
   const sources = new Map(pack.payload.sources.map((s) => [s.sourceId, s]))
   // 结账类：建账以来最早一个过了期限还没结的月份，报成逾期。
   const overdueClose = (deadline: Deadline) => {
@@ -99,6 +104,7 @@ export function upcomingDeadlines(store: BookStore, pack: LoadedPack, now: Date)
     return undefined
   }
   const items = pack.payload.deadlines.flatMap((deadline) => {
+    if (deadline.deadlineId === IIT_MONTHLY && noPayroll) return []
     const due = (deadline.kind === 'period_close' ? overdueClose(deadline) : undefined) ?? nextDue(deadline, today)
     if (!due) return []
     const basis = due.basisSourceId ? sources.get(due.basisSourceId) : undefined
@@ -121,7 +127,7 @@ export function upcomingDeadlines(store: BookStore, pack: LoadedPack, now: Date)
     ]
   })
   items.sort((a, b) => a.dueDate.localeCompare(b.dueDate))
-  return { accepted: true as const, today, isSampleBook: company.isSample, companyFacts: store.companyFacts(), items }
+  return { accepted: true as const, today, isSampleBook: company.isSample, companyFacts: facts, items }
 }
 
 /** Surface only an evidenced source and the three-day or overdue window. */

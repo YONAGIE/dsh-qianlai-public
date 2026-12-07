@@ -1,6 +1,7 @@
 import { formatCents, parseAmountToCents } from '@moneycome/fintax-core'
 
 import { bankRegistrationView } from './bank-accounts.js'
+import { effectiveCompanyFacts } from './company-onboarding.js'
 import { dueSoon } from './deadlines.js'
 import type { LoadedPack } from './pack.js'
 import { PERIOD_KEY, previousPeriod, refuse, todayInChina } from './period.js'
@@ -12,7 +13,7 @@ import type { BookStore, SubjectMovement } from './store.js'
 export function bookStatus(store: BookStore, deadlines?: { pack: LoadedPack; now: Date }) {
   const company = store.company()
   if (!company) return refuse('NO_BOOK', '本机还没有账本。')
-  const facts = store.companyFacts()
+  const facts = effectiveCompanyFacts(store)
   const registration = bankRegistrationView(store, todayInChina(deadlines?.now ?? new Date()))
   return {
     accepted: true as const,
