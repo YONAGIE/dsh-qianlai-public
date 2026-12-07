@@ -942,26 +942,35 @@ export function apply(ctx: Context, config: Config = {}): void {
           if (entryQuestions.has(session.id) || turn?.question || turn?.profileCard)
             return refuse('BENEFIT_DECISION_PENDING', '请先完成当前控件的确认。')
           const questions = ctx.get?.('userQuestions') as UserQuestions | undefined
-          if (!questions?.ask || !execution?.callId || !signal)
+          const approval = ctx.get?.('approval') as Approval | undefined
+          if ((!questions?.ask && !approval?.request) || !execution?.callId || !signal)
             return refuse('BENEFIT_CONFIRMATION_UNAVAILABLE', '当前没有可用确认控件，资料仍待核对。')
           const company = JSON.stringify(store.company())
           const id = createHash('sha256').update(canonical([session.id, execution.callId, proposal])).digest('hex')
           const confirm = '确认保存'
           entryQuestions.set(session.id, { receiptKey: id, argsHash: id })
-          let choice: UserQuestionAnswer | undefined
+          let confirmed = false
           try {
-            const result = await questions.ask({ agent, signal, questions: [{
-              id, header: '核对缴费', question: '保存这次核对结果吗？', detail: questionDetail(proposal.summary.join('\n')),
-              options: [{ label: confirm }, { label: '稍后核对' }],
-            }] })
-            choice = result.answers.length === 1 ? result.answers[0] : undefined
+            if (questions?.ask) {
+              const result = await questions.ask({ agent, signal, questions: [{
+                id, header: '核对缴费', question: '保存这次核对结果吗？', detail: questionDetail(proposal.summary.join('\n')),
+                options: [{ label: confirm }, { label: '稍后核对' }],
+              }] })
+              const choice = result.answers.length === 1 ? result.answers[0] : undefined
+              confirmed = choice?.id === id && choice.selected.length === 1 && choice.selected[0] === confirm && choice.custom === undefined
+            } else {
+              confirmed = await approval!.request({
+                agent, signal, toolName: 'moneycome_benefits', callId: execution.callId,
+                reason: `核对缴费\n\n${proposal.summary.join('\n')}\n\n允许一次后将保存本次本地社保/公积金核对记录（不扣款、不入账）。`,
+              }) === 'allowed-once'
+            }
           } catch {
             // Cancelled or disconnected questions leave the proposal pending.
           } finally {
             entryQuestions.delete(session.id)
           }
           if (disposed || signal.aborted) return refuse('TOOL_CANCELLED', '操作已取消，资料未改动。')
-          if (choice?.id !== id || choice.selected.length !== 1 || choice.selected[0] !== confirm || choice.custom !== undefined)
+          if (!confirmed)
             return refuse('BENEFIT_CONFIRMATION_DEFERRED', '本项资料仍待核对。')
           return store.transaction(() => JSON.stringify(store.company()) === company
             ? saveBenefit(store, proposal, args, new Date())
@@ -996,7 +1005,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       ),
       tool(
         'moneycome_set_company_facts',
-        '记下老板亲口确认的公司情况（有没有固定资产、发不发工资、卖不卖货、有没有预付费用、各个小税种交没交），结账检查靠它判断哪些月末事项要做。只在 moneycome_closing_check 返回 entity_fact_unknown 卡点、并且问过老板之后用。代号只用卡点里给的 factKey，取值 yes 或 no；老板没明确答到的那项不填，不替他答。这一步不记账。',
+        '记下老板亲口确认的公司情况（有没有固定资产、发不发工资、交不交住房公积金 entity.has_housing_fund、卖不卖货、有没有预付费用、各个小税种交没交），结账检查靠它判断哪些月末事项要做。可在结账检查返回 entity_fact_unknown 卡点并问过老板后使用，或老板明确确认不交住房公积金时直接记录 entity.has_housing_fund 为 no。取值只能是 yes 或 no；老板没明确答到的那项不填，不替他答。这一步不记账。',
         { facts: stringMap('情况代号 → yes/no，代号以结账检查返回的 factKey 为准') },
         ['facts'],
         (a) => setCompanyFacts(store, pack, (a.facts ?? {}) as Record<string, string>),
@@ -1244,27 +1253,36 @@ export function apply(ctx: Context, config: Config = {}): void {
           if (entryQuestions.has(session.id) || turn?.question || turn?.profileCard)
             return refuse('PAYROLL_DECISION_PENDING', '请先完成当前控件的确认。')
           const questions = ctx.get?.('userQuestions') as UserQuestions | undefined
-          if (!questions?.ask || !execution?.callId || !signal || !agent)
+          const approval = ctx.get?.('approval') as Approval | undefined
+          if ((!questions?.ask && !approval?.request) || !execution?.callId || !signal || !agent)
             return refuse('PAYROLL_CONFIRMATION_UNAVAILABLE', '当前没有可用的工资核对控件，资料仍待确认。')
           const id = createHash('sha256').update(canonical([session.id, execution.callId, proposed])).digest('hex')
           const company = JSON.stringify(store.company())
           const confirm = '确认保存'
           entryQuestions.set(session.id, { receiptKey: id, argsHash: id })
-          let answer: UserQuestionAnswer | undefined
+          let confirmed = false
           try {
-            const result = await questions.ask({ agent, signal, questions: [{
-              id, header: '核对工资', question: '保存这次工资核对结果吗？',
-              detail: questionDetail(proposed.summary.join('\n')),
-              options: [{ label: confirm }, { label: '稍后核对' }],
-            }] })
-            answer = result.answers.length === 1 ? result.answers[0] : undefined
+            if (questions?.ask) {
+              const result = await questions.ask({ agent, signal, questions: [{
+                id, header: '核对工资', question: '保存这次工资核对结果吗？',
+                detail: questionDetail(proposed.summary.join('\n')),
+                options: [{ label: confirm }, { label: '稍后核对' }],
+              }] })
+              const answer = result.answers.length === 1 ? result.answers[0] : undefined
+              confirmed = answer?.id === id && answer.selected.length === 1 && answer.selected[0] === confirm && answer.custom === undefined
+            } else {
+              confirmed = await approval!.request({
+                agent, signal, toolName: 'moneycome_payroll', callId: execution.callId,
+                reason: `核对工资\n\n${proposed.summary.join('\n')}\n\n允许一次后将保存本次本地工资核对记录（不发钱、不入账）。`,
+              }) === 'allowed-once'
+            }
           } catch {
             // Closing the question or losing the host connection leaves the proposal pending.
           } finally {
             entryQuestions.delete(session.id)
           }
           if (disposed || signal.aborted) return refuse('TOOL_CANCELLED', '操作已取消，工资资料未改动。')
-          if (answer?.id !== id || answer.selected.length !== 1 || answer.selected[0] !== confirm || answer.custom !== undefined)
+          if (!confirmed)
             return refuse('PAYROLL_CONFIRMATION_DEFERRED', '工资资料仍待核对。')
           return store.transaction(() => JSON.stringify(store.company()) === company
             ? savePayroll(store, proposed, args, new Date())
