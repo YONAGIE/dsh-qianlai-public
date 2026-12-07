@@ -1016,7 +1016,7 @@ window.__ModuleLoader__.load({
         sendOnboardingReply, pickOnboardingAttachment, subscribeOnboarding, previewOnboardingTax, readOnboardingFile, taxRequest,
         taxRegionCities: TAX_REGION_CITIES, taxScanCities: TAX_SCAN_CITIES,
       })
-      registerCompanyReportChat(ctx, { jsx, useState, useRef, usePreset, toolResultText, buttonStyle, panelSectionStyle })
+      registerCompanyReportChat(ctx, { jsx, useState, useRef, usePreset, toolResultText, buttonStyle, panelSectionStyle, workbenchClient })
       ctx.inject(['uiConversation'], scope => {
         const { events } = scope.uiConversation
         events.register(questionHistoryDefinition(events))

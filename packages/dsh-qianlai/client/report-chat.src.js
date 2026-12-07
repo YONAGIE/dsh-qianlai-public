@@ -62,7 +62,7 @@ export function downloadCompanyReport(file) {
   window.setTimeout(() => window.URL.revokeObjectURL(url), 60_000)
 }
 
-export function registerCompanyReportChat(ctx, { jsx, usePreset, useState, useRef, toolResultText, buttonStyle, panelSectionStyle }) {
+export function registerCompanyReportChat(ctx, { jsx, usePreset, useState, useRef, toolResultText, buttonStyle, panelSectionStyle, workbenchClient }) {
   ctx.inject(['uiConversation'], scope => {
     scope.effect(() => scope.uiConversation.events.register(companyReportDefinition(toolResultText)), 'dsh-qianlai: company report')
   })
@@ -97,6 +97,7 @@ export function registerCompanyReportChat(ctx, { jsx, usePreset, useState, useRe
           if (action === 'generate') {
             setGenerated({ artifact: result.artifact, workbookSummary: result.workbookSummary })
             setMessage(result.reused ? '报表内容相同，已保留原版本。' : '文件已生成，可以下载。')
+            void workbenchClient?.refresh?.(sessionId, data.periodKey)
           } else {
             downloadCompanyReport(result)
           }

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Trigger an immediate Zhangjie Workbench refresh (`workbenchClient.refresh`) right after confirming XLSX report generation in chat (`report-chat.src.js`), so the right-hand workbench panel, header status pill, and bottom dock immediately reflect the latest V1/V2 report without waiting for another turn or page reload.
+
 - Fix batch-triage chat receipt cards (`batch-triage-chat.src.js`) to extract JSON text from multi-part `[text, image]` upload tool results emitted by real PDF/image reads in DSH, and add direct document upload recognition buttons and a continue-onboarding action to the right-hand onboarding form.
 
 - Reflect posted payroll and social-insurance vouchers directly in Zhangjie Workbench progress items (avoiding stale "待上传" labels when vouchers are already posted), allow `moneycome_set_company_facts` to persist explicit zero housing fund (`entity.has_housing_fund: "no"`), and fall back to host `approval.request` in `moneycome_payroll` and `moneycome_benefits` when `userQuestions` is unavailable.
