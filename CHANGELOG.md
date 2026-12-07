@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Support splitting a single batch bank payroll outflow across employees (both per-employee allocation and `payment-batch`), and automatically suggest matching imported bank outflows when payroll or social-insurance records arrive after bank statements.
+
 - Extract tax filing cycles from uploaded tax registration documents into the company profile, align monthly/quarterly VAT deadlines with registered cycles, and silence duplicate deadline reminders once a filing receipt is recorded for that period.
 
 - Map all accounting evidence roles (including `receipt`) to plain Chinese labels in closing checks, report blockers, and review packs; derive effective company facts from completed onboarding profiles and suppress payroll IIT deadline reminders for zero-payroll companies unless payroll facts or records exist.

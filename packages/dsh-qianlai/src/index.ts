@@ -908,6 +908,7 @@ export function apply(ctx: Context, config: Config = {}): void {
           reason: str('已核对的实际失败原因'),
           revision: { type: 'integer', description: '最新缴费资料版本，首次为 0' },
           paidOn: str('实际缴费日期 YYYY-MM-DD'),
+          statementLineId: { type: 'integer', description: '实缴对应的已导入银行支出流水编号（可替代已读缴费回单）' },
           reference: str('缴费凭据中的唯一交易号或原始行号'),
           paidTotal: str('凭据上实际缴纳的金额，以元为单位'),
           rows: { type: 'array', items: { type: 'object', properties: {
@@ -1189,7 +1190,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         'moneycome_payroll',
         '核对本地工资。先以 status 查询所属月和当前草稿版本。schedule 保存某月起长期发薪、仅这个月发薪或暂停。本月工资表的可确认数字用 draft 保存，金额未知给老板当前一项表单，不能按零填。按员工录入的实际付款用 payment 关联已导入流水或已读回单，并区分工资所属月和实际支付日。未付或暂不确定可用 payment-state 记录。draft、payment 和 payment-state 要带 status 返回的 revision。变更可以 preview: true 先看资料。正式调用只在当前 DSH 确认后保存。revisions 可看旧稿，download 可将工资准备稿导出到本地。工资安排、工资表或付款核对均不发钱、不记账、不代报税。工资费用已计提时不重做计提。',
         {
-          action: { type: 'string', enum: ['status', 'revisions', 'schedule-form', 'schedule', 'draft', 'payment', 'payment-state', 'download'] },
+          action: { type: 'string', enum: ['status', 'revisions', 'schedule-form', 'schedule', 'draft', 'payment', 'payment-batch', 'payment-state', 'download'] },
           ...periodKey,
           mode: { type: 'string', enum: ['recurring', 'once', 'paused'] },
           payday: { type: 'integer', description: '每月发薪日，1 至 31' },
@@ -1203,6 +1204,9 @@ export function apply(ctx: Context, config: Config = {}): void {
             individualTax: str('个人所得税扣款'), otherDeduction: str('其他扣款'),
             net: str('实发金额'),
           }, required: ['employeeId', 'name', 'gross', 'individualTax', 'otherDeduction', 'net'] } },
+          allocations: { type: 'array', description: 'payment-batch 可选，按员工拆分同一笔银行批量代发流水的实发金额；省略时按全部未付员工剩余实发自动拆分', items: { type: 'object', properties: {
+            employeeId: str('员工编号'), amount: str('该员工本笔分摊实发金额，元'),
+          }, required: ['employeeId', 'amount'] } },
           materialId: { type: 'integer', description: '工资表或银行付款凭据的材料编号' },
           employeeId: str('本次确认付款的员工编号'),
           paidOn: str('实际付款日期 YYYY-MM-DD，独立于工资所属月'),
