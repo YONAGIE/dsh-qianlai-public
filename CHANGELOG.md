@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add a zero-bloat open-source local offline OCR cascade (`local-ocr.ts`: optional isolated `DSH_HOME/qianlai-ocr` PaddleOCR PP-OCRv4 ONNX / `rapidocr_onnxruntime` CLI → zero-download Windows WinRT OCR / macOS Apple Vision → optional `tesseract`) to backfill text on uploaded images and scanned PDFs, enabling zero-LLM extraction on complete onboarding photos and letting text-only models process scanned documents without failing `VISION_UNAVAILABLE`.
+
 - Extract business license, tax registration (with filing obligations), and bank account onboarding fields deterministically from electronic PDF text layers at zero LLM cost before falling back to the conversation model.
 
 - Add zero-dependency native Chinese e-invoice `.xml`/`.ofd` parsing and `pdfjs-dist` coordinate-level structured extractors (`document-extractors.ts`) for e-invoices, bank statements (verified with `fintax-core` balance continuity), opening trial balances, and social-insurance proofs, attaching verified `structured` summaries to upload and PDF read results at zero LLM cost.
