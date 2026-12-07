@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto'
 
 import { formatCents, parseAmountToCents } from '@moneycome/fintax-core'
 
-import { quarterFilingPrep } from './deadlines.js'
+import { registeredTaxObligations } from './company-onboarding.js'
+import { quarterFilingPrep, TAX_WORK_EVENT } from './deadlines.js'
 import type { LoadedPack } from './pack.js'
 import { isCalendarDate, monthRange, PERIOD_KEY, refuse, todayInChina, type Refusal } from './period.js'
 import { readStatements } from './reports.js'
@@ -11,7 +12,7 @@ import type { BookStore } from './store.js'
 export const taxKinds = ['vat', 'income-prepayment', 'income-annual', 'payroll-withholding'] as const
 type TaxKind = typeof taxKinds[number]
 type Cadence = 'monthly' | 'quarterly' | 'yearly'
-export const taxWorkEvent = 'local-work:tax'
+export const taxWorkEvent = TAX_WORK_EVENT
 const labels: Record<TaxKind, string> = {
   vat: '增值税', 'income-prepayment': '企业所得税预缴',
   'income-annual': '年度企业所得税', 'payroll-withholding': '工资个人所得税',
@@ -36,15 +37,21 @@ function scopeFor(periodKey: string) {
 }
 
 function registeredCadences(store: BookStore, kind: TaxKind, from: string, to: string) {
-  const company = store.company()
-  const record = store.companyOnboarding()
-  const profile = record?.completedAt && record.enterprise?.taxId === company?.taxId ? record.enterprise?.officialTax : undefined
-  if (!profile) return []
-  return Object.entries(cycleWords).flatMap(([cadence, pattern]) => profile.obligations.some(item =>
+  const obligations = registeredTaxObligations(store)
+  if (!obligations.length) return []
+  return Object.entries(cycleWords).flatMap(([cadence, pattern]) => obligations.some(item =>
     (kind === 'income-annual' ? cadence === 'yearly' : cadence !== 'yearly')
       && categoryWords[kind].test(item.taxItem) && !!item.filingCycle && pattern.test(item.filingCycle)
       && (!item.effectiveFrom || item.effectiveFrom <= to) && (!item.effectiveTo || item.effectiveTo >= from),
   ) ? [cadence as Cadence] : [])
+}
+
+function conventionalDueDate(cadence: Cadence, lastMonth: string): string {
+  const [y, m] = lastMonth.split('-').map(Number) as [number, number]
+  if (cadence === 'yearly') return `${y + 1}-05-31`
+  const nextYear = m === 12 ? y + 1 : y
+  const nextMonth = m === 12 ? 1 : m + 1
+  return `${nextYear}-${String(nextMonth).padStart(2, '0')}-15`
 }
 
 type EvidenceKind = 'tax-form' | 'filing-receipt' | 'payment-receipt'
@@ -105,14 +112,24 @@ export function taxWork(store: BookStore, pack: LoadedPack, args: Record<string,
   if (!hasReceipt('tax-form') && taxKind !== 'payroll-withholding') missing.push('上传待核对税表')
   const fingerprint = createHash('sha256').update(JSON.stringify({ company, taxKind, periodKey, coverage, monthly, quarter, evidence, payrollPayments })).digest('hex')
   const current = reviewed[0]?.result
-  const filingStatus = hasReceipt('filing-receipt') ? 'verification-required' as const : 'unverified' as const
-  const paymentStatus = hasReceipt('payment-receipt') ? 'verification-required' as const : 'unverified' as const
-  const nextAction = filingStatus === 'verification-required' ? '核对同一企业、税种和期间的原申报结果'
+  const receiptRecorded = hasReceipt('filing-receipt')
+  const paymentRecorded = hasReceipt('payment-receipt')
+  const historicalPeriod = today > conventionalDueDate(scope.cadence, last)
+  const filingStatus = receiptRecorded ? 'verification-required' as const : 'unverified' as const
+  const paymentStatus = paymentRecorded ? 'verification-required' as const : 'unverified' as const
+  const filingSummary = receiptRecorded
+    ? (historicalPeriod
+      ? '已归档历史申报回执，该属期无需重复申报（官方最终结果以电子税务局为准）。'
+      : '已归档本期申报回执，不再重复催报（官方最终结果以电子税务局为准）。')
+    : '尚未归档申报回执。'
+  const nextAction = filingStatus === 'verification-required'
+    ? (historicalPeriod ? '历史属期已归档申报回执，无需重复申报；如需复核请核对原申报结果' : '核对同一企业、税种和期间的原申报结果')
     : paymentStatus === 'verification-required' ? '核对同一企业、税种和期间的原缴款结果'
     : missing[0] ?? (current?.fingerprint === fingerprint ? '可查看已核对的本地资料' : '核对本期税务准备资料')
   const view = { accepted: true as const, company: company.name, taxKind, title: labels[taxKind], periodKey,
     cadence: scope.cadence, from, to, coverage, monthly, ...(quarter?.accepted ? { quarter } : {}),
-    filingStatus, paymentStatus, evidence, missing, fingerprint, nextAction, payrollPaymentRecordCount: payrollPayments.length,
+    filingStatus, paymentStatus, receiptRecorded, paymentRecorded, historicalPeriod, filingSummary,
+    evidence, missing, fingerprint, nextAction, payrollPaymentRecordCount: payrollPayments.length,
     reviewStatus: current === undefined ? 'pending' as const : current.fingerprint === fingerprint ? 'reviewed' as const : 'needs-review' as const,
     versions: reviewed.map(event => ({ id: event.id, ...event.result })),
     guidance: '这些是本地准备资料。申报与缴款分开核对，上传材料不能确认为官方成功。',
