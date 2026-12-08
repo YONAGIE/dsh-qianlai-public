@@ -37,7 +37,7 @@ Batch uploads collapse into a quiet receipt strip in chat and surface only items
 
 Connect WeChat via **连接微信** → **获取二维码** (or `MONEYCOME_WECHAT=1` in CLI). Data lives under `$DSH_HOME/moneycome/` (`~/.dsh/moneycome/` by default): `book.sqlite` (which embeds archived original materials and versioned XLSX reports), optional `exports/` CSV packs, and private `wechat.json` (credentials — never share publicly). For WAL-safe backups, run `pnpm backup:book -- --out ./backups` from the repo root (see [deployment-and-backup.zh.md](../../docs/deployment-and-backup.zh.md)); stop DSH before copying `book.sqlite` manually.
 
-Full user documentation: [repository README](../../README.md).
+Full user documentation: [repository README (English)](../../README_EN.md) · [中文首页](../../README.md).
 
 -----
 
@@ -59,7 +59,7 @@ Selecting QR onboarding prompts for province and city/district (Beijing or Zheji
 | Entry | Layer | What it does |
 |---|---|---|
 | `preset-moneycome-zhangjie` | agent preset | The mode: Chinese persona prefix plus all 36 `moneycome_*` tools. No shell, arbitrary file-system, or open web tools. |
-| `moneycome-ui` | host, `mode: ui` | Loads the browser bundle (`client/client.src.js` + 10 UI modules): avatar, header pill, Qianlai green theme, onboarding & Zhangjie Workbench right panel, composer-aligned input dock, and chat cards. |
+| `moneycome-ui` | host, `mode: ui` | Loads the `esbuild`-bundled browser half (`client/*.ts` → `lib/client.js`): Brand V1.1 design system, custom Top-Layer select & date pickers, centered 5-step + 1-page printable Onboarding Brief modal, Zhangjie Workbench (5 sub-pages), header pills, composer-aligned input dock, and chat cards. |
 | `moneycome-wechat` | host | `dsh-qianlai/wechat`, on-demand QR login (`MONEYCOME_WECHAT=1` for auto-QR). Long-polls Tencent iLink and routes owner messages through `sessionController`. |
 
 Domain rules come from [`@moneycome/fintax-core`](../fintax-core/README.md) and `assets/packs/`. Local offline OCR (`src/local-ocr.ts`) cascades optional isolated PaddleOCR/RapidOCR ONNX → OS-native Windows WinRT / macOS Apple Vision (compiled once via `swiftc -Onone` into a user-owned private cache) → optional local `tesseract`. The ledger is a WAL-mode `node:sqlite` database storing amounts as integer cents (`bigint`), versioned via `PRAGMA user_version`.
@@ -94,7 +94,7 @@ Every reported figure comes from tool outputs sanitized to lossless JSON (`toLos
 ## Known Limitations and Deferred Work
 
 - One company per machine (scoped to mainland Chinese small-scale service businesses; general taxpayers, inventory trading, manufacturing, cross-border FX, and multi-entity groups are out of scope).
-- Seven prior-balance-dependent rules (depreciation, prepaid amortisation, accrued expense settlement, VAT exemption transfer, etc.) remain unsupported and require external accountant handling.
+- All 7 referenced-balance rules (depreciation, prepaid amortization, accrued expense settlement, VAT exemption transfer) and controlled `manual.adjustment` entries are now supported with schedule/opening/void guards; complex non-standard tax matters still require a licensed accountant.
 - Closed months cannot be reopened; fix mistakes with reversing and correcting vouchers in an open month.
 - Filing receipts recorded locally silence reminders, but the plugin does not query tax bureaus, compute final tax payable, or file/pay taxes.
 - Invoice checks verify internal consistency only, not tax-bureau authenticity.

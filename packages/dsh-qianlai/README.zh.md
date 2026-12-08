@@ -43,7 +43,7 @@ dsh --profile web
 
 数据存放在 `$DSH_HOME/moneycome/`（默认 `~/.dsh/moneycome/`）：`book.sqlite` 为 SQLite 账本（已内嵌归档原件与历史报表版本）、`exports/` 为按需导出的复核包 CSV、`wechat.json` 为微信登录凭据（含密钥，切勿公开）。推荐在仓库根目录运行 `pnpm backup:book -- --out ./backups` 执行 WAL 一致性快照备份（详见[分发、发布与账本备份方案](../../docs/deployment-and-backup.zh.md)），手动复制前请先关闭 DSH。
 
-完整使用说明见[仓库首页](../../README.zh.md)。
+完整使用说明见[仓库首页](../../README.md)。
 
 -----
 
@@ -71,7 +71,7 @@ dsh --profile web
 | 条目 | 层 | 做什么 |
 |---|---|---|
 | `preset-moneycome-zhangjie` | agent 预设 | 模式本身：人设前缀加本包的 36 个业务工具。不带命令行、通用文件读写和联网工具。 |
-| `moneycome-ui` | 宿主层，`mode: ui` | 加载浏览器半边（`client/client.src.js` 及其 10 个交互子模块）：会话头部头像与进度丸、钱来绿配色、右侧建档与「张姐工作台」、输入框等宽下一步行动条、聊天区批量回执/确认/报表下载卡。 |
+| `moneycome-ui` | 宿主层，`mode: ui` | 加载由 `client/*.ts` 经 `esbuild` 打包的浏览器半边（`lib/client.js`）：钱来品牌 V1.1 视觉系统、全量自定义下拉/日期弹层、建档后居中「向上汇报」弹层（5 步卡片 + 一页打印 PDF）、右侧「张姐工作台」5 子页、顶部状态胶囊、输入框等宽下一步行动条与聊天业务卡片。 |
 | `moneycome-wechat` | 宿主层 | `dsh-qianlai/wechat`，默认加载但按需出码，`MONEYCOME_WECHAT=1` 时自动扫码。长轮询腾讯 iLink，把老板的消息经 `sessionController` 交给一个专用会话。 |
 
 领域规则来自 [`@moneycome/fintax-core`](../fintax-core/README.zh.md) 和 `assets/packs/` 里的会计包。本地离线 OCR（`src/local-ocr.ts`）采用零膨胀级联：可选独立缓存 `$DSH_HOME/qianlai-ocr` 内的 PaddleOCR/RapidOCR ONNX → 系统内置离线 OCR（Windows WinRT / macOS Apple Vision 通过 `swiftc -Onone` 一次性编译并缓存于当前用户私有目录）→ 可选本地 `tesseract`。
@@ -108,7 +108,7 @@ dsh --profile web
 ## 已知限制与延期工作
 
 - 一台电脑只记一家公司（当前准入限于中国内地小规模纳税人纯服务类小微企业，不含一般纳税人、进销存商贸、生产加工、跨境外币及多主体），使用 DSH 会话权限和微信绑定者确认。
-- 需要引用以前余额的 7 类规则（固定资产折旧、预付费用摊销、暂估费用结算、免征增值税结转等）尚未支持，发生此类业务时需转由执业会计处理。
+- 已覆盖 7 类余额引用规则（固定资产折旧、预付费用摊销、暂估费用结算、免征增值税结转等）与受控 `manual.adjustment` 手工调整，并内置分期/期初/作废防呆护栏；复杂非标涉税事项仍须交由执业会计处理。
 - 结了账的月份不能反结账；后续发现记错须在未结账月份冲销并更正。
 - 已支持在本地记录已报/已缴回执自动消警办税提醒，但**不直连税务局查询实际申报状态、不代报税、不算最终应纳税额**。
 - 核票只核票面自洽与抬头方向，不去税务局验真伪。
