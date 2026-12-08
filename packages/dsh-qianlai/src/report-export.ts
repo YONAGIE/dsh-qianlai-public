@@ -43,29 +43,59 @@ function reportBlocker(store: BookStore, pack: LoadedPack, periodKey: string, no
   if (check.locked) return undefined
   const matter = store.reportPendingMatter(periodKey)
   if (matter) return refuse('REPORT_PREP_REQUIRED', `「${matter.title}」还缺${matter.missing.join('、')}。`, {
-    periodKey, blocker: { kind: 'matter_missing', matterId: matter.id, missing: matter.missing },
+    periodKey,
+    blocker: { kind: 'matter_missing', matterId: matter.id, missing: matter.missing },
+    recovery: '请先补齐该待办缺项并用 moneycome_save_work_note 更新或完成正式记账。',
   })
   const finalizationOnly = new Set(['period_not_ended', 'bank_balance_pending', 'previous_period_open'])
   const pending = 'checks' in check ? check.checks.flatMap(row => row.blockers.map(b => b as Record<string, unknown>)) : []
+  const hints = 'recoveryHints' in check && Array.isArray(check.recoveryHints) ? check.recoveryHints : []
+  const hintFor = (b: Record<string, unknown> | undefined) => {
+    if (!b) return undefined
+    const kind = String(b.kind ?? '')
+    const target = typeof b.voucherNo === 'string' ? b.voucherNo
+      : typeof b.factKey === 'string' ? b.factKey
+        : typeof b.itemId === 'string' ? b.itemId : undefined
+    return hints.find(h => h.kind === kind && (!target || !h.target || h.target === target))
+  }
   const blocker = pending.find(b => ['unexplained_transaction', 'evidence_missing'].includes(String(b.kind)))
     ?? pending.find(b => !finalizationOnly.has(String(b.kind)))
+  const recovery = hintFor(blocker)
   if (blocker?.kind === 'unexplained_transaction') {
     const { date, amount, description } = blocker
     const line = typeof date === 'string' && typeof amount === 'string'
       ? `${date} ${amount.startsWith('-') ? '支出 ' + amount.slice(1) : '收入 ' + amount} 元`
       : '这笔银行流水'
     const memo = typeof description === 'string' && description.trim() ? `（${description.trim().slice(0, 80)}）` : ''
-    return refuse('REPORT_PREP_REQUIRED', `${line}${memo}还需要核对用途。请上传与这笔流水对应的发票或其他凭据。`, { periodKey, blocker })
+    return refuse('REPORT_PREP_REQUIRED', `${line}${memo}还需要核对用途。请上传与这笔流水对应的发票或其他凭据。`, {
+      periodKey,
+      blocker,
+      ...(recovery ? { recovery: recovery.action } : {}),
+    })
   }
   if (blocker?.kind === 'evidence_missing') {
     const voucher = typeof blocker.voucherNo === 'string' ? `凭证 ${blocker.voucherNo}` : '这张凭证'
     const summary = typeof blocker.summary === 'string' && blocker.summary.trim() ? `（${blocker.summary.trim().slice(0, 80)}）` : ''
     const firstMissing = Array.isArray(blocker.missing) && typeof blocker.missing[0] === 'string' ? blocker.missing[0] : '材料'
-    return refuse('REPORT_PREP_REQUIRED', `${voucher}${summary}还缺${firstMissing}。请补交这份材料，再继续生成本月报表。`, { periodKey, blocker })
+    const missingRoles = recovery?.missingRoles ?? []
+    const declarableOnly = missingRoles.length > 0 && missingRoles.every(role => role !== 'invoice' && role !== 'settlement')
+    const guidance = declarableOnly
+      ? '请确认是否已备齐或补交这份材料，再继续生成本月报表。'
+      : '请补交这份材料，再继续生成本月报表。'
+    return refuse('REPORT_PREP_REQUIRED', `${voucher}${summary}还缺${firstMissing}。${guidance}`, {
+      periodKey,
+      blocker,
+      ...(missingRoles.length ? { missingRoles } : {}),
+      ...(recovery ? { recovery: recovery.action } : {}),
+    })
   }
   if (!store.vouchers({ periodKey }).some(row => !row.voided))
     return refuse('REPORT_NO_BUSINESS', '本月还没有已记账业务。请先发送一份本月的业务材料，或确认本月确实无业务后完成月结。', { periodKey })
-  if (blocker) return refuse('REPORT_PREP_REQUIRED', '本月还有一项需要核对。处理后可继续生成这个月的报表。', { periodKey, blocker })
+  if (blocker) return refuse('REPORT_PREP_REQUIRED', '本月还有一项需要核对。处理后可继续生成这个月的报表。', {
+    periodKey,
+    blocker,
+    ...(recovery ? { recovery: recovery.action } : {}),
+  })
   return undefined
 }
 

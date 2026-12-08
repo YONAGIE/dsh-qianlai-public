@@ -282,7 +282,10 @@ export function recordEntry(store: BookStore, pack: LoadedPack, input: RecordEnt
     return refuse(
       'ROLE_AUTOMATIC',
       '发票和流水不能手填为凭据：发票要先核对并带 invoiceNumber，流水要带 statementLineIds 或用 moneycome_link_statement 关联。',
-      { roles: automatic },
+      {
+        roles: automatic,
+        recovery: '请从 evidenceRoles 中移除 invoice/settlement；发票用 invoiceNumber，银行流水用 statementLineIds。',
+      },
     )
   const reserved = Object.keys(input.facts).filter(key => key.startsWith('correction.'))
   if (reserved.length)
@@ -340,7 +343,16 @@ export function recordEntry(store: BookStore, pack: LoadedPack, input: RecordEnt
       )
     } catch (error) {
       if (!(error instanceof LedgerPostingError)) throw error
-      return refuse(error.code, POSTING_MESSAGES[error.code] ?? error.message, error.details)
+      const details = error.code === 'LEDGER_AMOUNT_SOURCE_MISSING' && error.details && typeof error.details === 'object'
+        ? {
+            ...(error.details as Record<string, unknown>),
+            recovery: typeof (error.details as { amountSource?: unknown }).amountSource === 'string'
+              && (error.details as { amountSource: string }).amountSource.startsWith('allocation_')
+              ? 'allocation_ 开头金额为按用途拆分项，各项相加等于总额，未发生项请传 "0.00"。'
+              : `请先调 moneycome_posting_guide({ eventKind: "${input.eventKind}" }) 核对所需金额来源并按原件补齐。`,
+          }
+        : error.details
+      return refuse(error.code, POSTING_MESSAGES[error.code] ?? error.message, details)
     }
   }
 
@@ -723,12 +735,18 @@ export function addEvidence(store: BookStore, input: { voucherNo: string; roles:
     return refuse(
       'ROLE_AUTOMATIC',
       '发票要先用 moneycome_check_invoice 核过、记账时带上发票号；流水要用 moneycome_link_statement 挂上。这两种不在这里补。',
-      { roles: automatic },
+      {
+        roles: automatic,
+        recovery: 'moneycome_add_evidence 只用于补挂 contract/payroll_sheet/tax_certificate/receipt；发票走 check_invoice，流水走 link_statement。',
+      },
     )
   const missing = voucher.requiredRoles.filter((r) => !voucher.evidenceRoles.includes(r))
   const notNeeded = roles.filter((r) => !missing.includes(r))
   if (notNeeded.length)
-    return refuse('ROLE_NOT_MISSING', `${input.voucherNo} 不缺这些凭据：${notNeeded.join('、')}。`, { missingEvidence: missing })
+    return refuse('ROLE_NOT_MISSING', `${input.voucherNo} 不缺这些凭据：${notNeeded.join('、')}。`, {
+      missingEvidence: missing,
+      recovery: missing.length ? `该凭证当前仅缺：${missing.join('、')}。` : '该凭证凭据已齐备，无需补挂。',
+    })
   store.transaction(() => {
     for (const role of roles) store.addEvidence(voucher.id, role)
   })

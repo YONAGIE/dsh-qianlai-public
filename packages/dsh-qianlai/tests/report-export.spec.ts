@@ -92,7 +92,7 @@ describe('可下载的报表版本', () => {
       } finally { upgraded.close() }
       const inspected = new DatabaseSync(bookPath)
       try {
-        expect(inspected.prepare('PRAGMA user_version').get()).toMatchObject({ user_version: 10 })
+        expect(inspected.prepare('PRAGMA user_version').get()).toMatchObject({ user_version: 11 })
         expect(inspected.prepare("SELECT name FROM sqlite_schema WHERE name IN ('company_onboarding', 'historical_book_period', 'report_artifact', 'work_material', 'work_material_original', 'work_matter') ORDER BY name").all())
           .toEqual(['company_onboarding', 'historical_book_period', 'report_artifact', 'work_material', 'work_material_original', 'work_matter'].map(name => ({ name })))
       } finally { inspected.close() }

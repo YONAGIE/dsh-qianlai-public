@@ -128,7 +128,10 @@ function proposeEnrollment(store: BookStore, benefit: Benefit, periodKey: string
   const name = text(input.name, 80)
   const status = input.status
   if (!employeeId || !name || (status !== 'pending' && status !== 'verified' && status !== 'failed'))
-    return refuse('BENEFIT_EMPLOYEE_INVALID', '请选择一个员工和本地登记结果。')
+    return refuse('BENEFIT_EMPLOYEE_INVALID', '请选择一个员工和本地登记结果。', {
+      requiredFields: ['employeeId', 'name', 'status(pending|verified|failed)'],
+      recovery: 'enrollment 须同时提供 employeeId、name 与 status（pending / verified / failed）。',
+    })
   const revision = store.workEventsByOperation(ENROLLMENT)
     .find(e => belongsTo(e, benefit, periodKey) && e.result.employeeId === employeeId)?.id ?? 0
   const materialId = input.materialId
@@ -160,7 +163,10 @@ function proposeContribution(store: BookStore, benefit: Benefit, periodKey: stri
   const latest = activeContributions(store).find(e => belongsTo(e, benefit, periodKey))
   const current = latest && stored<Contribution>(latest)
   const revision = latest?.id ?? 0
-  if (input.revision !== revision) return refuse('BENEFIT_REVISION_CHANGED', '这期缴费资料已更新，请核对最新版本。')
+  if (input.revision !== revision) return refuse('BENEFIT_REVISION_CHANGED', '这期缴费资料已更新，请核对最新版本。', {
+    currentRevision: revision,
+    recovery: '请改用 details.currentRevision 重试，或先调 moneycome_benefits(action="status") 核对最新版本。',
+  })
   if (!Array.isArray(input.rows) || !input.rows.length || input.rows.length > 100)
     return refuse('BENEFIT_ROWS_NEEDED', '请填写 1 至 100 人的缴费明细。')
   if (input.materialId !== undefined && !hasEvidence(store, input.materialId))
@@ -190,20 +196,30 @@ function proposeContribution(store: BookStore, benefit: Benefit, periodKey: stri
 function proposePaid(store: BookStore, benefit: Benefit, periodKey: string, input: Record<string, unknown>, now: Date) {
   const active = activeContributions(store)
   const latest = active.find(e => belongsTo(e, benefit, periodKey))
-  if (!latest || input.revision !== latest.id) return refuse('BENEFIT_REVISION_CHANGED', '请先核对这期最新的缴费资料。')
+  if (!latest || input.revision !== latest.id) return refuse('BENEFIT_REVISION_CHANGED', '请先核对这期最新的缴费资料。', {
+    currentRevision: latest?.id ?? 0,
+    ...(latest ? {} : { contributionMissing: true }),
+    recovery: latest
+      ? '请改用 details.currentRevision 重试。'
+      : '请先用 moneycome_benefits(action="contribution") 保存本期缴费明细，再关联实缴记录。',
+  })
   const current = stored<Contribution>(latest)
   const paidOn = text(input.paidOn, 10)
   const paidTotal = amount(input.paidTotal)
   if (!isCalendarDate(paidOn) || paidOn > todayInChina(now) || paidOn.slice(0, 7) < store.company()!.accountingStartMonth ||
       paidTotal === undefined || paidTotal <= 0n)
-    return refuse('BENEFIT_PAYMENT_PROOF_INVALID', '请核对本账本期间内的实际缴费日期、金额及已读取的缴费凭据。')
+    return refuse('BENEFIT_PAYMENT_PROOF_INVALID', '请核对本账本期间内的实际缴费日期、金额及已读取的缴费凭据。', {
+      recovery: '请确认 paidOn 为本账本期间内且不晚于业务日的 YYYY-MM-DD，paidTotal 为大于 0 的元金额。',
+    })
   if (formatCents(paidTotal) !== totals(current.rows).total)
     return refuse('BENEFIT_PAYMENT_MISMATCH', '本次实缴金额与单位和个人明细的合计不符，请核对回执和明细。')
   let paid: Paid
   if (id(input.statementLineId) && input.materialId === undefined) {
     const line = store.statementLines({ ids: [input.statementLineId] })[0]
     if (!line || line.occurredOn !== paidOn || line.signedCents !== -paidTotal)
-      return refuse('BENEFIT_PAYMENT_PROOF_INVALID', '银行流水的日期、支出方向或金额与本期实缴合计不符。')
+      return refuse('BENEFIT_PAYMENT_PROOF_INVALID', '银行流水的日期、支出方向或金额与本期实缴合计不符。', {
+        recovery: '请核对 statementLineId 对应流水的日期、支出方向和金额是否与 paidOn / paidTotal 完全一致。',
+      })
     const reference = text(input.reference, 100) || `STMT-${line.id}`
     const prior = active.find(e => stored<Contribution>(e).paid?.statementLineId === line.id)
     if (prior?.id === latest.id && current.paid?.paidOn === paidOn && current.paid.paidTotal === formatCents(paidTotal))
@@ -213,7 +229,9 @@ function proposePaid(store: BookStore, benefit: Benefit, periodKey: string, inpu
   } else {
     const reference = text(input.reference, 100)
     if (!hasEvidence(store, input.materialId) || !reference)
-      return refuse('BENEFIT_PAYMENT_PROOF_INVALID', '请核对本账本期间内的实际缴费日期、金额及已读取的缴费凭据。')
+      return refuse('BENEFIT_PAYMENT_PROOF_INVALID', '请核对本账本期间内的实际缴费日期、金额及已读取的缴费凭据。', {
+        recovery: '请二选一：传 statementLineId（不要同时传 materialId），或传已读取的 materialId + 唯一 reference。',
+      })
     const prior = active.find(e => {
       const match = stored<Contribution>(e).paid
       return match?.materialId === input.materialId && match?.reference === reference
@@ -234,7 +252,11 @@ function proposeMove(store: BookStore, benefit: Benefit, periodKey: string, inpu
   const active = activeContributions(store)
   const latest = active.find(e => belongsTo(e, benefit, periodKey))
   if (!latest || input.revision !== latest.id)
-    return refuse('BENEFIT_REVISION_CHANGED', '请先核对要更正所属月的最新缴费记录。')
+    return refuse('BENEFIT_REVISION_CHANGED', '请先核对要更正所属月的最新缴费记录。', {
+      currentRevision: latest?.id ?? 0,
+      ...(latest ? {} : { contributionMissing: true }),
+      recovery: latest ? '请改用 details.currentRevision 重试。' : '该月尚无缴费明细，无法移动所属月。',
+    })
   const target = text(input.targetPeriodKey, 7)
   if (!PERIOD_KEY.test(target) || target === periodKey || target < store.company()!.accountingStartMonth)
     return refuse('BENEFIT_TARGET_PERIOD_INVALID', '请选择正确的缴费所属月。')

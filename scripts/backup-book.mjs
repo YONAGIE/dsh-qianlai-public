@@ -27,7 +27,9 @@ import { fileURLToPath } from 'node:url'
 
 const MANIFEST_FILE = 'backup-manifest.json'
 const BOOK_FILE = 'book.sqlite'
-const EXCLUDED_FILES = ['wechat.json', 'tax-browser-cache/', 'qianlai-ocr/']
+const BLOBS_DIR = 'blobs'
+const SHA256_HEX = /^[0-9a-f]{64}$/
+const EXCLUDED_FILES = ['wechat.json', 'tax-browser-cache/', 'qianlai-ocr/', 'diagnostics.log', 'diagnostics.log.1']
 const SQLITE_BUSY_TIMEOUT_MS = 5000
 
 export function resolveDshHome(homeDir) {
@@ -120,7 +122,22 @@ function inspectSqliteBook(dbPath) {
         : 0,
     }
 
-    return { integrityCheck: 'ok', schemaVersion, company, counts }
+    const hasColumn = (table, col) =>
+      tables.has(table) &&
+      db
+        .prepare(`PRAGMA table_info(${table})`)
+        .all()
+        .some((info) => String(info.name) === col)
+    const blobSet = new Set()
+    for (const table of ['work_material_original', 'report_artifact']) {
+      if (!hasColumn(table, 'blob_sha256')) continue
+      for (const row of db.prepare(`SELECT blob_sha256 AS hash FROM ${table} WHERE blob_sha256 IS NOT NULL`).all()) {
+        const hash = String(row.hash ?? '').toLowerCase()
+        if (SHA256_HEX.test(hash)) blobSet.add(hash)
+      }
+    }
+
+    return { integrityCheck: 'ok', schemaVersion, company, counts, referencedBlobHashes: [...blobSet].sort() }
   } finally {
     db.close()
   }
@@ -164,6 +181,23 @@ export async function backupBook(options = {}) {
     const sha256 = await sha256File(snapshotDbPath)
     const sizeBytes = statSync(snapshotDbPath).size
 
+    // 同步拷贝账本引用的全部外置内容寻址原件与报表（blobs/），逐个核验 SHA-256
+    let externalBlobBytes = 0
+    for (const hash of inspection.referencedBlobHashes) {
+      const srcBlob = join(moneycomeDir, BLOBS_DIR, hash.slice(0, 2), hash)
+      if (!existsSync(srcBlob) || !statSync(srcBlob).isFile()) {
+        throw new Error(`BACKUP_BLOB_MISSING: 账本引用的外置原件缺失（${hash}），请检查 ${join(moneycomeDir, BLOBS_DIR)} 目录。`)
+      }
+      const actualBlobHash = await sha256File(srcBlob)
+      if (actualBlobHash.toLowerCase() !== hash) {
+        throw new Error(`BACKUP_BLOB_CORRUPT: 外置原件校验损坏（期望 ${hash}，实际 ${actualBlobHash}）。`)
+      }
+      const dstShard = join(stagingDir, BLOBS_DIR, hash.slice(0, 2))
+      mkdirSync(dstShard, { recursive: true })
+      copyFileSync(srcBlob, join(dstShard, hash))
+      externalBlobBytes += statSync(srcBlob).size
+    }
+
     let exportsIncluded = false
     let exportedFileCount = 0
     const exportsSrc = join(moneycomeDir, 'exports')
@@ -184,6 +218,10 @@ export async function backupBook(options = {}) {
       schemaVersion: inspection.schemaVersion,
       company: inspection.company,
       counts: inspection.counts,
+      externalBlobs: {
+        count: inspection.referencedBlobHashes.length,
+        totalBytes: externalBlobBytes,
+      },
       exportsIncluded,
       exportedFileCount,
       excludedFiles: EXCLUDED_FILES,
@@ -231,6 +269,16 @@ export async function inspectBackup(backupDir) {
   }
 
   const inspection = inspectSqliteBook(snapshotDbPath)
+  for (const hash of inspection.referencedBlobHashes) {
+    const blobPath = join(resolvedDir, BLOBS_DIR, hash.slice(0, 2), hash)
+    if (!existsSync(blobPath) || !statSync(blobPath).isFile()) {
+      throw new Error(`BACKUP_BLOB_MISSING: 备份目录缺少账本引用的外置原件：${hash}`)
+    }
+    const actualBlobHash = await sha256File(blobPath)
+    if (actualBlobHash.toLowerCase() !== hash) {
+      throw new Error(`BACKUP_BLOB_CHECKSUM_MISMATCH: 备份原件校验失败（期望 ${hash}，实际为 ${actualBlobHash}）。`)
+    }
+  }
   return { backupDir: resolvedDir, snapshotDbPath, manifest, inspection }
 }
 
@@ -278,6 +326,21 @@ export async function restoreBook(options = {}) {
     mkdirSync(moneycomeDir, { recursive: true })
   }
 
+  // 先原子还原外置原件仓 blobs/，再切换 book.sqlite，保证账本始终可读取全部引用原件
+  let restoredBlobs = 0
+  for (const hash of verified.inspection.referencedBlobHashes) {
+    const srcBlob = join(verified.backupDir, BLOBS_DIR, hash.slice(0, 2), hash)
+    const dstShard = join(moneycomeDir, BLOBS_DIR, hash.slice(0, 2))
+    const dstBlob = join(dstShard, hash)
+    mkdirSync(dstShard, { recursive: true })
+    if (!existsSync(dstBlob) || statSync(dstBlob).size !== statSync(srcBlob).size) {
+      const tempBlob = join(dstShard, `.${hash}.restoring-${randomUUID()}`)
+      copyFileSync(srcBlob, tempBlob)
+      renameSync(tempBlob, dstBlob)
+    }
+    restoredBlobs += 1
+  }
+
   const tempTarget = join(moneycomeDir, `.${BOOK_FILE}.restoring-${randomUUID()}`)
   copyFileSync(verified.snapshotDbPath, tempTarget)
 
@@ -309,6 +372,7 @@ export async function restoreBook(options = {}) {
     targetDbPath,
     restoredFrom: verified.backupDir,
     safetyBackup,
+    restoredBlobs,
     restoredExports,
     company: postCheck.company,
     counts: postCheck.counts,

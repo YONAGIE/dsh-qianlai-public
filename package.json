@@ -17,7 +17,8 @@
     "pack:all": "pnpm build && pnpm --filter \"./packages/*\" -r pack --pack-destination dist",
     "test:packages": "node scripts/check-package-install.mjs",
     "backup:book": "node scripts/backup-book.mjs backup",
-    "restore:book": "node scripts/backup-book.mjs restore"
+    "restore:book": "node scripts/backup-book.mjs restore",
+    "doctor:book": "node scripts/doctor-book.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^9.20.0",

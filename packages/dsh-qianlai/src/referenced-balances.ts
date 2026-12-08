@@ -24,6 +24,8 @@ export interface ReferencedBalanceItem {
   readonly originalCents: bigint
   readonly residualCents: bigint
   readonly consumedCents: bigint
+  /** 仅针对期初项：不含期初备抵科目（如期初 1602 累计折旧），纯粹由后续正式凭证累计消耗的金额。 */
+  readonly voucherConsumedCents?: bigint
   readonly remainingCents: bigint
   readonly sourceFacts: Readonly<Record<string, string>>
 }
@@ -141,7 +143,8 @@ export function readReferencedBalances(
         if (contraCents > 0n) openingConsumed = contraCents
       }
 
-      const consumedCents = openingConsumed + sumConsumed(keys, periodFilter)
+      const voucherConsumedCents = sumConsumed(keys, periodFilter)
+      const consumedCents = openingConsumed + voucherConsumedCents
       const remainingCents = originalCents > consumedCents ? originalCents - consumedCents : 0n
       items.push({
         sourceEvent: useHistorical ? scopedKey : openingKey,
@@ -155,6 +158,7 @@ export function readReferencedBalances(
         originalCents,
         residualCents: 0n,
         consumedCents,
+        voucherConsumedCents,
         remainingCents,
         sourceFacts: {},
       })
@@ -327,25 +331,33 @@ export function verifyReferencedBalance(
     if (spec.schedule.residualAmountFactKey) {
       const lockedResRaw = (source.sourceFacts[spec.schedule.residualAmountFactKey] ?? firstConsumerFacts[spec.schedule.residualAmountFactKey])?.trim()
       const inputResidual = input.facts[spec.schedule.residualAmountFactKey]?.trim()
-      if (lockedResRaw && inputResidual) {
-        const lockedResCents = parseAmountToCents(lockedResRaw)
-        const inputResCents = parseAmountToCents(inputResidual)
-        if (lockedResCents !== undefined && inputResCents !== undefined && lockedResCents !== inputResCents) {
-          return refuse(
-            'SCHEDULE_PARAMETER_DRIFT',
-            `${source.sourceEvent} 的预计净残值已锁定为 ${formatCents(lockedResCents)} 元，不能变更为 ${formatCents(inputResCents)} 元。`,
-            { sourceEvent: source.sourceEvent, factKey: spec.schedule.residualAmountFactKey, locked: formatCents(lockedResCents), provided: formatCents(inputResCents) },
-          )
+      let inputResCents: bigint | undefined
+      if (inputResidual) {
+        inputResCents = parseAmountToCents(inputResidual)
+        if (inputResCents === undefined || inputResCents < 0n || inputResCents >= source.originalCents) {
+          return refuse('SCHEDULE_RESIDUAL_INVALID', '预计净残值须为小于资产原值的非负金额。')
         }
       }
+      // 若原凭证和首期消费凭证均未填写残值（首期已按 0.00 元计提），后续月份亦锁定为 0.00 元防止跨月篡改
+      const lockedResCents = lockedResRaw
+        ? parseAmountToCents(lockedResRaw)
+        : (priorConsumers.length > 0 ? 0n : undefined)
+      if (lockedResCents !== undefined && inputResCents !== undefined && lockedResCents !== inputResCents) {
+        return refuse(
+          'SCHEDULE_PARAMETER_DRIFT',
+          `${source.sourceEvent} 的预计净残值已锁定为 ${formatCents(lockedResCents)} 元，不能变更为 ${formatCents(inputResCents)} 元。`,
+          { sourceEvent: source.sourceEvent, factKey: spec.schedule.residualAmountFactKey, locked: formatCents(lockedResCents), provided: formatCents(inputResCents) },
+        )
+      }
       if (residualCents === 0n) {
-        const effectiveResRaw = lockedResRaw ?? inputResidual
-        if (effectiveResRaw) {
-          const parsedRes = parseAmountToCents(effectiveResRaw)
-          if (parsedRes === undefined || parsedRes < 0n || parsedRes >= source.originalCents) {
+        if (lockedResRaw) {
+          const parsedLocked = parseAmountToCents(lockedResRaw)
+          if (parsedLocked === undefined || parsedLocked < 0n || parsedLocked >= source.originalCents) {
             return refuse('SCHEDULE_RESIDUAL_INVALID', '预计净残值须为小于资产原值的非负金额。')
           }
-          residualCents = parsedRes
+          residualCents = parsedLocked
+        } else if (inputResCents !== undefined) {
+          residualCents = inputResCents
         }
       }
     }
@@ -433,14 +445,15 @@ export function openingReferencedBalanceUsages(
       if (seen.has(key)) continue
       seen.add(key)
       const opening = readReferencedBalances(store, spec).find(item => item.kind === 'opening')
-      if (!opening || opening.consumedCents <= 0n) continue
+      const voucherConsumed = opening?.voucherConsumedCents ?? 0n
+      if (!opening || voucherConsumed <= 0n) continue
       usages.push({
         subjectCode: spec.subjectCode,
         subjectName: subjectNames.get(spec.subjectCode) ?? spec.subjectCode,
         sourceDirection: spec.sourceDirection,
         ...(spec.consumptionSubjectCode ? { consumptionSubjectCode: spec.consumptionSubjectCode } : {}),
-        consumedCents: opening.consumedCents,
-        consumedAmount: formatCents(opening.consumedCents),
+        consumedCents: voucherConsumed,
+        consumedAmount: formatCents(voucherConsumed),
       })
     }
   }

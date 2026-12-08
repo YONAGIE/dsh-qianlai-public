@@ -167,7 +167,10 @@ export function taxWork(store: BookStore, pack: LoadedPack, args: Record<string,
     return refuse('TAX_ORIGINAL_QUERY_REQUIRED', nextAction)
   if (missing.length) return refuse('TAX_DETAILS_MISSING', nextAction, { missing })
   if (typeof args.fingerprint !== 'string' || args.fingerprint !== fingerprint)
-    return refuse('TAX_DRAFT_CHANGED', '准备资料已有更新，请按最新版本核对。')
+    return refuse('TAX_DRAFT_CHANGED', '准备资料已有更新，请按最新版本核对。', {
+      currentFingerprint: fingerprint,
+      recovery: '请先调 moneycome_tax_work(action="prepare") 核对最新资料，再用 details.currentFingerprint 重新发起 review。',
+    })
   if (current?.fingerprint === fingerprint) return { ...view, alreadyReviewed: true }
   if (!confirm) return view
   store.recordWork(taxWorkEvent, { action, kind, periodKey }, { fingerprint, coverage, monthly, evidence, version: reviewed.length + 1 }, now)

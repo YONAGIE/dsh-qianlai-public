@@ -68,7 +68,11 @@ export function saveWorkMatter(store: BookStore, args: Record<string, unknown>) 
   }
   const matter = validId(args.matterId) ? store.workMatter(args.matterId) : undefined
   if (!matter) return refuse('WORK_MATTER_NOT_FOUND', '当前账本找不到这件待办。请先查看本账本的待办。')
-  if (args.revision !== matter.revision) return refuse('WORK_MATTER_CHANGED', '这件待办已更新，请读取最新进度后再办理。')
+  if (args.revision !== matter.revision) return refuse('WORK_MATTER_CHANGED', '这件待办已更新，请读取最新进度后再办理。', {
+    matterId: matter.id,
+    currentRevision: matter.revision,
+    recovery: '请先调 moneycome_work_progress(matterId) 核对最新待办后再传最新 revision。',
+  })
   if (args.action === 'update-matter') {
     if (matter.voucherNo) return refuse('WORK_MATTER_RECORDED', '这件事已生成凭证，可以按凭证补证或更正。')
     const missing = readMissing(args.missing)
@@ -106,7 +110,11 @@ export function checkMatterPosting(store: BookStore, args: Record<string, unknow
     return refuse('WORK_MATTER_RECORDED', '这件事已经生成过凭证。请先查对应凭证，按更正流程办理。', { voucherNo: matter.voucherNo })
   }
   if (args.workMatterRevision !== matter.revision)
-    return refuse('WORK_MATTER_CHANGED', '这件待办已更新，请读取最新进度后重新核对。')
+    return refuse('WORK_MATTER_CHANGED', '这件待办已更新，请读取最新进度后重新核对。', {
+      matterId: matter.id,
+      currentRevision: matter.revision,
+      recovery: '请先调 moneycome_work_progress(matterId) 核对最新待办后再传最新 workMatterRevision。',
+    })
   if (matter.period && (typeof args.date !== 'string' || args.date.slice(0, 7) !== matter.period))
     return refuse('WORK_MATTER_PERIOD', '业务日期和这件待办所属月份不一致，请核对。')
   if (matter.missing.length) return refuse('WORK_MATTER_MISSING', '这件待办还有缺项，请先补齐。', { missing: matter.missing })
