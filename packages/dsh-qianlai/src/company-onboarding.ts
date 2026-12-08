@@ -88,6 +88,7 @@ export interface OnboardingRecord {
   accounting?: Accounting
   payroll?: Payroll
   completedAt?: string
+  briefDismissedAt?: string
   entryDeferred?: true
 }
 

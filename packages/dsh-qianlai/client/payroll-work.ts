@@ -1,3 +1,5 @@
+import { V11, V11_INPUT_STYLE, V11_PRIMARY_BUTTON } from './brand-v11.js'
+
 const payrollNode = 'moneycome-payroll-schedule-form'
 const payrollModes = { recurring: '每月发薪', once: '仅这个月发薪', paused: '从这个月起暂停' }
 const validPayrollMonth = value => typeof value === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(value)
@@ -43,7 +45,7 @@ export function payrollFormDefinition(toolResultText) {
 }
 
 export function registerPayrollForm(ctx, { jsx, useState, usePreset, useId, toolResultText, panelSectionStyle, buttonStyle,
-  OnboardingDateInput, sendOnboardingReply }) {
+  OnboardingDateInput, QianlaiSelect, sendOnboardingReply }) {
   ctx.inject(['uiConversation'], scope => scope.effect(() => scope.uiConversation.events.register(payrollFormDefinition(toolResultText)),
     'dsh-qianlai: payroll schedule form'))
   ctx.slots.inject('conversation.chat.node', () => ctx.slots.register({ name: 'conversation.chat.node', key: payrollNode }, PayrollForm))
@@ -75,19 +77,25 @@ export function registerPayrollForm(ctx, { jsx, useState, usePreset, useId, tool
     const options = (entries, placeholder) => [
       jsx('option', { value: '', disabled: true, children: placeholder }), ...entries.map(([value, label]) => jsx('option', { value, children: label }, value)),
     ]
-    const inputStyle = { ...buttonStyle, width: '100%', textAlign: 'left' }
-    const fieldStyle = { display: 'grid', gap: 5, minWidth: 0 }
+    const modeItems = Object.entries(payrollModes).map(([value, label]) => ({ value, label }))
+    const dayItems = Array.from({ length: 31 }, (_, index) => ({ value: String(index + 1), label: index + 1 + ' 日' }))
+    const inputStyle = { ...V11_INPUT_STYLE, textAlign: 'left' }
+    const fieldStyle = { display: 'grid', gap: 5, minWidth: 0, fontSize: 12.5, color: V11.muted }
     const disabled = state === 'sending' || state === 'submitted'
+    const renderSelect = (name: string, val: string, items: { value: string; label: string }[], placeholder: string, onSelect: (next: string) => void) =>
+      QianlaiSelect
+        ? jsx(QianlaiSelect, { name, required: true, disabled, style: inputStyle, value: val, options: items, placeholder, onChange: e => onSelect(e.target.value) })
+        : jsx('select', { required: true, disabled, style: inputStyle, value: val, onChange: e => onSelect(e.target.value), children: options(items.map(i => [i.value, i.label]), placeholder) })
     return jsx('form', {
       onSubmit: submit, 'aria-label': '调整发薪安排', style: { ...panelSectionStyle, maxWidth: '38rem' },
       children: [
-        jsx('strong', { children: '调整发薪安排' }),
-        disabled && state === 'submitted' ? jsx('p', { role: 'status', children: '已提交安排，等待确认。' }) : jsx('div', {
+        jsx('strong', { style: { fontSize: 14.5, fontWeight: 700, color: V11.ink }, children: '调整发薪安排' }),
+        disabled && state === 'submitted' ? jsx('p', { role: 'status', style: { margin: '10px 0 0', fontSize: 13, color: V11.ink }, children: '已提交安排，等待确认。' }) : jsx('div', {
           style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(10rem, 100%), 1fr))', gap: '10px 14px', marginTop: 12 },
           children: [
-            jsx('label', { style: fieldStyle, children: [
-              '发薪方式', jsx('select', { required: true, disabled, style: inputStyle, value: mode,
-                onChange: e => setMode(e.target.value), children: options(Object.entries(payrollModes), '请选择发薪方式') }),
+            jsx(QianlaiSelect ? 'div' : 'label', { style: fieldStyle, children: [
+              jsx('span', { children: '发薪方式' }),
+              renderSelect('payrollMode', mode, modeItems, '请选择发薪方式', setMode),
             ] }),
             jsx('div', { style: fieldStyle, children: [
               jsx('label', { htmlFor: calendarId, children: '生效月份' }),
@@ -95,17 +103,21 @@ export function registerPayrollForm(ctx, { jsx, useState, usePreset, useId, tool
                 required: true, disabled, value: month, onChange: e => setMonth(e.target.value), style: inputStyle,
                 min: card.earliestMonth, max: maxMonth }),
             ] }),
-            mode !== 'paused' ? jsx('label', { style: fieldStyle, children: [
-              '每月发薪日', jsx('select', { required: true, disabled, style: inputStyle, value: day,
-                onChange: e => setDay(e.target.value),
-                children: options(Array.from({ length: 31 }, (_, index) => [String(index + 1), index + 1 + ' 日']), '请选择日期') }),
+            mode !== 'paused' ? jsx(QianlaiSelect ? 'div' : 'label', { style: fieldStyle, children: [
+              jsx('span', { children: '每月发薪日' }),
+              renderSelect('payrollDay', day, dayItems, '请选择日期', setDay),
             ] }) : null,
           ],
         }),
         state !== 'submitted' ? jsx('div', { style: { display: 'flex', justifyContent: 'end', marginTop: 12 },
-          children: jsx('button', { type: 'submit', disabled: disabled || !ready, style: buttonStyle,
-            children: state === 'sending' ? '提交中…' : '核对安排' }) }) : null,
-        state === 'failed' ? jsx('p', { role: 'alert', children: '暂时无法提交。请重试当前表单。' }) : null,
+          children: jsx('button', {
+            type: 'submit',
+            className: 'ql-btn-primary',
+            disabled: disabled || !ready,
+            style: { ...(buttonStyle ?? V11_PRIMARY_BUTTON), ...V11_PRIMARY_BUTTON, opacity: disabled || !ready ? 0.55 : 1 },
+            children: state === 'sending' ? '提交中…' : '核对安排',
+          }) }) : null,
+        state === 'failed' ? jsx('p', { role: 'alert', style: { color: V11.danger, fontSize: 12.5, margin: '8px 0 0' }, children: '暂时无法提交。请重试当前表单。' }) : null,
       ],
     })
   }

@@ -1,4 +1,6 @@
 
+import { V11 } from './brand-v11.js'
+
 export function onboardingFieldError(
   key: string,
   value: unknown,
@@ -27,6 +29,7 @@ export function onboardingFieldError(
 
 export function registerOnboardingChat(ctx, {
   jsx, useEffect, useRef, useState, usePreset, useCurrentOnboardingReply, OnboardingDateInput = 'input' as unknown,
+  QianlaiSelect = null as unknown,
   openOnboarding, refreshOnboarding, onboardingRequest, sendOnboardingReply, pickOnboardingAttachment, subscribeOnboarding,
   readOnboardingFile, taxRequest, previewOnboardingTax, taxRegionCities = {},
 }) {
@@ -59,24 +62,24 @@ export function registerOnboardingChat(ctx, {
     { key: 'openedOn', label: '开户日期（选填）', type: 'date', required: false },
   ]
   const idPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
-  const controlBorder = '1px solid color-mix(in srgb, currentColor 18%, transparent)'
-  const accent = 'var(--dsw-static-deepseek-500, #1f8a5b)'
-  const accentStrong = 'var(--dsw-static-deepseek-600, #1b6f4a)'
-  const danger = 'var(--dsw-alias-label-danger, #ad3939)'
-  const tintedSurface = 'color-mix(in srgb, ' + accent + ' 6%, transparent)'
+  const controlBorder = `1px solid ${V11.line}`
+  const accent = V11.green
+  const accentStrong = V11.green
+  const danger = V11.danger
+  const tintedSurface = V11.greenTint
   const cardStyle = {
-    border: controlBorder, borderRadius: 16, padding: '18px clamp(12px, 4%, 24px)',
-    color: 'var(--dsw-alias-label-primary)',
-    background: 'color-mix(in srgb, ' + accent + ' 3%, var(--dsw-alias-fill-primary, transparent))',
-    boxShadow: '0 2px 8px color-mix(in srgb, #000 4%, transparent)',
+    border: controlBorder, borderRadius: 14, padding: '16px clamp(12px, 4%, 22px)',
+    color: 'var(--dsw-alias-label-primary, #1A1C1A)',
+    background: 'var(--dsw-alias-fill-primary, #FFFFFF)',
+    boxShadow: '0 2px 10px rgba(26, 28, 26, 0.05)',
     boxSizing: 'border-box', width: 'min(100%, 39rem)', marginBlock: 12,
   }
-  const receiptStyle = { ...cardStyle, background: 'transparent', boxShadow: 'none', paddingBlock: 11 }
+  const receiptStyle = { ...cardStyle, background: V11.greenTint, border: `1px solid ${V11.greenBorder}`, boxShadow: 'none', paddingBlock: 11 }
   const controlStyle = {
     border: controlBorder, borderRadius: 9, padding: '8px 12px', minHeight: 40,
     font: 'inherit', color: 'inherit', boxSizing: 'border-box',
   }
-  const secondary = { color: 'var(--dsw-alias-label-secondary)', fontSize: '0.875em', lineHeight: 1.55 }
+  const secondary = { color: 'var(--dsw-alias-label-secondary, #5F665D)', fontSize: '0.875em', lineHeight: 1.55 }
   const actions = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginTop: 12 }
   const footerActions = { ...actions, justifyContent: 'flex-end' }
   const cardHeading = { fontSize: '1.05em', lineHeight: 1.45, fontWeight: 670, margin: 0 }
@@ -218,12 +221,13 @@ export function registerOnboardingChat(ctx, {
   function button(label, onClick, disabled = false, type = 'button', primary = false) {
     return jsx('button', {
       type, disabled, onClick,
+      className: primary ? 'ql-btn-primary' : 'ql-btn-ghost',
       style: {
         ...controlStyle,
         ...(primary ? {
-          background: accentStrong, borderColor: accentStrong, color: '#fff', fontWeight: 650,
-        } : { background: 'var(--dsw-alias-fill-primary, transparent)', fontWeight: 520 }),
-        cursor: disabled ? 'default' : 'pointer', opacity: disabled ? 0.6 : 1,
+          background: accentStrong, borderColor: accentStrong, color: V11.ink, fontWeight: 680,
+        } : { background: 'var(--dsw-alias-fill-primary, #FFFFFF)', color: 'var(--dsw-alias-label-primary, #1A1C1A)', fontWeight: 540 }),
+        cursor: disabled ? 'default' : 'pointer', opacity: disabled ? 0.55 : 1,
         maxWidth: '100%', overflowWrap: 'anywhere',
       },
       children: label,
@@ -338,22 +342,26 @@ export function registerOnboardingChat(ctx, {
           'aria-describedby': error ? errorId : undefined,
           style: error ? { ...inputStyle, borderColor: 'var(--dsw-alias-label-danger, #ad3939)' } : inputStyle,
         }
-        return jsx(isDate ? 'div' : 'label', {
+        const isSelect = field.type === 'select'
+        const useCustomWrap = isDate || (isSelect && Boolean(QianlaiSelect))
+        return jsx(useCustomWrap ? 'div' : 'label', {
           style: { display: 'grid', alignContent: 'start', gap: 5, minWidth: 0,
             ...(['companyName', 'taxAuthority'].includes(field.key) || field.requiredWhen ? { gridColumn: '1 / -1' } : {}) }, children: [
-            isDate ? jsx('label', { htmlFor: fieldId, children: field.label }) : field.label,
-            field.type === 'select'
-              ? jsx('select', { ...input, disabled: saving || !field.options.length, children: [
-                jsx('option', { value: '', disabled: true, children: '请选择' }),
-                ...field.options.map(({ value, label }) => jsx('option', { value, children: label }, value)),
-              ] })
+            useCustomWrap ? jsx('label', { htmlFor: fieldId, children: field.label }) : field.label,
+            isSelect
+              ? (QianlaiSelect
+                ? jsx(QianlaiSelect, { ...input, disabled: saving || !field.options.length, options: field.options, placeholder: '请选择' })
+                : jsx('select', { ...input, disabled: saving || !field.options.length, children: [
+                  jsx('option', { value: '', disabled: true, children: '请选择' }),
+                  ...field.options.map(({ value, label }) => jsx('option', { value, children: label }, value)),
+                ] }))
               : isDate
                 ? jsx(OnboardingDateInput, { ...input, type: field.type, label: field.label, establishedOn,
                   lastMonth: values.history && values.history !== 'previous' ? undefined : values.lastMonth ?? lastMonth })
                 : jsx('input', { ...input, type: field.type, maxLength: field.maxLength,
                   inputMode: ['number', 'accountTail'].includes(field.key) ? 'numeric' : undefined,
                   ...(field.requiredWhen ? { placeholder: '请按税务登记资料填写' } : {}) }),
-            error ? jsx('span', { id: errorId, role: 'alert', style: { color: 'var(--dsw-alias-label-danger, #ad3939)', fontSize: '0.875em' }, children: error }) : null,
+            error ? jsx('span', { id: errorId, role: 'alert', style: { color: V11.danger, fontSize: '0.875em' }, children: error }) : null,
           ],
         }, field.key)
       }), jsx('div', {

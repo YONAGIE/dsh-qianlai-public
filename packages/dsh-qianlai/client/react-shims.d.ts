@@ -23,6 +23,11 @@ declare module 'react/jsx-runtime' {
 }
 
 declare const __QIANLAI_AVATAR_DATA_URL__: string
+declare const __QIANLAI_WELCOME_DATA_URL__: string
+declare const __QIANLAI_EXPLAIN_DATA_URL__: string
+declare const __QIANLAI_REASSURE_DATA_URL__: string
+declare const __QIANLAI_LOGO_HORIZONTAL_URL__: string
+declare const __QIANLAI_LOGO_SYMBOL_URL__: string
 declare const __QIANLAI_TAX_REGION_CITIES__: Record<string, readonly string[]>
 declare const __QIANLAI_TAX_FIELDS__: readonly {
   readonly key: string

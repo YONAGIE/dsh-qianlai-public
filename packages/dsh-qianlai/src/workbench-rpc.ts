@@ -1,4 +1,5 @@
 import { inspectZhangjie, type OnboardingSessions } from './onboarding-rpc.js'
+import { dismissOnboardingBrief } from './onboarding-brief.js'
 import type { LoadedPack } from './pack.js'
 import { PERIOD_KEY, refuse } from './period.js'
 import { isReportKind, MAX_REPORT_BYTES } from './report-export.js'
@@ -56,6 +57,9 @@ export function registerWorkbench(
           return reply(refuse('REPORT_FILE_UNAVAILABLE', '这份报表文件暂时无法打开，请刷新后重试。'))
         }
         return reply({ accepted: true, fileName: artifact.fileName, base64: Buffer.from(artifact.content).toString('base64') })
+      }
+      if (action === 'dismiss-brief') {
+        return reply(dismissOnboardingBrief(store, now()))
       }
       if (action !== 'snapshot') {
         return reply(refuse('WORKBENCH_ACTION_INVALID', '不支持的工作台请求。'))

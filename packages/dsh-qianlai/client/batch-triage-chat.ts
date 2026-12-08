@@ -1,3 +1,5 @@
+import { V11, V11_GHOST_BUTTON, V11_PRIMARY_BUTTON, v11BadgeStyle } from './brand-v11.js'
+
 const batchTriageKind = 'moneycome-batch-triage'
 const triageReadTools = new Set(['moneycome_read_referenced_pdf', 'moneycome_read_upload'])
 const triageDecisionTools = new Set(['ask_user_question', 'moneycome_onboarding', 'moneycome_record_entry'])
@@ -141,11 +143,11 @@ export function registerBatchTriageChat(ctx, { jsx, useState, usePreset, toolRes
         autoFiled.length > 0 ? jsx('section', {
           'aria-label': '批量材料归档回执',
           style: {
-            border: '1px solid #c4eacf',
-            borderRadius: 11,
-            padding: '9px 13px',
-            background: 'color-mix(in srgb, #1f8a5b 5%, var(--dsw-alias-fill-primary, #fff))',
-            color: 'var(--dsw-alias-label-primary, #24433a)',
+            border: `1px solid ${V11.greenBorder}`,
+            borderRadius: 12,
+            padding: '10px 14px',
+            background: V11.greenTint,
+            color: V11.ink,
             fontSize: 13.5,
           },
           children: [
@@ -153,7 +155,7 @@ export function registerBatchTriageChat(ctx, { jsx, useState, usePreset, toolRes
               style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '6px 10px' },
               children: [
                 jsx('span', {
-                  style: { fontWeight: 560, color: '#1b6f4a' },
+                  style: { fontWeight: 650, color: V11.ink },
                   children: '✓ 已静默归档 ' + autoFiled.length + ' 份材料',
                 }),
                 jsx('span', {
@@ -161,10 +163,12 @@ export function registerBatchTriageChat(ctx, { jsx, useState, usePreset, toolRes
                   children: [
                     jsx('button', {
                       type: 'button',
+                      className: 'ql-btn-ghost',
                       onClick: () => setExpanded(prev => !prev),
                       style: {
-                        font: 'inherit', fontSize: 12.5, padding: '3px 8px', borderRadius: 7,
-                        border: '1px solid #c4eacf', background: '#fff', color: '#1b6f4a', cursor: 'pointer',
+                        ...V11_GHOST_BUTTON,
+                        fontSize: 12, padding: '4px 9px', borderRadius: 7,
+                        border: `1px solid ${V11.greenBorder}`, background: V11.white, color: V11.ink,
                       },
                       children: expanded ? '收起明细' : '展开 ' + autoFiled.length + ' 份',
                     }),
@@ -172,8 +176,8 @@ export function registerBatchTriageChat(ctx, { jsx, useState, usePreset, toolRes
                       type: 'button',
                       onClick: () => workbenchClient.openSubpage(sessionId, 'archive'),
                       style: {
-                        font: 'inherit', fontSize: 12.5, padding: '3px 8px', borderRadius: 7,
-                        border: '1px solid transparent', background: 'transparent', color: '#1b6f4a', cursor: 'pointer',
+                        font: 'inherit', fontSize: 12, fontWeight: 600, padding: '4px 8px', borderRadius: 7,
+                        border: '1px solid transparent', background: 'transparent', color: V11.ink, cursor: 'pointer',
                       },
                       children: '去原件夹 ›',
                     }),
@@ -182,12 +186,12 @@ export function registerBatchTriageChat(ctx, { jsx, useState, usePreset, toolRes
               ],
             }),
             expanded ? jsx('ul', {
-              style: { listStyle: 'none', margin: '9px 0 0', padding: '8px 0 0', borderTop: '1px solid #d9efe1', display: 'grid', gap: 6 },
+              style: { listStyle: 'none', margin: '10px 0 0', padding: '9px 0 0', borderTop: `1px solid ${V11.greenBorder}`, display: 'grid', gap: 6 },
               children: autoFiled.map(item => jsx('li', {
-                style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '2px 10px', fontSize: 12.5 },
+                style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '2px 10px', fontSize: 12.5, padding: '5px 8px', borderRadius: 7, background: V11.white },
                 children: [
-                  jsx('span', { style: { fontWeight: 520, overflowWrap: 'anywhere' }, children: item.fileName }),
-                  jsx('span', { style: { color: 'var(--dsw-alias-label-secondary, #5b6d64)' }, children: item.summary }),
+                  jsx('span', { style: { fontWeight: 560, color: V11.ink, overflowWrap: 'anywhere' }, children: item.fileName }),
+                  jsx('span', { className: 'ql-num', style: { color: V11.muted }, children: item.summary }),
                 ],
               }, item.key)),
             }) : null,
@@ -195,20 +199,20 @@ export function registerBatchTriageChat(ctx, { jsx, useState, usePreset, toolRes
         }) : null,
         showFocusCard ? jsx('section', {
           'aria-label': '待您处理的材料提醒',
-          style: { ...panelSectionStyle, margin: 0, borderColor: '#ebd2b4' },
+          style: { ...panelSectionStyle, margin: 0, borderColor: V11.coralBorder, background: V11.white },
           children: [
             jsx('div', {
               style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
               children: [
-                jsx('strong', { style: { fontSize: 14 }, children: focus.fileName }),
+                jsx('strong', { style: { fontSize: 14, color: V11.ink }, children: focus.fileName }),
                 jsx('span', {
-                  style: { fontSize: 12, padding: '2px 8px', borderRadius: 999, background: '#fef3c7', color: '#9e5310', fontWeight: 580 },
+                  style: v11BadgeStyle('attention'),
                   children: focus.categoryLabel + (focus.period ? ' · ' + focus.period : ''),
                 }),
               ],
             }),
             jsx('p', {
-              style: { margin: '8px 0 0', fontSize: 13.5, lineHeight: 1.55, color: 'var(--dsw-alias-label-secondary, #4d5f56)' },
+              style: { margin: '8px 0 0', fontSize: 13, lineHeight: 1.55, color: V11.body },
               children: focus.attentionReason || '这份材料需要您进一步核对或补充相关凭据。',
             }),
             jsx('div', {
@@ -216,28 +220,23 @@ export function registerBatchTriageChat(ctx, { jsx, useState, usePreset, toolRes
               children: [
                 jsx('button', {
                   type: 'button',
+                  className: 'ql-btn-ghost',
                   onClick: () => workbenchClient.openSubpage(sessionId, focusTargetSubpage),
-                  style: {
-                    font: 'inherit', fontSize: 13, padding: '6px 11px', borderRadius: 8,
-                    border: '1px solid color-mix(in srgb, currentColor 16%, transparent)',
-                    background: 'transparent', color: 'inherit', cursor: 'pointer',
-                  },
+                  style: { ...V11_GHOST_BUTTON, fontSize: 12.5, padding: '6px 11px' },
                   children: focusTargetLabel,
                 }),
                 jsx('button', {
                   type: 'button',
+                  className: 'ql-btn-primary',
                   onClick: triggerUpload,
-                  style: {
-                    font: 'inherit', fontSize: 13, fontWeight: 600, padding: '6px 13px', borderRadius: 8,
-                    border: '1px solid #1b6f4a', background: '#1b6f4a', color: '#fff', cursor: 'pointer',
-                  },
+                  style: { ...V11_PRIMARY_BUTTON, fontSize: 12.5, padding: '6px 13px' },
                   children: focus.suggestedMissing ? '补传' + focus.suggestedMissing : '重新选择原件',
                 }),
               ],
             }),
             fallbackTip ? jsx('p', {
               role: 'status',
-              style: { margin: '8px 0 0', fontSize: 12.5, color: 'var(--dsw-alias-label-secondary, #5b6d64)' },
+              style: { margin: '8px 0 0', fontSize: 12.5, color: V11.muted },
               children: '也可以直接把文件拖入聊天框，或点输入框旁的「文件」发送。',
             }) : null,
           ],

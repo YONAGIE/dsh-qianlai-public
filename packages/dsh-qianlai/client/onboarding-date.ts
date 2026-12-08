@@ -37,49 +37,53 @@ export function onboardingCalendarDays(year, month) {
   })
 }
 
-const dateAccent = 'var(--dsw-static-deepseek-600, #1b6f4a)'
-const dateMuted = 'var(--dsw-alias-label-secondary, #54665e)'
-const dateDanger = 'var(--dsw-alias-label-danger, #ad3939)'
+const dateAccent = '#1A1C1A'
+const dateMuted = 'var(--dsw-alias-label-secondary, #5F665D)'
+const dateDanger = 'var(--dsw-alias-label-danger, #C94429)'
 const datePickerStyles = [
   '.qianlai-date-picker {',
-  '  --ql-accent: var(--dsw-static-deepseek-600, #1b6f4a);',
-  '  --ql-border: color-mix(in srgb, currentColor 17%, transparent);',
+  '  --ql-green: #9AE36D;',
+  '  --ql-green-hover: #8BD85C;',
+  '  --ql-green-tint: #EEF4E7;',
+  '  --ql-ink: #1A1C1A;',
+  '  --ql-border: #DCE0D9;',
   '  position: fixed; inset: auto; margin: 0; box-sizing: border-box;',
   '  width: min(21rem, calc(100vw - 16px)); max-height: calc(100dvh - 16px); overflow: auto;',
-  '  padding: 12px; border: 1px solid var(--ql-border); border-radius: 14px;',
-  '  background: var(--dsw-alias-background-primary, Canvas); color: var(--dsw-alias-label-primary, CanvasText);',
-  '  box-shadow: 0 12px 32px #0003; font: inherit; font-size: 13px;',
+  '  padding: 13px; border: 1px solid var(--ql-border); border-radius: 14px;',
+  '  background: var(--dsw-alias-background-primary, #FFFFFF); color: var(--dsw-alias-label-primary, #1A1C1A);',
+  '  box-shadow: 0 14px 36px rgba(26, 28, 26, 0.14); font: inherit; font-size: 13px;',
   '}',
   '.qianlai-date-picker button {',
-  '  padding: 0 6px; margin: 0; border: 1px solid transparent; border-radius: 7px;',
+  '  padding: 0 6px; margin: 0; border: 1px solid transparent; border-radius: 8px;',
   '  font: inherit; background: transparent; color: inherit; min-height: 32px; cursor: pointer;',
+  '  transition: background 120ms ease, border-color 120ms ease;',
   '}',
-  '.qianlai-date-picker button:hover:not(:disabled) { background: color-mix(in srgb, var(--ql-accent) 10%, transparent); }',
-  '.qianlai-date-picker button:focus-visible { outline: 2px solid var(--ql-accent); outline-offset: -2px; }',
-  '.qianlai-date-picker button:disabled { opacity: .38; cursor: default; }',
-  '.qianlai-date-picker button[aria-current] { border-color: var(--ql-accent); }',
+  '.qianlai-date-picker button:hover:not(:disabled) { background: var(--ql-green-tint); }',
+  '.qianlai-date-picker button:focus-visible { outline: 2px solid var(--ql-ink); outline-offset: -2px; }',
+  '.qianlai-date-picker button:disabled { opacity: .34; cursor: default; }',
+  '.qianlai-date-picker button[aria-current] { border-color: var(--ql-ink); font-weight: 600; }',
   '.qianlai-date-picker button[aria-pressed="true"] {',
-  '  color: #fff; background: var(--ql-accent); font-weight: 650;',
+  '  color: var(--ql-ink); background: var(--ql-green); border-color: var(--ql-green); font-weight: 700;',
   '}',
   '.qianlai-date-picker button[aria-pressed="true"]:hover:not(:disabled) {',
-  '  background: color-mix(in srgb, var(--ql-accent) 90%, #000);',
+  '  background: var(--ql-green-hover);',
   '}',
   '.qianlai-date-picker button[aria-pressed="true"]:focus-visible {',
-  '  box-shadow: inset 0 0 0 2px currentColor; outline: 1px solid var(--ql-accent); outline-offset: 0;',
+  '  box-shadow: inset 0 0 0 2px var(--ql-ink); outline: 1px solid var(--ql-ink); outline-offset: 0;',
   '}',
   '.qianlai-date-picker .ql-date-bar { display: flex; align-items: center; justify-content: space-between; gap: 4px; }',
-  '.qianlai-date-picker .ql-date-heading { border-bottom: 1px solid var(--ql-border); padding-bottom: 6px; }',
-  '.qianlai-date-picker .ql-date-heading strong { display: flex; align-items: center; gap: 7px; }',
+  '.qianlai-date-picker .ql-date-heading { border-bottom: 1px solid var(--ql-border); padding-bottom: 8px; }',
+  '.qianlai-date-picker .ql-date-heading strong { display: flex; align-items: center; gap: 7px; font-weight: 680; }',
   '.qianlai-date-picker .ql-date-nav { margin: 8px 0 6px; }',
-  '.qianlai-date-picker .ql-date-nav button[data-step], .qianlai-date-picker .ql-date-close { min-width: 30px; font-size: 17px; }',
+  '.qianlai-date-picker .ql-date-nav button[data-step], .qianlai-date-picker .ql-date-close { min-width: 30px; font-size: 16px; }',
   '.qianlai-date-picker .ql-date-jump {',
-  '  margin: 0 2px; color: var(--ql-accent); font-weight: 650; min-height: 28px;',
+  '  margin: 0 2px; color: var(--ql-ink); font-weight: 680; min-height: 28px; padding: 0 8px;',
   '}',
   '.qianlai-date-picker .ql-date-grid { display: grid; gap: 3px; text-align: center; }',
   '.qianlai-date-picker .ql-date-grid button { min-width: 0; padding-inline: 2px; font-variant-numeric: tabular-nums; }',
-  '.qianlai-date-picker .ql-date-week { font-size: 11px; margin-bottom: 3px; }',
-  '.qianlai-date-picker .ql-date-footer { justify-content: flex-end; margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--ql-border); }',
-  '.qianlai-date-picker .ql-date-footer button { color: var(--ql-accent); }',
+  '.qianlai-date-picker .ql-date-week { font-size: 11px; color: #5F665D; margin-bottom: 4px; font-weight: 600; }',
+  '.qianlai-date-picker .ql-date-footer { justify-content: flex-end; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--ql-border); }',
+  '.qianlai-date-picker .ql-date-footer button { color: var(--ql-ink); background: var(--ql-green-tint); padding: 0 12px; font-weight: 600; }',
 ].join('\n')
 
 const dateProxy = {
@@ -275,10 +279,24 @@ export function createOnboardingDateInput({ jsx, useState, useRef, useEffect }, 
 
     const dateErrorId = id + '-date-required'
     const showMissing = missing && required && !value
-    const icon = jsx('span', { 'aria-hidden': true, style: {
-      width: 15, height: 14, flex: 'none', boxSizing: 'border-box', border: '1.5px solid currentColor',
-      borderRadius: 3, color: dateAccent, display: 'grid', alignContent: 'start',
-    }, children: jsx('span', { style: { borderTop: '1px solid currentColor', marginTop: 3 } }) })
+    const icon = jsx('svg', {
+      'aria-hidden': true,
+      width: 15,
+      height: 15,
+      viewBox: '0 0 24 24',
+      fill: 'none',
+      stroke: 'currentColor',
+      strokeWidth: 2,
+      strokeLinecap: 'round',
+      strokeLinejoin: 'round',
+      style: { flex: 'none', color: dateAccent, opacity: 0.72 },
+      children: [
+        jsx('rect', { x: 3, y: 4, width: 18, height: 18, rx: 2 }, 'r'),
+        jsx('line', { x1: 16, y1: 2, x2: 16, y2: 6 }, 'l1'),
+        jsx('line', { x1: 8, y1: 2, x2: 8, y2: 6 }, 'l2'),
+        jsx('line', { x1: 3, y1: 10, x2: 21, y2: 10 }, 'l3'),
+      ],
+    })
 
     return jsx('div', { style: { minWidth: 0, position: 'relative' }, children: [
       // Preserve native FormData and required-field validation while the button is the visible control.
