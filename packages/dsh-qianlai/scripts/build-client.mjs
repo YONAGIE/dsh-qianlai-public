@@ -27,6 +27,11 @@ export async function buildClientBundle(rootUrl = new URL('..', import.meta.url)
     return { taxFields, taxRegionCities, taxScanCities: taxScanCities() }
   })()
   const avatar = readFileSync(join(rootDir, 'assets/zhangjie/avatar.png')).toString('base64')
+  const welcome = readFileSync(join(rootDir, 'assets/zhangjie/welcome.png')).toString('base64')
+  const explain = readFileSync(join(rootDir, 'assets/zhangjie/explain.png')).toString('base64')
+  const reassure = readFileSync(join(rootDir, 'assets/zhangjie/reassure.png')).toString('base64')
+  const logoHorizontal = readFileSync(join(rootDir, 'assets/brand/qianlai-logo-horizontal.svg')).toString('base64')
+  const logoSymbol = readFileSync(join(rootDir, 'assets/brand/qianlai-logo-symbol.svg')).toString('base64')
   const result = await esbuild.build({
     entryPoints: [join(rootDir, 'client/index.ts')],
     bundle: true,
@@ -37,6 +42,11 @@ export async function buildClientBundle(rootUrl = new URL('..', import.meta.url)
     external: ['react', 'react/jsx-runtime'],
     define: {
       __QIANLAI_AVATAR_DATA_URL__: JSON.stringify(`data:image/png;base64,${avatar}`),
+      __QIANLAI_WELCOME_DATA_URL__: JSON.stringify(`data:image/png;base64,${welcome}`),
+      __QIANLAI_EXPLAIN_DATA_URL__: JSON.stringify(`data:image/png;base64,${explain}`),
+      __QIANLAI_REASSURE_DATA_URL__: JSON.stringify(`data:image/png;base64,${reassure}`),
+      __QIANLAI_LOGO_HORIZONTAL_URL__: JSON.stringify(`data:image/svg+xml;base64,${logoHorizontal}`),
+      __QIANLAI_LOGO_SYMBOL_URL__: JSON.stringify(`data:image/svg+xml;base64,${logoSymbol}`),
       __QIANLAI_TAX_REGION_CITIES__: JSON.stringify(resolved.taxRegionCities),
       __QIANLAI_TAX_FIELDS__: JSON.stringify(resolved.taxFields),
       __QIANLAI_TAX_SCAN_CITIES__: JSON.stringify(resolved.taxScanCities),

@@ -5,6 +5,7 @@
  */
 import type { OnboardingView } from '../src/company-onboarding.js'
 import type { MaterialTriage } from '../src/material-triage.js'
+import type { OnboardingBrief } from '../src/onboarding-brief.js'
 import type { FormField } from '../src/onboarding-fields.js'
 import type { ReportKind } from '../src/report-export.js'
 import type {
@@ -17,6 +18,7 @@ import type {
 export type {
   FormField,
   MaterialTriage,
+  OnboardingBrief,
   OnboardingView,
   ReportKind,
   WorkbenchAction,
@@ -50,6 +52,11 @@ export interface WorkbenchRpcDownloadRequest {
   readonly periodKey: string
 }
 
+export interface WorkbenchRpcDismissBriefRequest {
+  readonly sessionId: string
+  readonly action: 'dismiss-brief'
+}
+
 export interface BinaryDownloadPayload {
   readonly accepted: true
   readonly fileName: string
@@ -58,8 +65,8 @@ export interface BinaryDownloadPayload {
 
 export interface RpcMethodMap {
   'qianlai/workbench': {
-    request: WorkbenchRpcSnapshotRequest | WorkbenchRpcDownloadRequest
-    response: WorkbenchSnapshot | BinaryDownloadPayload | RpcRefusal
+    request: WorkbenchRpcSnapshotRequest | WorkbenchRpcDownloadRequest | WorkbenchRpcDismissBriefRequest
+    response: WorkbenchSnapshot | BinaryDownloadPayload | { readonly accepted: true; readonly dismissedAt: string } | RpcRefusal
   }
   'qianlai/company-onboarding': {
     request: Record<string, unknown>

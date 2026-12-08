@@ -7,6 +7,7 @@ import { effectiveCompanyFacts, onboardingBookStatus } from './company-onboardin
 import { currentWork, pendingPayrollPeriod, pendingTaxReview, staleFinancialReport } from './current-work.js'
 import { deadlineTaxKind, recordedFilingReceipts, registeredVatCadence, upcomingDeadlines } from './deadlines.js'
 import { bankSubjectCode, payrollAndSocialEventKinds } from './pack-meta.js'
+import { buildOnboardingBrief, type OnboardingBrief } from './onboarding-brief.js'
 import type { LoadedPack } from './pack.js'
 import { reviewPayroll } from './payroll-work.js'
 import { monthRange, PERIOD_KEY, previousPeriod, todayInChina } from './period.js'
@@ -74,6 +75,7 @@ export interface WorkbenchSnapshot {
     readonly ctaPrompt?: string
     readonly ctaSubpage?: WorkbenchSubpage
   }
+  readonly onboardingBrief?: OnboardingBrief
   readonly menu: readonly {
     readonly key: WorkbenchMenuKey
     readonly title: string
@@ -854,6 +856,8 @@ function readWorkbenchSnapshot(store: BookStore, pack: LoadedPack, now: Date, re
     { label: '社保情况', value: hasSocial ? '正常参保' : '暂未参保' },
   ]
 
+  const onboardingBrief = buildOnboardingBrief(store, pack, now)
+
   return {
     accepted: true,
     ready: true,
@@ -876,6 +880,7 @@ function readWorkbenchSnapshot(store: BookStore, pack: LoadedPack, now: Date, re
     pill,
     dock,
     hero,
+    ...(onboardingBrief ? { onboardingBrief } : {}),
     menu,
     subpages: {
       progress: { items: progressItems, hiddenNotes, exceptions },

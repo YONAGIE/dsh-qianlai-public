@@ -1,3 +1,11 @@
+import {
+  qlIcon,
+  V11,
+  V11_GHOST_BUTTON,
+  V11_PRIMARY_BUTTON,
+  v11BadgeStyle,
+  v11DotColor,
+} from './brand-v11.js'
 
 export function createWorkbenchClient({ getConnection, openSidebar, toggleSidebar, sendReply, pickFiles }) {
   const states = new Map()
@@ -6,7 +14,18 @@ export function createWorkbenchClient({ getConnection, openSidebar, toggleSideba
   function ensure(sessionId) {
     let entry = states.get(sessionId)
     if (!entry) {
-      entry = { snapshot: null, periodKey: undefined, subpage: 'home', loading: false, error: '', seq: 0, initialized: false }
+      entry = {
+        snapshot: null,
+        periodKey: undefined,
+        subpage: 'home',
+        loading: false,
+        error: '',
+        seq: 0,
+        initialized: false,
+        briefOpen: false,
+        briefMode: 'steps',
+        briefAutoShown: false,
+      }
       states.set(sessionId, entry)
     }
     return entry
@@ -59,6 +78,11 @@ export function createWorkbenchClient({ getConnection, openSidebar, toggleSideba
       if (value?.accepted === true) {
         entry.snapshot = value
         if (value.ready && value.activePeriod) entry.periodKey = value.activePeriod
+        if (value.ready && value.onboardingBrief?.autoShow && !entry.briefAutoShown) {
+          entry.briefAutoShown = true
+          entry.briefOpen = true
+          entry.briefMode = 'steps'
+        }
         entry.error = ''
       } else {
         entry.error = value?.message || ''
@@ -99,6 +123,35 @@ export function createWorkbenchClient({ getConnection, openSidebar, toggleSideba
     return toggled
   }
 
+  function openBrief(sessionId: string, mode: 'steps' | 'onepage' = 'steps') {
+    const entry = ensure(sessionId)
+    entry.briefMode = mode
+    entry.briefOpen = true
+    notify(sessionId)
+  }
+
+  async function dismissBrief(sessionId: string) {
+    const entry = ensure(sessionId)
+    entry.briefOpen = false
+    if (entry.snapshot?.onboardingBrief) {
+      entry.snapshot = {
+        ...entry.snapshot,
+        onboardingBrief: { ...entry.snapshot.onboardingBrief, autoShow: false },
+      }
+    }
+    notify(sessionId)
+    const conn = getConnection()
+    if (!sessionId || !conn?.rpc?.call) return
+    try {
+      await conn.rpc.call('/api', 'qianlai/workbench', {
+        action: 'dismiss-brief',
+        sessionId,
+      }, typeof AbortSignal?.timeout === 'function' ? AbortSignal.timeout(8_000) : undefined)
+    } catch {
+      // 关闭汇报弹层不应被偶发网络抖动阻断
+    }
+  }
+
   async function downloadReport(sessionId, { id, kind, periodKey }) {
     const conn = getConnection()
     if (!sessionId || !conn?.rpc?.call) return { accepted: false, message: '服务暂未就绪。' }
@@ -133,7 +186,18 @@ export function createWorkbenchClient({ getConnection, openSidebar, toggleSideba
     return false
   }
 
-  return { subscribe, getState, refresh, setSubpage, openSubpage, togglePanel, downloadReport, runAction }
+  return {
+    subscribe,
+    getState,
+    refresh,
+    setSubpage,
+    openSubpage,
+    togglePanel,
+    openBrief,
+    dismissBrief,
+    downloadReport,
+    runAction,
+  }
 }
 
 export function registerWorkbenchDock(ctx, { jsx, useEffect, useState, usePreset, workbenchClient }) {
@@ -152,6 +216,35 @@ export function registerWorkbenchDock(ctx, { jsx, useEffect, useState, usePreset
     return sessionId ? workbenchClient.getState(sessionId) : null
   }
 
+  function WorkbenchBriefButton({ sessionId, active }) {
+    const state = useWorkbenchState(sessionId, active)
+    const brief = state?.snapshot?.ready ? state.snapshot.onboardingBrief : null
+    if (!active || !brief) return null
+    return jsx('button', {
+      type: 'button',
+      className: 'ql-btn-ghost',
+      'data-qianlai-brief-trigger': true,
+      title: '查看张姐接账向上汇报与财税工作方案',
+      onClick: () => workbenchClient.openBrief(sessionId, 'steps'),
+      style: {
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: 6,
+        border: `1px solid ${V11.purpleBorder}`,
+        borderRadius: 9,
+        padding: '5px 10px',
+        font: 'inherit',
+        fontSize: 12.5,
+        fontWeight: 580,
+        cursor: 'pointer',
+        background: V11.purpleTint,
+        color: V11.ink,
+        whiteSpace: 'nowrap',
+      },
+      children: [qlIcon(jsx, 'brief', 14), '接账汇报'],
+    })
+  }
+
   function WorkbenchHeaderPill({ sessionId, active }) {
     const state = useWorkbenchState(sessionId, active)
     const snapshot = state?.snapshot
@@ -159,6 +252,7 @@ export function registerWorkbenchDock(ctx, { jsx, useEffect, useState, usePreset
     const attention = snapshot.pill.tone === 'attention'
     return jsx('button', {
       type: 'button',
+      className: attention ? 'ql-btn-ghost' : 'ql-btn-primary',
       'data-qianlai-workbench-pill': true,
       title: '展开或收起张姐工作台',
       onClick: () => workbenchClient.togglePanel(sessionId),
@@ -166,15 +260,16 @@ export function registerWorkbenchDock(ctx, { jsx, useEffect, useState, usePreset
         display: 'inline-flex',
         alignItems: 'center',
         gap: 6,
-        border: attention ? '1px solid #ebd2b4' : '1px solid #c4eacf',
+        border: attention ? `1px solid ${V11.coralBorder}` : `1px solid ${V11.green}`,
         borderRadius: 999,
-        padding: '4px 10px',
+        padding: '5px 11px',
         font: 'inherit',
         fontSize: 12.5,
-        fontWeight: 560,
+        fontWeight: 650,
         cursor: 'pointer',
-        background: attention ? '#fff8ef' : '#edf8f1',
-        color: attention ? '#9e5310' : '#1b6f4a',
+        background: attention ? V11.coralTint : V11.green,
+        color: V11.ink,
+        whiteSpace: 'nowrap',
       },
       children: [
         jsx('span', {
@@ -183,7 +278,7 @@ export function registerWorkbenchDock(ctx, { jsx, useEffect, useState, usePreset
             width: 7,
             height: 7,
             borderRadius: '50%',
-            background: attention ? '#d97706' : '#1f8a5b',
+            background: attention ? V11.coralDeep : V11.ink,
             flexShrink: 0,
           },
         }),
@@ -214,13 +309,11 @@ export function registerWorkbenchDock(ctx, { jsx, useEffect, useState, usePreset
         justifyContent: 'space-between',
         gap: '8px 12px',
         margin: '0 auto',
-        padding: '8px 12px',
+        padding: '9px 13px',
         borderRadius: 'var(--dsw-radius-lg, 12px)',
-        border: attention ? '1px solid #ebd2b4' : '1px solid #c4eacf',
-        background: attention
-          ? 'color-mix(in srgb, #f59e0b 7%, var(--dsw-alias-fill-primary, #fff))'
-          : 'color-mix(in srgb, #1f8a5b 5%, var(--dsw-alias-fill-primary, #fff))',
-        color: 'var(--dsw-alias-label-primary, #24433a)',
+        border: attention ? `1px solid ${V11.coralBorder}` : `1px solid ${V11.greenBorder}`,
+        background: attention ? V11.coralTint : V11.greenTint,
+        color: V11.ink,
         fontSize: 13,
       },
       children: [
@@ -229,22 +322,24 @@ export function registerWorkbenchDock(ctx, { jsx, useEffect, useState, usePreset
           children: [
             jsx('span', {
               style: {
+                ...v11BadgeStyle(attention ? 'attention' : 'done'),
+                background: V11.white,
                 flexShrink: 0,
-                padding: '2px 7px',
-                borderRadius: 999,
-                fontSize: 11.5,
-                fontWeight: 620,
-                background: attention ? '#fef3c7' : '#dcf2e4',
-                color: attention ? '#9e5310' : '#1b6f4a',
               },
-              children: dock.label,
+              children: [
+                jsx('span', {
+                  'aria-hidden': true,
+                  style: { width: 6, height: 6, borderRadius: '50%', background: v11DotColor(attention ? 'attention' : 'done') },
+                }),
+                dock.label,
+              ],
             }),
             jsx('span', {
               style: {
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
                 whiteSpace: 'nowrap',
-                color: 'var(--dsw-alias-label-primary, #24433a)',
+                color: V11.body,
               },
               title: dock.summary,
               children: dock.summary,
@@ -256,32 +351,24 @@ export function registerWorkbenchDock(ctx, { jsx, useEffect, useState, usePreset
           children: [
             dock.secondarySubpage && dock.secondaryLabel ? jsx('button', {
               type: 'button',
+              className: 'ql-btn-ghost',
               onClick: () => workbenchClient.openSubpage(sessionId, dock.secondarySubpage),
               style: {
-                font: 'inherit',
+                ...V11_GHOST_BUTTON,
+                padding: '5px 10px',
                 fontSize: 12.5,
-                padding: '4px 9px',
-                borderRadius: 8,
-                border: '1px solid color-mix(in srgb, currentColor 16%, transparent)',
-                background: 'transparent',
-                color: 'var(--dsw-alias-label-secondary, #476257)',
-                cursor: 'pointer',
+                background: V11.white,
               },
               children: dock.secondaryLabel + ' ›',
             }) : null,
             jsx('button', {
               type: 'button',
+              className: 'ql-btn-primary',
               onClick: () => workbenchClient.runAction(sessionId, dock.primaryAction),
               style: {
-                font: 'inherit',
+                ...V11_PRIMARY_BUTTON,
+                padding: '5px 13px',
                 fontSize: 12.5,
-                fontWeight: 600,
-                padding: '5px 12px',
-                borderRadius: 8,
-                border: '1px solid #1b6f4a',
-                background: '#1b6f4a',
-                color: '#fff',
-                cursor: 'pointer',
               },
               children: dock.primaryAction.label,
             }),
@@ -298,5 +385,5 @@ export function registerWorkbenchDock(ctx, { jsx, useEffect, useState, usePreset
     ),
   )
 
-  return { WorkbenchHeaderPill, useWorkbenchState }
+  return { WorkbenchHeaderPill, WorkbenchBriefButton, useWorkbenchState }
 }

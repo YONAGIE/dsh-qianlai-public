@@ -6,12 +6,24 @@ import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore }
 import { jsx } from 'react/jsx-runtime'
 
 import { registerBatchTriageChat } from './batch-triage-chat.js'
+import {
+  ensureQianlaiStyles,
+  V11,
+  V11_CARD_STYLE,
+  V11_DSH_TOKENS,
+  V11_GHOST_BUTTON,
+  V11_INPUT_STYLE,
+  V11_PRIMARY_BUTTON,
+  V11_SOFT_GREEN_BUTTON,
+} from './brand-v11.js'
 import { registerInvoiceUpload } from './invoice-chat.js'
 import { registerMaterialArchiveChat } from './material-archive-chat.js'
 import { registerMaterialRetry } from './material-chat.js'
+import { createOnboardingBriefModal } from './onboarding-brief-modal.js'
 import { onboardingFieldError, registerOnboardingChat } from './onboarding-chat.js'
 import { createOnboardingDateInput } from './onboarding-date.js'
 import { registerPayrollForm } from './payroll-work.js'
+import { createQianlaiSelect } from './qianlai-select.js'
 import { registerCompanyReportChat } from './report-chat.js'
 import type { ClientContext, ClientInjectScope, OnboardingView, WorkbenchClientState } from './rpc-contracts.js'
 import { createWorkbenchClient, registerWorkbenchDock } from './workbench-dock.js'
@@ -22,7 +34,12 @@ const TAX_REGION_CITIES = __QIANLAI_TAX_REGION_CITIES__
 const TAX_FIELDS = __QIANLAI_TAX_FIELDS__
 const TAX_SCAN_CITIES = __QIANLAI_TAX_SCAN_CITIES__
 const AVATAR = __QIANLAI_AVATAR_DATA_URL__
-const buttonStyle = { font: 'inherit', fontSize: 14, border: '1px solid #c4eacf', borderRadius: 8, padding: '7px 12px', cursor: 'pointer', background: '#edf8f1', color: '#1b6f4a' }
+const WELCOME_IMG = __QIANLAI_WELCOME_DATA_URL__
+const EXPLAIN_IMG = __QIANLAI_EXPLAIN_DATA_URL__
+const REASSURE_IMG = __QIANLAI_REASSURE_DATA_URL__
+const LOGO_HORIZONTAL = __QIANLAI_LOGO_HORIZONTAL_URL__
+const LOGO_SYMBOL = __QIANLAI_LOGO_SYMBOL_URL__
+const buttonStyle = V11_SOFT_GREEN_BUTTON
 let connection: ClientInjectScope['connection']
 let sessions: ClientInjectScope['sessions']
 
@@ -97,23 +114,72 @@ function WechatPanel({ sessionId }) {
     }
   }, [open, request, cancelPending])
   const canDisconnect = state.status === 'connected' || Boolean(state.canDisconnect)
+  const isError = state.status === 'error' || state.status === 'expired'
   return jsx('span', { children: [
-    jsx('button', { type: 'button', onClick: () => setOpen(true), style: { border: '1px solid #c4eacf', borderRadius: 8, padding: '5px 10px', color: '#1b6f4a', background: '#edf8f1', cursor: 'pointer' }, children: buttonLabels[state.status] || '连接微信' }),
+    jsx('button', {
+      type: 'button',
+      className: isError ? 'ql-btn-ghost' : 'ql-btn-soft',
+      onClick: () => setOpen(true),
+      style: {
+        border: isError ? `1px solid ${V11.coralBorder}` : `1px solid ${V11.greenBorder}`,
+        borderRadius: 9,
+        padding: '5px 10px',
+        fontSize: 12.5,
+        fontWeight: 580,
+        color: V11.ink,
+        background: isError ? V11.coralTint : V11.greenTint,
+        cursor: 'pointer',
+        whiteSpace: 'nowrap',
+      },
+      children: buttonLabels[state.status] || '连接微信',
+    }),
     // eslint-disable-next-line react-hooks/refs -- manual jsx() runtime call; dialog ref and click handler are never read during render
-    open ? jsx('dialog', { ref: dialog, 'aria-labelledby': titleId, onCancel: () => setOpen(false), style: { border: '1px solid #c4eacf', borderRadius: 16, padding: 24, width: 'min(420px, calc(100vw - 48px))', color: '#24433a', background: '#fff' }, children: [
-      jsx('h2', { id: titleId, style: { margin: '0 0 12px', fontSize: 20 }, children: '把张姐接到微信' }),
-      jsx('p', { children: '用本人微信扫码后，可以发票据、查账，并继续这台电脑上的财务事项。' }),
-      jsx('p', { role: 'status', 'aria-live': 'polite', children: labels[state.status] || state.status }),
-      state.qrDataUrl ? jsx('img', { src: state.qrDataUrl, alt: '当前微信登录二维码', style: { display: 'block', width: '100%', maxWidth: 300, margin: '0 auto' } }) : null,
-      state.message ? jsx('p', { style: { fontSize: 14, lineHeight: 1.6 }, children: state.message }) : null,
-      jsx('div', { style: { display: 'flex', gap: 12, marginTop: 16 }, children: [
-        canDisconnect
-          ? jsx('button', { type: 'button', style: buttonStyle, disabled: disconnecting, onClick: () => void disconnect(), children: disconnecting ? '正在断开…' : '断开连接' })
-          // eslint-disable-next-line react-hooks/refs -- manual jsx() runtime call; request() only runs on click
-          : jsx('button', { type: 'button', style: buttonStyle, disabled: state.status === 'loading', onClick: () => void request(state.status === 'disconnected' ? 'start' : 'refresh'), children: state.status === 'disconnected' ? '获取二维码' : '刷新二维码' }),
-        jsx('button', { type: 'button', style: { ...buttonStyle, background: '#fff', color: '#24433a' }, onClick: () => setOpen(false), children: '关闭' }),
-      ] }),
-    ] }) : null,
+    open ? jsx('dialog', {
+      ref: dialog,
+      className: 'ql-dialog',
+      'aria-labelledby': titleId,
+      onCancel: () => setOpen(false),
+      style: {
+        border: `1px solid ${V11.line}`,
+        borderRadius: 18,
+        padding: 24,
+        width: 'min(420px, calc(100vw - 40px))',
+        color: V11.ink,
+        background: V11.white,
+        boxShadow: '0 24px 56px rgba(26, 28, 26, 0.2)',
+      },
+      children: [
+        jsx('h2', { id: titleId, style: { margin: '0 0 8px', fontSize: 19, fontWeight: 700, color: V11.ink }, children: '把张姐接到微信' }),
+        jsx('p', { style: { margin: '0 0 12px', fontSize: 13.5, color: V11.body, lineHeight: 1.6 }, children: '用本人微信扫码后，可以发票据、查账，并继续这台电脑上的财务事项。' }),
+        jsx('p', {
+          role: 'status',
+          'aria-live': 'polite',
+          style: {
+            margin: '0 0 14px',
+            padding: '6px 10px',
+            borderRadius: 8,
+            background: isError ? V11.coralTint : V11.greenTint,
+            color: V11.ink,
+            fontSize: 12.5,
+            fontWeight: 600,
+          },
+          children: labels[state.status] || state.status,
+        }),
+        state.qrDataUrl ? jsx('img', {
+          src: state.qrDataUrl,
+          alt: '当前微信登录二维码',
+          style: { display: 'block', width: '100%', maxWidth: 260, margin: '0 auto 12px', padding: 10, borderRadius: 12, border: `1px solid ${V11.line}`, background: V11.white, boxSizing: 'border-box' },
+        }) : null,
+        state.message ? jsx('p', { style: { fontSize: 13, lineHeight: 1.6, color: V11.body, margin: '8px 0 0' }, children: state.message }) : null,
+        jsx('div', { style: { display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 18 }, children: [
+          jsx('button', { type: 'button', className: 'ql-btn-ghost', style: V11_GHOST_BUTTON, onClick: () => setOpen(false), children: '关闭' }),
+          canDisconnect
+            ? jsx('button', { type: 'button', className: 'ql-btn-ghost', style: { ...V11_GHOST_BUTTON, borderColor: V11.coralBorder, background: V11.coralTint, color: V11.ink, fontWeight: 620 }, disabled: disconnecting, onClick: () => void disconnect(), children: disconnecting ? '正在断开…' : '断开连接' })
+            // eslint-disable-next-line react-hooks/refs -- manual jsx() runtime call; request() only runs on click
+            : jsx('button', { type: 'button', className: 'ql-btn-primary', style: V11_PRIMARY_BUTTON, disabled: state.status === 'loading', onClick: () => void request(state.status === 'disconnected' ? 'start' : 'refresh'), children: state.status === 'disconnected' ? '获取二维码' : '刷新二维码' }),
+        ] }),
+      ],
+    }) : null,
   ] })
 }
 
@@ -134,23 +200,12 @@ const readoutGrid = {
   display: 'grid', gap: '8px 16px', margin: 0,
   gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, max(11rem, 45%)), 1fr))',
 }
-const muted = 'var(--dsw-alias-label-secondary, #616b65)'
-const readoutBorder = '1px solid color-mix(in srgb, currentColor 14%, transparent)'
-const panelAccent = 'var(--dsw-static-deepseek-600, #1b6f4a)'
-const panelSectionStyle = {
-  border: readoutBorder, borderRadius: 12, margin: '0 0 12px', padding: '14px clamp(10px, 4%, 18px)', minWidth: 0,
-  background: 'color-mix(in srgb, ' + panelAccent + ' 2%, var(--dsw-alias-fill-primary, transparent))',
-}
-const panelSectionHeading = { margin: '0 0 12px', fontSize: 14, fontWeight: 680 }
-const panelAction = {
-  background: 'var(--dsw-alias-fill-primary, transparent)', color: 'inherit', border: readoutBorder, borderRadius: 9,
-  minHeight: 36, padding: '6px 12px', font: 'inherit', fontWeight: 520, cursor: 'pointer',
-}
-const panelInput = {
-  background: 'var(--dsw-alias-fill-primary, transparent)', color: 'inherit', border: readoutBorder,
-  borderRadius: 9, width: '100%', boxSizing: 'border-box', minWidth: 0, minHeight: 38,
-  padding: '6px 10px', font: 'inherit',
-}
+const muted = 'var(--dsw-alias-label-secondary, #5F665D)'
+const readoutBorder = `1px solid ${V11.line}`
+const panelSectionStyle = V11_CARD_STYLE
+const panelSectionHeading = { margin: '0 0 12px', fontSize: 14, fontWeight: 700, color: V11.ink }
+const panelAction = { ...V11_GHOST_BUTTON, minHeight: 36 }
+const panelInput = V11_INPUT_STYLE
 const sectionLabels = {
   company: '公司资料', tax: '税务资料', bank: '银行账户', accounting: '记账准备', payroll: '工资社保',
 }
@@ -474,24 +529,25 @@ function OnboardingEditor({ sessionId, view, section }) {
     const errorId = errorPrefix + '-' + name + '-error'
     const fieldId = errorPrefix + '-' + name
     const isDate = type === 'date' || type === 'month'
+    const isList = Boolean(list)
     const props = { id: fieldId, name, value: value ?? '', 'aria-required': required || undefined,
       disabled: saving || Boolean(list && !Object.keys(list).length),
       onChange: event => set(event.target.value), onBlur: () => setReviewed(previous => ({ ...previous, [name]: true })),
       'aria-invalid': fieldError ? true : undefined, 'aria-describedby': fieldError ? errorId : undefined,
-      style: fieldError ? { ...panelInput, borderColor: 'var(--dsw-alias-label-danger, #ad3939)' } : panelInput }
-    return jsx(isDate ? 'div' : 'label', { style: { display: 'grid', alignContent: 'start', gap: 4, minWidth: 0,
+      style: fieldError ? { ...panelInput, borderColor: V11.danger } : panelInput }
+    const selectOptions = list ? Object.entries(list).map(([key, text]) => ({ value: key, label: text })) : []
+    return jsx(isDate || isList ? 'div' : 'label', { style: { display: 'grid', alignContent: 'start', gap: 4, minWidth: 0,
       ...(fullWidth ? { gridColumn: '1 / -1' } : {}) }, children: [
-      jsx(isDate && !locked ? 'label' : 'span', { htmlFor: isDate && !locked ? fieldId : undefined,
+      jsx((isDate || isList) && !locked ? 'label' : 'span', { htmlFor: (isDate || isList) && !locked ? fieldId : undefined,
         style: { color: muted, fontSize: 12 }, children: label }),
-      locked ? jsx('span', { title: '来自已核对的税务资料', style: { overflowWrap: 'anywhere' }, children: value || '待补' }) : list ? jsx('select', { ...props, children: [
-        jsx('option', { value: '', disabled: required, children: placeholder || '请选择' }),
-        ...Object.entries(list).map(([key, text]) => jsx('option', { value: key, children: text }, key)),
-      ] }) : isDate
-        ? jsx(OnboardingDateInput, { ...props, type, label, establishedOn: view.enterprise?.establishedOn,
-          lastMonth: input.history === 'previous' ? input.lastMonth : undefined })
-        : jsx('input', { ...props, type, placeholder, maxLength, autoComplete: 'off',
-          inputMode: name.endsWith('-number') ? 'numeric' : undefined }),
-      fieldError ? jsx('span', { id: errorId, role: 'alert', style: { color: 'var(--dsw-alias-label-danger, #ad3939)', fontSize: 12 }, children: fieldError }) : null,
+      locked ? jsx('span', { title: '来自已核对的税务资料', style: { overflowWrap: 'anywhere' }, children: value || '待补' }) : list
+        ? jsx(QianlaiSelect, { ...props, required, placeholder: placeholder || '请选择', options: selectOptions })
+        : isDate
+          ? jsx(OnboardingDateInput, { ...props, type, label, establishedOn: view.enterprise?.establishedOn,
+            lastMonth: input.history === 'previous' ? input.lastMonth : undefined })
+          : jsx('input', { ...props, type, placeholder, maxLength, autoComplete: 'off',
+            inputMode: name.endsWith('-number') ? 'numeric' : undefined }),
+      fieldError ? jsx('span', { id: errorId, role: 'alert', style: { color: V11.danger, fontSize: 12 }, children: fieldError }) : null,
       !locked && conflicts.has(name) ? jsx('span', { style: { color: muted, fontSize: 12, overflowWrap: 'anywhere' },
         children: '草稿当前值 · ' + (list?.[current[name]] || current[name] || '待补') }) : null,
     ] }, name)
@@ -643,26 +699,27 @@ function OnboardingEditor({ sessionId, view, section }) {
           // eslint-disable-next-line react-hooks/refs -- manual jsx() runtime call; uploadInput.current is only read inside onClick
           jsx('button', {
             type: 'button',
+            className: 'ql-btn-soft',
             disabled: saving || recognizing,
             onClick: () => uploadInput.current?.click(),
-            style: { ...panelAction, minHeight: 28, padding: '3px 9px', fontSize: 12, color: panelAccent, borderColor: '#c4eacf', background: '#edf8f1' },
+            style: { ...V11_SOFT_GREEN_BUTTON, minHeight: 28, padding: '3px 10px', fontSize: 12 },
             children: recognizing ? '识别中…' : uploadKind === 'license' ? '从执照识别' : '从税务表识别',
           }),
         ] }) : null,
       ] }),
       jsx('div', { style: { ...readoutGrid, gap: '12px 16px' }, children: fields }),
-      error ? jsx('p', { role: 'alert', style: { margin: '10px 0 0', color: 'var(--dsw-alias-label-danger, #ad3939)' }, children: error }) : null,
+      error ? jsx('p', { role: 'alert', style: { margin: '10px 0 0', color: V11.danger }, children: error }) : null,
       notice ? jsx('p', { role: 'status', style: { color: muted, margin: '10px 0 0' }, children: notice }) : null,
       changed.length ? jsx('div', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginTop: 12 }, children: [
         jsx('span', { role: 'status', style: { marginInlineEnd: 'auto', color: muted, fontSize: 12 },
           children: conflicts.size ? '资料有更新，已保留你的输入。保存前请核对。' : '有未保存的修改' }),
-        jsx('button', { type: 'button', style: panelAction, disabled: saving, onClick: () => {
+        jsx('button', { type: 'button', className: 'ql-btn-ghost', style: panelAction, disabled: saving, onClick: () => {
           setEdits({})
           setReviewed({})
           setServerIssue(null)
           setError('')
         }, children: '放弃修改' }),
-        jsx('button', { type: 'submit', style: { ...panelAction, background: 'var(--dsw-static-deepseek-600, #1b6f4a)', color: '#fff' },
+        jsx('button', { type: 'submit', className: 'ql-btn-primary', style: { ...V11_PRIMARY_BUTTON, minHeight: 36 },
           disabled: saving, children: saving ? '保存中…' : conflicts.size ? '保存我的修改' : '保存' }),
       ] }) : null,
     ],
@@ -763,13 +820,13 @@ function CompanyOnboardingReadout({ sessionId }) {
   }
   return jsx('section', { 'aria-label': '建档资料', 'data-qianlai-onboarding': true, style: {
     height: '100%', minHeight: 0, overflowY: 'auto', padding: '16px clamp(10px, 3.5%, 22px)',
-    boxSizing: 'border-box', color: 'var(--dsw-alias-label-primary, #26372f)', fontSize: 14,
+    boxSizing: 'border-box', background: V11.paper, color: 'var(--dsw-alias-label-primary, #1A1C1A)', fontSize: 14,
   }, children: [
     jsx('header', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between',
       gap: '6px 12px', padding: '0 2px 12px', marginBottom: 12, borderBottom: readoutBorder }, children: [
-      jsx('h2', { style: { margin: 0, fontSize: 18, fontWeight: 680 }, children: '建档资料' }),
-      jsx('p', { role: 'status', style: { margin: 0, color: muted, fontSize: 12, lineHeight: 1.6,
-        padding: '3px 8px', borderRadius: 8, background: 'color-mix(in srgb, ' + panelAccent + ' 7%, transparent)' },
+      jsx('h2', { style: { margin: 0, fontSize: 17, fontWeight: 700, color: V11.ink }, children: '建档资料' }),
+      jsx('p', { role: 'status', style: { margin: 0, color: V11.ink, fontSize: 12, fontWeight: 600, lineHeight: 1.5,
+        padding: '3px 10px', borderRadius: 999, border: `1px solid ${V11.greenBorder}`, background: V11.greenTint },
         children: view?.completed ? '建档完成' : view ? view.step + '/4 · ' + steps[view.step - 1] : message || '正在读取建档进度…',
       }),
     ] }),
@@ -781,9 +838,10 @@ function CompanyOnboardingReadout({ sessionId }) {
         jsx('span', { style: { marginInlineEnd: 'auto', fontSize: 12, color: muted }, children: '各组修改保存后可直接推进建档' }),
         jsx('button', {
           type: 'button',
+          className: 'ql-btn-primary',
           disabled: continuing,
           onClick: () => { void continueOnboarding() },
-          style: { ...panelAction, background: panelAccent, color: '#fff', borderColor: panelAccent },
+          style: { ...V11_PRIMARY_BUTTON, minHeight: 36 },
           children: continuing ? '推进中…' : '按最新资料继续建档 ›',
         }),
       ],
@@ -808,31 +866,15 @@ function ZhangjieTabTitle({ sessionId, useSessions }) {
   return jsx('span', { children: active ? workbenchTabLabel(wbState) : '企业建档' })
 }
 
-// 钱来配色层。DSH 的主色、气泡、选中态、焦点环都引用 deepseek 色阶，整组换成绿色即可跟着变；
-// 色阶本身不分明暗（明暗两套各取不同档），所以 light/dark 同值。
-const SCALE = {
-  50: '#edf8f1',
-  100: '#dcf2e4',
-  200: '#c4eacf',
-  300: '#9fdcb4',
-  400: '#5fcf8e',
-  450: '#2fb46e',
-  500: '#1f8a5b',
-  600: '#1b6f4a',
-  800: '#24433a',
-  900: '#1d332b',
-}
-const TOKENS = {
-  ...Object.fromEntries(Object.entries(SCALE).map(([step, value]) => [`--dsw-static-deepseek-${step}`, { light: value, dark: value }])),
-  '--dsw-specific-sidebar-fill': { light: '#f4f8f5', dark: 'var(--dsw-static-neutral-bluish-900)' },
-  '--dsw-alias-label-primary-bluish': { light: '#1b5e40', dark: 'var(--dsw-static-neutral-bluish-50)' },
-}
+// 钱来 V1.1 配色层。DSH 的主色、气泡、选中态、焦点环都引用 deepseek 色阶，统一对齐《钱来品牌视觉规范 V1.1》。
+const TOKENS = V11_DSH_TOKENS
 
 // 新会话页和会话头部可能同时挂着张姐组件，按引用计数叠一次、最后一个离开时撤掉。
 let theme: ClientInjectScope['theme']
 let holders = 0
 let release: (() => void) | undefined
 const applyLayer = () => {
+  ensureQianlaiStyles()
   if (theme && holders > 0 && !release) release = theme.overrideTokens('dsh-qianlai', TOKENS)
 }
 const dropLayer = () => {
@@ -870,15 +912,35 @@ function Avatar() {
 }
 
 let WorkbenchHeaderPill: (props: { sessionId: string; active: boolean }) => unknown = () => null
+let WorkbenchBriefButton: (props: { sessionId: string; active: boolean }) => unknown = () => null
+
+function WorkbenchBriefHost({ sessionId, active }: { sessionId: string; active: boolean }) {
+  const wbState = useWorkbenchState(sessionId, active) as (WorkbenchClientState & { briefOpen?: boolean; briefMode?: 'steps' | 'onepage' }) | null
+  const brief = wbState?.snapshot?.ready ? wbState.snapshot.onboardingBrief : null
+  if (!active || !brief || !wbState?.briefOpen) return null
+  return jsx(OnboardingBriefModal, {
+    open: true,
+    brief,
+    initialMode: wbState.briefMode || 'steps',
+    onClose: () => { void workbenchClient.dismissBrief(sessionId) },
+    onEnterWorkbench: (prompt?: string) => {
+      void workbenchClient.dismissBrief(sessionId)
+      workbenchClient.openSubpage(sessionId, 'home')
+      if (prompt) void sendOnboardingReply(sessionId, prompt)
+    },
+  })
+}
 
 function ZhangjieAvatar({ sessionId, useSessions }) {
   const active = usePreset(sessionId, useSessions) === PRESET
   useQianlaiTheme(active)
   useEffect(() => active ? watchOnboarding(sessionId) : undefined, [active, sessionId])
-  return active ? jsx('span', { style: { display: 'inline-flex', gap: 10, alignItems: 'center' }, children: [
+  return active ? jsx('span', { style: { display: 'inline-flex', gap: 8, alignItems: 'center' }, children: [
     jsx(Avatar, {}),
     jsx(WechatPanel, { sessionId }),
+    jsx(WorkbenchBriefButton, { sessionId, active }),
     jsx(WorkbenchHeaderPill, { sessionId, active }),
+    jsx(WorkbenchBriefHost, { sessionId, active }),
   ] }) : null
 }
 
@@ -997,8 +1059,23 @@ const workbenchClient = createWorkbenchClient({
   pickFiles: pickOnboardingAttachment,
 })
 
-const OnboardingDateInput = createOnboardingDateInput({ jsx, useState, useRef, useEffect },
-  typeof window.HTMLElement?.prototype.showPopover === 'function')
+const supportsPopover = typeof window.HTMLElement?.prototype.showPopover === 'function'
+const OnboardingDateInput = createOnboardingDateInput({ jsx, useState, useRef, useEffect }, supportsPopover)
+const QianlaiSelect = createQianlaiSelect({ jsx, useState, useRef, useEffect }, supportsPopover)
+const OnboardingBriefModal = createOnboardingBriefModal({
+  jsx,
+  useState,
+  useEffect,
+  useRef,
+  assets: {
+    avatar: AVATAR,
+    welcome: WELCOME_IMG,
+    explain: EXPLAIN_IMG,
+    reassure: REASSURE_IMG,
+    logoHorizontal: LOGO_HORIZONTAL,
+    logoSymbol: LOGO_SYMBOL,
+  },
+})
 
 export const inject = ['slots'] as const
 
@@ -1045,7 +1122,7 @@ export function apply(ctx: ClientContext) {
     ), 'dsh-qianlai: onboarding tab title')
   })
   const onboardingClient = {
-    jsx, useEffect, useRef, useState, usePreset, useCurrentOnboardingReply, OnboardingDateInput,
+    jsx, useEffect, useRef, useState, usePreset, useCurrentOnboardingReply, OnboardingDateInput, QianlaiSelect,
     openOnboarding, refreshOnboarding, onboardingRequest,
     sendOnboardingReply, pickOnboardingAttachment, subscribeOnboarding, previewOnboardingTax, readOnboardingFile, taxRequest,
     taxRegionCities: TAX_REGION_CITIES, taxScanCities: TAX_SCAN_CITIES,
@@ -1067,9 +1144,10 @@ export function apply(ctx: ClientContext) {
   registerMaterialRetry(ctx, { jsx, useState, usePreset, buttonStyle, panelSectionStyle })
   registerMaterialArchiveChat(ctx, { jsx, useState, useRef, usePreset, toolResultText, buttonStyle, panelSectionStyle })
   registerPayrollForm(ctx, { jsx, useId, usePreset, useState, toolResultText, panelSectionStyle, buttonStyle,
-    OnboardingDateInput, sendOnboardingReply })
+    OnboardingDateInput, QianlaiSelect, sendOnboardingReply })
   const dockApi = registerWorkbenchDock(ctx, { jsx, useEffect, useState, usePreset, workbenchClient })
   WorkbenchHeaderPill = dockApi.WorkbenchHeaderPill
+  WorkbenchBriefButton = dockApi.WorkbenchBriefButton
   useWorkbenchState = dockApi.useWorkbenchState
   const panelApi = createWorkbenchPanelComponents({ jsx, useState, workbenchClient })
   ZhangjieWorkbenchPanel = panelApi.ZhangjieWorkbenchPanel

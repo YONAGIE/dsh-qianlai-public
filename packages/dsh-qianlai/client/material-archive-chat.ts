@@ -1,3 +1,5 @@
+import { V11, V11_GHOST_BUTTON } from './brand-v11.js'
+
 const archiveChatKind = 'moneycome-material-archive'
 
 export function materialArchiveDefinition(toolResultText) {
@@ -80,25 +82,28 @@ export function registerMaterialArchiveChat(ctx, { jsx, usePreset, useState, use
         } catch { setMessage('原件暂时无法下载，请重试。') }
         finally { inFlight.current = false; setBusy(false) }
       }
-      return jsx('section', { 'aria-label': '事项材料', style: panelSectionStyle,
+      return jsx('section', { 'aria-label': '事项材料', style: { ...panelSectionStyle, maxWidth: '39rem' },
         children: [
-          jsx('strong', { children: archive.title }),
-          archive.period ? jsx('p', { children: archive.period, style: { margin: '6px 0' } }) : null,
-          jsx('ul', { style: { margin: '10px 0 0', display: 'grid', gap: 10, paddingLeft: 20 },
+          jsx('strong', { style: { fontSize: 14.5, fontWeight: 700, color: V11.ink }, children: archive.title }),
+          archive.period ? jsx('p', { className: 'ql-num', children: archive.period, style: { margin: '4px 0 8px', fontSize: 12.5, color: V11.muted } }) : null,
+          jsx('ul', { style: { listStyle: 'none', margin: '10px 0 0', display: 'grid', gap: 8, paddingLeft: 0 },
             children: archive.materials.map(material => jsx('li', {
+              style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8, padding: '8px 10px', borderRadius: 9, background: V11.paper },
               children: [
-                jsx('div', { children: [
-                  material.name,
-                  material.superseded ? ' · 已替换' : material.priorName ? ' · 当前版本' : '',
-                  material.status === 'failed' ? ' · 未能读出' : '',
+                jsx('div', { style: { display: 'grid', gap: 2, minWidth: 0 }, children: [
+                  jsx('span', { style: { fontSize: 13, fontWeight: 600, color: V11.ink, overflowWrap: 'anywhere' }, children: [
+                    material.name,
+                    material.superseded ? ' · 已替换' : material.priorName ? ' · 当前版本' : '',
+                    material.status === 'failed' ? ' · 未能读出' : '',
+                  ] }),
+                  material.priorName ? jsx('small', { style: { color: V11.muted }, children: '替换：' + material.priorName }) : null,
                 ] }),
-                material.priorName ? jsx('small', { children: '替换：' + material.priorName }) : null,
-                material.downloadable ? jsx('button', { type: 'button', disabled: busy, style: buttonStyle,
+                material.downloadable ? jsx('button', { type: 'button', className: 'ql-btn-ghost', disabled: busy, style: { ...V11_GHOST_BUTTON, ...(buttonStyle ?? {}) },
                   onClick: () => void download(material.id), children: '下载原件',
-                  'aria-label': '下载原件 ' + material.name }) : jsx('small', { children: '仅有历史读取记录' }),
+                  'aria-label': '下载原件 ' + material.name }) : jsx('small', { style: { color: V11.muted }, children: '仅有历史读取记录' }),
               ],
             }, material.id)) }),
-          message ? jsx('p', { role: 'status', children: message }) : null,
+          message ? jsx('p', { role: 'status', style: { margin: '8px 0 0', fontSize: 12.5, color: V11.danger }, children: message }) : null,
         ],
       })
     }
