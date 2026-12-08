@@ -512,7 +512,7 @@ function registerPayrollBenefitTaxTools(deps: ToolCatalogDeps): (() => void)[] {
   return [
     tool(
       'moneycome_benefits',
-      '本地核对社保/公积金（不提交不扣款不入账）：status/history 查进度，enrollment 增员核对，contribution 录单位/个人金额，paid 关联实缴日与凭据/流水，move 改属月。变更传最新 revision 经原生确认。',
+      '本地核对社保/公积金（不提交不扣款不入账）：变更前先 status 查最新 revision；history 查历史；enrollment 增员核对；contribution 录单位/个人金额；paid 关联实缴日与凭据/流水（statementLineId 可替代已读回单）；move 改属月。变更经原生确认。',
       {
         action: { type: 'string', enum: ['status', 'history', 'enrollment', 'contribution', 'paid', 'move'] },
         benefit: { type: 'string', enum: ['insurance', 'housing'] },
@@ -525,8 +525,8 @@ function registerPayrollBenefitTaxTools(deps: ToolCatalogDeps): (() => void)[] {
         reason: str('失败原因'),
         revision: { type: 'integer', description: '最新版本号，首版 0' },
         paidOn: str('实缴日 YYYY-MM-DD'),
-        statementLineId: { type: 'integer', description: '银行支出流水 ID' },
-        reference: str('凭据唯一号'),
+        statementLineId: { type: 'integer', description: '实缴对应的已导入银行支出流水行 ID（可替代已读缴费回单）' },
+        reference: str('缴费凭据唯一交易号或原始行号'),
         paidTotal: str('实缴金额（元）'),
         rows: {
           type: 'array',
@@ -652,7 +652,7 @@ function registerPayrollBenefitTaxTools(deps: ToolCatalogDeps): (() => void)[] {
     ),
     tool(
       'moneycome_payroll',
-      '本地工资核对（不发钱不入账不报税）：status 查版本，schedule-form/schedule 维护发薪日，draft 录工资表（空扣款勿填零），payment/payment-batch 关联流水或回单，payment-state 标未付，revisions/download 查导出。变更传最新 revision 原生确认。',
+      '本地工资核对（不发钱不入账不报税）：变更前先 status 查最新 revision；schedule-form/schedule 维护发薪日；draft 录工资表（未扣款项省略勿填零）；payment/payment-batch 关联已导入流水或回单（须带 statementLineId 或 materialId+reference）；payment-state 标未付；revisions/download 查导出。变更经原生确认。',
       {
         action: { type: 'string', enum: ['status', 'revisions', 'schedule-form', 'schedule', 'draft', 'payment', 'payment-batch', 'payment-state', 'download'] },
         ...periodKey,
@@ -757,7 +757,7 @@ function registerEntryAndUploadTools(deps: ToolCatalogDeps): (() => void)[] {
   return [
     tool(
       'moneycome_posting_guide',
-      '只读查会计包记账指南（省略 eventKind 列全部分类，传入查 facts/amountSources/凭据及支持态）；记账前先查。',
+      '只读查会计包记账指南（省略 eventKind 列全部分类，传入查 facts/amountSources/凭据及支持态）；记账前先查。allocation_ 开头金额按用途拆分相加等于总额，用不到的填 0.00。',
       { eventKind: str('业务种类代号，可省') },
       [],
       (a) => postingGuide(pack.payload, typeof a.eventKind === 'string' && a.eventKind ? a.eventKind : undefined),
@@ -805,7 +805,7 @@ function registerEntryAndUploadTools(deps: ToolCatalogDeps): (() => void)[] {
             required: ['direction', 'subjectCode', 'amount'],
           },
         },
-        evidenceRoles: { type: 'array', items: { type: 'string' }, description: '实有凭据角色' },
+        evidenceRoles: { type: 'array', items: { type: 'string' }, description: '老板确认手上确实有的凭据种类（如 contract/payroll_sheet/tax_certificate/receipt；发票与银行流水由专用参数自动关联，勿填此处）' },
         invoiceNumber: str('已核发票号'),
         statementLineIds: { type: 'array', items: { type: 'integer' }, description: '流水 lineId' },
         workMatterId: { type: 'integer', description: '续办待办 ID' },
@@ -859,7 +859,7 @@ function registerEntryAndUploadTools(deps: ToolCatalogDeps): (() => void)[] {
     ),
     tool(
       'moneycome_add_evidence',
-      '给未结月份已有凭证补挂凭据（contract/payroll_sheet/tax_certificate/receipt）；发票走 check_invoice，流水走 link_statement。',
+      '给未结月份已有凭证补挂缺失凭据（contract/payroll_sheet/tax_certificate/receipt）；老板确认手上已有即可补挂，不要求上传合同原件，也不替老板擅自补。发票走 check_invoice，流水走 link_statement。',
       {
         voucherNo: str('凭证号'),
         roles: { type: 'array', items: { type: 'string' }, description: '补挂凭据角色' },
