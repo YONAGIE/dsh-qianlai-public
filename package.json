@@ -18,7 +18,8 @@
     "test:packages": "node scripts/check-package-install.mjs",
     "backup:book": "node scripts/backup-book.mjs backup",
     "restore:book": "node scripts/backup-book.mjs restore",
-    "doctor:book": "node scripts/doctor-book.mjs"
+    "doctor:book": "node scripts/doctor-book.mjs",
+    "verify:release": "node scripts/verify-release.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^9.20.0",

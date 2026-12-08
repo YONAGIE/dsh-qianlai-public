@@ -58,7 +58,7 @@ pnpm test:packages
 
 ### 2. 使用有额度的测试模型
 
-按[真模型环境说明](../../README.zh.md#微信与真模型测试)在独立环境设置 `DEEPSEEK_API_KEY`、`DSH_ENTRY` 和需要时的 `ZSTD_BIN`。每次使用新的 `E2E_OUT`，先运行 `node packages/dsh-qianlai/e2e/run.mjs --list` 选择场景。示例分开运行：
+按[仓库快速开始与环境变量模板](../../README.md#quick-start)（参考根目录 [`.env.example`](../../.env.example)）在独立环境设置 `DEEPSEEK_API_KEY`、`DSH_ENTRY` 和需要时的 `ZSTD_BIN`。每次使用新的 `E2E_OUT`，先运行 `node packages/dsh-qianlai/e2e/run.mjs --list` 选择场景。示例分开运行：
 
 - 金额与附件：`node packages/dsh-qianlai/e2e/run.mjs invoice-preview-then-record statement-xlsx statement-pdf-mixed statement-injection`。无人值守的合成账本写入场景显式采用 `E2E_APPROVAL_MODE=allow`。另以 `reject` 运行 `native-approval-rejection` 验证拒绝路径。
 - 首启和旧账兼容：`node packages/dsh-qianlai/e2e/run.mjs first-greeting` 使用空账。旧演示账行为用 `sample-balance` 和 `sample-statements-and-export` 核对，脚本会在各自隔离目录明确写入合成账本。
