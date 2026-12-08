@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import { createWorkbenchPanelComponents, workbenchTabLabel } from '../client/workbench-panel.src.js'
+import { createWorkbenchPanelComponents, workbenchTabLabel } from '../client/workbench-panel.ts'
 
 const sampleSnapshot = {
   accepted: true,

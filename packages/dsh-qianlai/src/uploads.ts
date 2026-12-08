@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto'
 import { readFileSync, realpathSync, statSync } from 'node:fs'
-import { basename, extname, join, sep } from 'node:path'
+import { basename, extname, join } from 'node:path'
 import { Worker } from 'node:worker_threads'
 
 import { extractInvoiceFromXml, extractSocialProofFromText, parseOfdDocument } from './document-extractors.js'
-import { recognizeImageLocally, type LocalOcrOptions } from './local-ocr.js'
+import { localOcrDiagnosticHint, recognizeImageLocally, type LocalOcrOptions } from './local-ocr.js'
 import { refuse } from './period.js'
 
 export interface UploadOptions { page?: number; sheet?: number; startRow?: number; offset?: number }
@@ -26,6 +26,52 @@ export function materialSource(bytes: Uint8Array, ext: string, name: string): Ma
   }
 }
 
+export function isPathWithinRoot(
+  targetPath: string,
+  rootPath: string,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  const pathSep = platform === 'win32' ? '\\' : '/'
+  const normalize = (p: string) => {
+    const unified = platform === 'win32' ? p.replaceAll('/', '\\').toLowerCase() : p
+    return unified.endsWith(pathSep) ? unified : unified + pathSep
+  }
+  const normalizedTarget = platform === 'win32' ? targetPath.replaceAll('/', '\\').toLowerCase() : targetPath
+  return normalizedTarget.startsWith(normalize(rootPath))
+}
+
+const PDF_OCR_BOILERPLATE_PATTERNS = [
+  /第\s*\d+\s*页(?:\s*[/／共]\s*\d+\s*页)?/gi,
+  /Page\s*\d+(?:\s*(?:of|\/)\s*\d+)?/gi,
+  /(?:打印|导出|生成)(?:日期|时间)\s*[:：]?\s*20\d{2}[-/.年]\d{1,2}[-/.月]\d{1,2}日?(?:\s+\d{1,2}:\d{2}(?::\d{2})?)?/gi,
+  /https?:\/\/\S+/gi,
+  /(?:电子签章(?:已验真)?|仅供核对|电子归档|扫描全能王|CamScanner|内部资料|水印)/gi,
+]
+
+/**
+ * 判断 PDF 页面是否需要补跑本地离线 OCR：
+ * - 已通过确定性结构化校验（verified）则无需再跑 OCR；
+ * - 纯扫描页（< 12 字）必跑；
+ * - 剔除页眉/页脚/页码/打印时间/电子签章水印后有效正文不足 24 字，或仅有少量抬头行（<= 3 行、< 120 字）
+ *   且不含金额/长编号时，判定为「带页眉签章的混合扫描 PDF」，自动触发 OCR 防止静默漏读。
+ */
+export function shouldTriggerPdfOcr(rawText: string, structured?: unknown): boolean {
+  if (structured && typeof structured === 'object' && (structured as { verified?: unknown }).verified === true) {
+    return false
+  }
+  const trimmed = rawText.trim()
+  if (trimmed.length < 12) return true
+  let meaningful = trimmed
+  for (const pattern of PDF_OCR_BOILERPLATE_PATTERNS) {
+    meaningful = meaningful.replace(pattern, ' ')
+  }
+  const compact = meaningful.replace(/[\s\-_.:：/\\|()（）[\]【】]+/g, '')
+  if (compact.length < 24) return true
+  const nonEmptyLines = meaningful.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
+  const hasFinancialSignal = /\d+\.\d{2}/.test(meaningful) || /\d{8,}/.test(meaningful)
+  return trimmed.length < 120 && nonEmptyLines.length <= 3 && !hasFinancialSignal
+}
+
 /** Read only received attachments. Parsing never runs inside a book write transaction. */
 export async function readUpload(
   dshHome: string, path: string, options: UploadOptions = {}, signal?: AbortSignal,
@@ -40,7 +86,7 @@ export async function readUpload(
   try {
     real = realpathSync(path)
     const root = realpathSync(join(dshHome, 'attachments'))
-    if (!real.startsWith(root + sep)) return refuse('FILE_OUTSIDE_UPLOADS', '只能读老板在对话里上传的文件。')
+    if (!isPathWithinRoot(real, root)) return refuse('FILE_OUTSIDE_UPLOADS', '只能读老板在对话里上传的文件。')
     const stat = statSync(real)
     if (!stat.isFile()) return refuse('FILE_NOT_FOUND', '附件路径不是文件。')
     if (stat.size > MAX_MATERIAL_BYTES) return refuse('FILE_TOO_LARGE', '文件超过 8 MB，请按月份或页码拆分后上传。')
@@ -69,15 +115,19 @@ export async function readUpload(
       cacheDir: join(dshHome, 'qianlai-ocr'),
     })
     const structured = ocr && ocr.text.length >= 16 ? extractSocialProofFromText(ocr.text) : undefined
+    const ocrWarning = ocr?.warning ?? localOcrDiagnosticHint()
     return {
       accepted: true,
       format: ext.slice(1),
       ...(ocr && ocr.text.length >= 8 ? { text: ocr.text, ocrEngine: ocr.engine } : {}),
+      ...(ocrWarning ? { ocrWarning } : {}),
       ...(structured ? { structured } : {}),
       images: [{ type: 'image', mediaType, data: bytes.toString('base64') }],
       ...(ocr && ocr.text.length >= 8
-        ? { guidance: '已通过免费本地离线 OCR 提取图片文字（纯文本模型也可直接读取）；如支持看图请同步对照原图核对关键金额与日期。读取不会记账。' }
-        : {}),
+        ? { guidance: `${ocrWarning ? `${ocrWarning} ` : ''}已通过免费本地离线 OCR 提取图片文字（纯文本模型也可直接读取）；如支持看图请同步对照原图核对关键金额与日期。读取不会记账。` }
+        : ocrWarning
+          ? { guidance: ocrWarning }
+          : {}),
     }
   }
   return parseUpload(bytes, ext, options, signal, { cacheDir: join(dshHome, 'qianlai-ocr') })
@@ -118,7 +168,12 @@ async function parseUpload(bytes: Buffer, ext: string, options: UploadOptions, s
       (ext === '.pdf' && !bytes.subarray(0, 1024).includes(Buffer.from('%PDF-'))))
     return refuse('FILE_FORMAT_MISMATCH', '文件内容与扩展名不符。请重新导出有效的 XLS/XLSX/PDF/OFD 文件，不要只修改文件名。')
   if (ext === '.ofd') {
-    const parsed = parseOfdDocument(bytes)
+    let parsed: ReturnType<typeof parseOfdDocument>
+    try {
+      parsed = parseOfdDocument(bytes)
+    } catch {
+      return refuse('FILE_PARSE_FAILED', '这份 OFD 文件压缩结构损坏或超出安全解压限制，请重新导出后上传。')
+    }
     if (!parsed) return refuse('FILE_PARSE_FAILED', '未能从这份 OFD 文件中读取有效发票或文本内容。')
     return {
       accepted: true,
@@ -178,12 +233,12 @@ async function parseUpload(bytes: Buffer, ext: string, options: UploadOptions, s
     worker.once('error', () => finish(refuse('FILE_PARSE_FAILED', '文件无法解析或超出解析内存，请检查文件或拆分后重试。没有改动账本。')))
     worker.once('exit', () => { if (!finished) finish(refuse('FILE_PARSE_FAILED', '文件解析提前结束，没有改动账本。')) })
   })
-  // 纯扫描 PDF 页（内嵌文字层少于 12 字）自动尝试本地离线 OCR，独立写入 ocrText（保留原始 text 文字层不破坏旧契约）
+  // 纯扫描 PDF 页及带页眉/水印/电子签章的混合扫描 PDF 自动触发本地离线 OCR，独立写入 ocrText（保留原始 text 不破坏旧契约）
   if (
     ext === '.pdf' &&
     parsed.accepted &&
     typeof parsed.text === 'string' &&
-    parsed.text.trim().length < 12 &&
+    shouldTriggerPdfOcr(parsed.text, parsed.structured) &&
     parsed.images?.[0] &&
     !signal?.aborted
   ) {
@@ -192,15 +247,20 @@ async function parseUpload(bytes: Buffer, ext: string, options: UploadOptions, s
       ...ocrOptions,
       ...(signal ? { signal } : {}),
     })
+    const ocrWarning = ocr?.warning ?? localOcrDiagnosticHint()
     if (ocr && ocr.text.length >= 8) {
       const structured = parsed.structured ?? extractSocialProofFromText(ocr.text)
       return {
         ...parsed,
         ocrText: ocr.text.slice(0, 200_000),
         ocrEngine: ocr.engine,
+        ...(ocrWarning ? { ocrWarning } : {}),
         ...(structured ? { structured } : {}),
-        guidance: '检测到扫描件页面，已通过免费本地离线 OCR 提取文字（ocrText，纯文本模型也可直接读取）；请核对关键金额与日期，nextPage 非空需继续翻页。读取不会记账。',
+        guidance: `${ocrWarning ? `${ocrWarning} ` : ''}检测到扫描件或混合扫描页面，已通过免费本地离线 OCR 提取文字（ocrText，纯文本模型也可直接读取）；请核对关键金额与日期，nextPage 非空需继续翻页。读取不会记账。`,
       }
+    }
+    if (ocrWarning) {
+      return { ...parsed, ocrWarning }
     }
   }
   return parsed

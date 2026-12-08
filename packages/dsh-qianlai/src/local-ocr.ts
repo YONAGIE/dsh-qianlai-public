@@ -18,6 +18,7 @@ export interface LocalOcrResult {
   readonly engine: LocalOcrEngine
   readonly text: string
   readonly lines: readonly LocalOcrLine[]
+  readonly warning?: string
 }
 
 export interface LocalOcrOptions {
@@ -28,15 +29,32 @@ export interface LocalOcrOptions {
   readonly customRunner?: (bytes: Uint8Array, mediaType: string, signal?: AbortSignal) => Promise<LocalOcrResult | null>
 }
 
+interface PaddleOcrServiceInstance {
+  initialize?: () => Promise<void>
+  recognize: (buf: Buffer) => Promise<{ text?: string; lines?: { text?: string }[] } | string>
+}
+
 const MIN_IMAGE_BYTES = 512
 const DEFAULT_TIMEOUT_MS = 10_000
+const WINDOWS_COLD_TIMEOUT_MS = 16_000
 const MACOS_COLD_TOTAL_TIMEOUT_MS = 22_000
 const MACOS_MIN_RUN_BUDGET_MS = 4_000
 let rapidCliMissing = false
 let tesseractCliMissing = false
 let macOsSwiftcMissing = false
 let macOsBinaryWarmed = false
+let windowsWinRtWarmed = false
+let windowsMissingZhLangPack = false
 const macOsCompileInflight = new Map<string, Promise<string | null>>()
+const paddleInstances = new Map<string, Promise<PaddleOcrServiceInstance | null>>()
+
+export const WINDOWS_MISSING_ZH_OCR_HINT =
+  '检测到当前 Windows 未安装简体中文系统 OCR 语言包，中文离线识别精度受限；可在「设置 → 时间和语言 → 语言」添加中文（简体）语言包，或使用支持看图的对话模型直接识别。'
+
+/** 返回当前运行环境已观测到的本地 OCR 诊断提示（例如 Windows 缺少简体中文语言包）。 */
+export function localOcrDiagnosticHint(): string | undefined {
+  return windowsMissingZhLangPack ? WINDOWS_MISSING_ZH_OCR_HINT : undefined
+}
 
 function isEnoent(error: unknown): boolean {
   return Boolean(error && typeof error === 'object' && 'code' in error && (error as { code?: unknown }).code === 'ENOENT')
@@ -117,8 +135,30 @@ async function withTempImage<T>(
   }
 }
 
+async function getOrCreatePaddleOcr(cacheDir: string): Promise<PaddleOcrServiceInstance | null> {
+  const existing = paddleInstances.get(cacheDir)
+  if (existing) return existing
+  const task = (async (): Promise<PaddleOcrServiceInstance | null> => {
+    try {
+      const req = createRequire(join(cacheDir, 'package.json'))
+      const mod = req('ppu-paddle-ocr') as {
+        PaddleOcrService?: new () => PaddleOcrServiceInstance
+      }
+      if (typeof mod.PaddleOcrService !== 'function') return null
+      const svc = new mod.PaddleOcrService()
+      if (typeof svc.initialize === 'function') await svc.initialize()
+      return svc
+    } catch {
+      paddleInstances.delete(cacheDir)
+      return null
+    }
+  })()
+  paddleInstances.set(cacheDir, task)
+  return task
+}
+
 /**
- * 优先级 1：本地隔离缓存的开源 PaddleOCR PP-OCRv4 ONNX（`ppu-paddle-ocr` + `onnxruntime-node`），
+ * 优先级 1：本地隔离缓存的开源 PaddleOCR PP-OCRv4 ONNX（`ppu-paddle-ocr` + `onnxruntime-node`，按 cacheDir 复用已初始化实例），
  * 或宿主已安装的 `rapidocr_onnxruntime` CLI。未安装时零报错快速跳过。
  */
 async function tryRapidOcr(
@@ -130,16 +170,8 @@ async function tryRapidOcr(
 ): Promise<LocalOcrResult | null> {
   if (cacheDir && existsSync(join(cacheDir, 'node_modules', 'ppu-paddle-ocr', 'package.json'))) {
     try {
-      const req = createRequire(join(cacheDir, 'package.json'))
-      const mod = req('ppu-paddle-ocr') as {
-        PaddleOcrService?: new () => {
-          initialize?: () => Promise<void>
-          recognize: (buf: Buffer) => Promise<{ text?: string; lines?: { text?: string }[] } | string>
-        }
-      }
-      if (typeof mod.PaddleOcrService === 'function') {
-        const svc = new mod.PaddleOcrService()
-        if (typeof svc.initialize === 'function') await svc.initialize()
+      const svc = await getOrCreatePaddleOcr(cacheDir)
+      if (svc) {
         const out = await svc.recognize(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength))
         const rawText = typeof out === 'string'
           ? out
@@ -158,7 +190,8 @@ async function tryRapidOcr(
         }
       }
     } catch {
-      // Fall through to OS native OCR
+      // 实例异常时清除缓存以便后续自愈，并回退至系统原生 OCR
+      paddleInstances.delete(cacheDir)
     }
   }
 
@@ -198,15 +231,16 @@ $null = [Windows.Graphics.Imaging.BitmapDecoder, Windows.Graphics.Imaging, Conte
 $null = [Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType=WindowsRuntime]
 $null = [Windows.Globalization.Language, Windows.Globalization, ContentType=WindowsRuntime]
 $engine = $null
+$hasZh = $false
 foreach ($tag in @('zh-Hans-CN', 'zh-Hans', 'zh-CN')) {
   $lang = [Windows.Globalization.Language]::new($tag)
   if ([Windows.Media.Ocr.OcrEngine]::IsLanguageSupported($lang)) {
     $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage($lang)
-    if ($engine) { break }
+    if ($engine) { $hasZh = $true; break }
   }
 }
 if (-not $engine) { $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages() }
-if (-not $engine) { exit 2 }
+if (-not $engine) { Write-Output '{"missingZh":true,"lines":[]}'; exit 0 }
 $file = AwaitOp ([Windows.Storage.StorageFile]::GetFileFromPathAsync($ImgPath)) ([Windows.Storage.StorageFile])
 $stream = AwaitOp ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
 try {
@@ -222,11 +256,16 @@ try {
       y = if ($first) { [Math]::Round($first.BoundingRect.Y, 1) } else { 0 }
     }
   }
-  ConvertTo-Json -InputObject $lines -Depth 3 -Compress
+  ConvertTo-Json -InputObject ([PSCustomObject]@{ missingZh = (-not $hasZh); lines = $lines }) -Depth 4 -Compress
 } finally {
   $stream.Dispose()
 }
 `
+
+const WINDOWS_WINRT_SCRIPT_HASH = createHash('sha256')
+  .update(WINDOWS_WINRT_OCR_SCRIPT)
+  .digest('hex')
+  .slice(0, 16)
 
 const MACOS_VISION_OCR_SCRIPT = `
 import Foundation
@@ -418,14 +457,24 @@ async function ensureMacOsVisionBinary(
 export function parseNativeOcrJson(rawStdout: string): LocalOcrLine[] {
   const trimmed = rawStdout.trim()
   if (!trimmed) return []
-  const parsed = JSON.parse(trimmed) as { text?: unknown; x?: unknown; y?: unknown } | { text?: unknown; x?: unknown; y?: unknown }[]
-  const arr = Array.isArray(parsed) ? parsed : [parsed]
-  return arr
-    .map(item => ({
-      text: normalizeOcrText(String(item?.text ?? '')),
-      ...(typeof item?.x === 'number' && Number.isFinite(item.x) ? { x: item.x } : {}),
-      ...(typeof item?.y === 'number' && Number.isFinite(item.y) ? { y: item.y } : {}),
-    }))
+  const parsed = JSON.parse(trimmed) as
+    | { text?: unknown; x?: unknown; y?: unknown }
+    | { text?: unknown; x?: unknown; y?: unknown }[]
+    | { missingZh?: unknown; lines?: unknown }
+  const rawItems = parsed && !Array.isArray(parsed) && typeof parsed === 'object' && 'lines' in parsed
+    ? (Array.isArray(parsed.lines) ? parsed.lines : [])
+    : Array.isArray(parsed)
+      ? parsed
+      : [parsed]
+  return rawItems
+    .map(item => {
+      const rec = item as { text?: unknown; x?: unknown; y?: unknown }
+      return {
+        text: normalizeOcrText(String(rec?.text ?? '')),
+        ...(typeof rec?.x === 'number' && Number.isFinite(rec.x) ? { x: rec.x } : {}),
+        ...(typeof rec?.y === 'number' && Number.isFinite(rec.y) ? { y: rec.y } : {}),
+      }
+    })
     .filter(line => line.text.length > 0)
 }
 
@@ -434,18 +483,46 @@ interface NativeOcrAttempt {
   readonly result: LocalOcrResult | null
 }
 
-async function tryWindowsNativeOcr(bytes: Uint8Array, mediaType: string, timeoutMs: number, signal?: AbortSignal): Promise<NativeOcrAttempt> {
+let cachedWindowsScriptPath: string | null = null
+
+async function ensureWindowsWinRtScript(): Promise<string> {
+  if (cachedWindowsScriptPath && existsSync(cachedWindowsScriptPath)) return cachedWindowsScriptPath
+  const target = join(tmpdir(), `qianlai-winrt-ocr-${WINDOWS_WINRT_SCRIPT_HASH}.ps1`)
+  if (!existsSync(target)) {
+    await writeFile(target, WINDOWS_WINRT_OCR_SCRIPT, 'utf8')
+  }
+  cachedWindowsScriptPath = target
+  return target
+}
+
+async function tryWindowsNativeOcr(
+  bytes: Uint8Array,
+  mediaType: string,
+  explicitTimeoutMs: number | undefined,
+  signal?: AbortSignal,
+): Promise<NativeOcrAttempt> {
   if (process.platform !== 'win32') return { ran: false, result: null }
+  const budgetMs = explicitTimeoutMs ?? (windowsWinRtWarmed ? DEFAULT_TIMEOUT_MS : WINDOWS_COLD_TIMEOUT_MS)
   try {
-    return await withTempImage(bytes, mediaType, async (dir, imagePath) => {
-      const scriptPath = join(dir, 'ocr.ps1')
-      await writeFile(scriptPath, WINDOWS_WINRT_OCR_SCRIPT, 'utf8')
+    const scriptPath = await ensureWindowsWinRtScript()
+    return await withTempImage(bytes, mediaType, async (_dir, imagePath) => {
       const stdout = await execFileAsync(
         'powershell.exe',
         ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', scriptPath, '-ImgPath', imagePath],
-        timeoutMs,
+        budgetMs,
         signal,
       )
+      windowsWinRtWarmed = true
+      let missingZh = false
+      try {
+        const envelope = JSON.parse(stdout.trim()) as { missingZh?: unknown }
+        if (envelope && typeof envelope === 'object' && !Array.isArray(envelope) && envelope.missingZh === true) {
+          missingZh = true
+          windowsMissingZhLangPack = true
+        }
+      } catch {
+        // Fallback to raw line array parsing
+      }
       const lines = parseNativeOcrJson(stdout)
       if (!lines.length) return { ran: true, result: null }
       return {
@@ -454,6 +531,7 @@ async function tryWindowsNativeOcr(bytes: Uint8Array, mediaType: string, timeout
           engine: 'windows-winrt-ocr',
           text: lines.map(l => l.text).join('\n'),
           lines,
+          ...(missingZh ? { warning: WINDOWS_MISSING_ZH_OCR_HINT } : {}),
         },
       }
     })
@@ -551,7 +629,7 @@ export async function recognizeImageLocally(
   if (rapid) return rapid
 
   if (process.platform === 'win32') {
-    const win = await tryWindowsNativeOcr(bytes, mediaType, timeoutMs, options.signal)
+    const win = await tryWindowsNativeOcr(bytes, mediaType, options.timeoutMs, options.signal)
     if (win.result) return win.result
     if (win.ran) return null
   } else if (process.platform === 'darwin') {

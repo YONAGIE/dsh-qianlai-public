@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 /**
  * WAL-safe SQLite ledger backup & restore utility for dsh-qianlai (钱来张姐).
  *

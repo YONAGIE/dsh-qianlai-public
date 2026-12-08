@@ -13,12 +13,19 @@ import {
   type LedgerPosting,
 } from '@moneycome/fintax-core'
 
+import { bankSubjectCode } from './pack-meta.js'
 import type { LoadedPack } from './pack.js'
 import { isCalendarDate, PERIOD_KEY, refuse, todayInChina, type Refusal } from './period.js'
 import { verifyPersonalAdvanceRepayment } from './personal-advances.js'
+import { verifyReferencedBalance } from './referenced-balances.js'
 import type { BookStore, InvoiceRecord, StatementLine } from './store.js'
 
 const EVENT_KIND = 'event.kind'
+
+/** 受控手工调整凭证业务类型（不走常规规则表，须校验会计包科目目录、严格借贷平衡、业务理由与审批确认）。 */
+export const MANUAL_ADJUSTMENT_KIND = 'manual.adjustment'
+const ADJUSTMENT_REASON_KEY = 'adjustment.reason'
+const ADJUSTMENT_BANK_CONFIRMED_KEY = 'adjustment.bank_confirmed'
 
 // 按企业在业务中的身份验票；没有明确购销方向的往来、结算等业务不在这里推断。
 const invoiceDirection: Readonly<Record<string, 'input' | 'output' | undefined>> = {
@@ -39,15 +46,8 @@ function kindName(pack: AccountingPackPayload, eventKind: string): string | unde
   )
 }
 
-/** 需要逐笔核实历史来源的规则，不能只靠本次输入的事实推分录。 */
-function unsupportedRuleReason(rule: ReturnType<typeof matchRule>): string | undefined {
-  if (isSkipRule(rule)) return undefined
-  if (rule.referencedBalance) return POSTING_MESSAGES.LEDGER_REFERENCED_BALANCE_REQUIRED
-  return undefined
-}
-
 /**
- * 记账说明：不带 `eventKind` 时列出会计包认得的全部业务种类；带上时列出这类业务要说清哪几件事、
+ * 记账说明：不带 `eventKind` 时列出会计包认得的全部业务种类（含受控手工调整凭证）；带上时列出这类业务要说清哪几件事、
  * 每件事可选哪些值、要给哪些金额、要哪些凭据。全部从会计包的规则表推出来，不另写一份。
  */
 export function postingGuide(pack: AccountingPackPayload, eventKind?: string) {
@@ -57,7 +57,28 @@ export function postingGuide(pack: AccountingPackPayload, eventKind?: string) {
     const kinds = [...new Set(rules.map(kindOf).filter((k): k is string => k !== undefined))]
     return {
       accepted: true as const,
-      eventKinds: kinds.map((k) => ({ eventKind: k, name: kindName(pack, k) ?? null })),
+      eventKinds: [
+        ...kinds.map((k) => ({ eventKind: k, name: kindName(pack, k) ?? null })),
+        { eventKind: MANUAL_ADJUSTMENT_KIND, name: '受控手工调整凭证（兜底重分类/差额调整）' },
+      ],
+    }
+  }
+  if (eventKind === MANUAL_ADJUSTMENT_KIND) {
+    return {
+      accepted: true as const,
+      eventKind: MANUAL_ADJUSTMENT_KIND,
+      name: '受控手工调整凭证（兜底重分类/差额调整）',
+      facts: {
+        [ADJUSTMENT_REASON_KEY]: ['必填：不少于 6 个字的调整理由与依据'],
+        [ADJUSTMENT_BANK_CONFIRMED_KEY]: ['仅当分录涉及银行存款且无对账单流水行时填 yes'],
+      },
+      amountSources: [],
+      evidenceRoles: ['receipt'],
+      variants: [{
+        when: {},
+        amountSources: [],
+        treatment: '通过 adjustmentLegs 显式指定借贷分录（所有科目须在会计包科目目录内、严格借贷平衡），须经原生确认/审批卡片留痕。',
+      }],
     }
   }
   const matched = rules.filter((r) => kindOf(r) === eventKind)
@@ -82,14 +103,30 @@ export function postingGuide(pack: AccountingPackPayload, eventKind?: string) {
           note: `需逐笔核实原垫付凭证号（或已确认期初余额 opening:${rule.settlesPostedEvent.liabilitySubjectCode}）、垫付人、已读取的原件材料编号或文件名，且累计还款不能超过剩余未偿余额。`,
         }
       : undefined
-    const unsupported = unsupportedRuleReason(rule)
+    const referenced = !isSkipRule(rule) && rule.referencedBalance
+      ? {
+          requiredFacts: [rule.referencedBalance.sourceEventFactKey],
+          openingSourceEvent: `opening:${rule.referencedBalance.subjectCode}`,
+          subjectCode: rule.referencedBalance.subjectCode,
+          ...(rule.referencedBalance.schedule
+            ? {
+                scheduleFacts: [
+                  rule.referencedBalance.schedule.startPeriodFactKey,
+                  rule.referencedBalance.schedule.monthCountFactKey,
+                  ...(rule.referencedBalance.schedule.residualAmountFactKey ? [rule.referencedBalance.schedule.residualAmountFactKey] : []),
+                ],
+              }
+            : {}),
+          note: `需在 facts.${rule.referencedBalance.sourceEventFactKey} 指定原事项凭证号（或已确认期初余额 opening:${rule.referencedBalance.subjectCode}），累计核销/计提不得超过剩余余额，排期类同月不得重复计提。`,
+        }
+      : undefined
     return {
       when,
       amountSources: [...new Set(legs.map((l) => l.amountSource))],
       ...(recognition ? { periodFactKey: recognition } : {}),
       ...(settles ? { settlesAdvance: settles } : {}),
+      ...(referenced ? { referencedBalance: referenced } : {}),
       ...('treatment' in rule && rule.treatment ? { treatment: rule.treatment } : {}),
-      ...(unsupported ? { supported: false, reason: unsupported } : {}),
     }
   })
   return {
@@ -103,12 +140,20 @@ export function postingGuide(pack: AccountingPackPayload, eventKind?: string) {
   }
 }
 
+export interface AdjustmentLegInput {
+  readonly direction: 'debit' | 'credit'
+  readonly subjectCode: string
+  readonly amount: string
+}
+
 export interface RecordEntryInput {
   readonly date: string
   readonly summary: string
   readonly eventKind: string
   readonly facts: Readonly<Record<string, string>>
   readonly amounts: Readonly<Record<string, string>>
+  /** 仅 `eventKind === 'manual.adjustment'` 时使用：显式借贷分录。 */
+  readonly adjustmentLegs?: readonly AdjustmentLegInput[]
   /** 老板说手上有的凭据种类，如 contract、payroll_sheet。发票和流水由下面两项自动算进来。 */
   readonly evidenceRoles?: readonly string[]
   readonly invoiceNumber?: string
@@ -139,8 +184,73 @@ const legView = (legs: readonly { direction: 'debit' | 'credit'; subjectCode: st
     .filter((l) => l.amount !== '0.00')
     .map((l) => ({ side: l.direction === 'debit' ? '借' as const : '贷' as const, subjectCode: l.subjectCode, subjectName: l.subjectName, amount: l.amount }))
 
+function buildManualAdjustmentPosting(
+  pack: LoadedPack,
+  eventId: string,
+  input: RecordEntryInput,
+): { readonly accepted: true; readonly posting: LedgerPosting; readonly treatment: string; readonly requiredRoles: readonly string[] } | Refusal {
+  const reason = (input.facts[ADJUSTMENT_REASON_KEY] ?? '').trim()
+  if (reason.length < 6 || reason.length > 300) {
+    return refuse('ADJUSTMENT_REASON_REQUIRED', '受控手工调整凭证须在 facts["adjustment.reason"] 写清 6–300 字调整理由与依据。')
+  }
+  const rawLegs = input.adjustmentLegs
+  if (!Array.isArray(rawLegs) || rawLegs.length < 2 || rawLegs.length > 20) {
+    return refuse('ADJUSTMENT_LEGS_INVALID', '受控手工调整凭证须提供 2–20 条显式借贷分录（adjustmentLegs）。')
+  }
+  const subjects = new Map(pack.payload.catalogs[0]!.subjects.map((s) => [s.subjectCode, s.subjectName]))
+  const bankSubject = bankSubjectCode(pack.payload)
+  let debitCents = 0n
+  let creditCents = 0n
+  let touchesBank = false
+  const legs: LedgerPosting['legs'][number][] = []
+
+  for (const leg of rawLegs) {
+    if (leg.direction !== 'debit' && leg.direction !== 'credit') {
+      return refuse('ADJUSTMENT_LEG_INVALID', `分录方向只能是 debit 或 credit，收到的是 ${String(leg.direction)}。`)
+    }
+    const subjectName = subjects.get(leg.subjectCode)
+    if (!subjectName) {
+      return refuse('SUBJECT_UNKNOWN', `会计包科目目录中不存在科目 ${leg.subjectCode}，受控调整凭证拒绝自造科目。`)
+    }
+    const cents = parseAmountToCents(leg.amount)
+    if (cents === undefined || cents <= 0n) {
+      return refuse('LEDGER_AMOUNT_INVALID', `分录 ${leg.subjectCode} 金额无效：${leg.amount}，应为大于 0 的元（最多两位小数）。`)
+    }
+    if (bankSubject && leg.subjectCode === bankSubject) touchesBank = true
+    if (leg.direction === 'debit') debitCents += cents
+    else creditCents += cents
+    legs.push({ direction: leg.direction, subjectCode: leg.subjectCode, subjectName, amount: formatCents(cents), amountSource: 'manual_adjustment' })
+  }
+
+  if (debitCents <= 0n || debitCents !== creditCents) {
+    return refuse('ADJUSTMENT_UNBALANCED', `受控手工调整凭证借贷不平：借方合计 ${formatCents(debitCents)} 元，贷方合计 ${formatCents(creditCents)} 元。`, {
+      debitTotal: formatCents(debitCents),
+      creditTotal: formatCents(creditCents),
+    })
+  }
+  if (touchesBank && !(input.statementLineIds?.length) && input.facts[ADJUSTMENT_BANK_CONFIRMED_KEY] !== 'yes') {
+    return refuse(
+      'ADJUSTMENT_BANK_GUARD',
+      '调整凭证涉及银行存款科目时，须关联银行流水（statementLineIds）或在 facts["adjustment.bank_confirmed"] 明确确认 yes。',
+    )
+  }
+
+  const posting: LedgerPosting = {
+    eventId,
+    ruleId: MANUAL_ADJUSTMENT_KIND,
+    packRef: pack.packRef,
+    legs,
+  }
+  return {
+    accepted: true,
+    posting,
+    treatment: '受控手工调整凭证（已校验科目与借贷平衡，建议会计复核）',
+    requiredRoles: [],
+  }
+}
+
 /**
- * 记一笔账。业务事实交给会计包的规则推分录，插件不自己判科目。
+ * 记一笔账。业务事实交给会计包的规则推分录，插件不自己判科目；受控手工调整凭证（`manual.adjustment`）仅接受包内合法科目与严格借贷平衡分录。
  *
  * 落账前依次挡：样本账、日期、已结账的月份、包里没有的记法、发票没核过或已记过或金额和票面不符、
  * 流水已记过或不在这个月或金额对不上。
@@ -170,26 +280,59 @@ export function recordEntry(store: BookStore, pack: LoadedPack, input: RecordEnt
     return refuse('FACT_RESERVED', 'correction.* 是系统更正关系，不能作为普通业务事实填写。请使用冲销工具或 correctsVoucherNo。', { facts: reserved })
 
   const facts: Record<string, string> = { ...input.facts, [EVENT_KIND]: input.eventKind }
-  const event = { eventId: `entry-${randomUUID()}`, facts, amounts: input.amounts, periodKey }
-  let rule: ReturnType<typeof matchRule>
+  const eventId = `entry-${randomUUID()}`
+  const event = { eventId, facts, amounts: input.amounts, periodKey }
+  let rule: ReturnType<typeof matchRule> | undefined
   let posting: LedgerPosting
+  let manualMeta: { readonly treatment: string; readonly requiredRoles: readonly string[] } | undefined
   let verifiedAdvance: Extract<ReturnType<typeof verifyPersonalAdvanceRepayment>, { accepted: true }> | undefined
-  try {
-    rule = matchRule(pack.payload, event)
-    const unsupported = unsupportedRuleReason(rule)
-    if (unsupported) return refuse('NOT_SUPPORTED', unsupported, { ruleId: rule.ruleId })
-    if (!isSkipRule(rule) && rule.settlesPostedEvent) {
-      const check = verifyPersonalAdvanceRepayment(store, pack.payload, rule.settlesPostedEvent, input, periodKey, historicalPeriod)
-      if (!check.accepted) return check
-      verifiedAdvance = check
-      facts[rule.settlesPostedEvent.sourceEventFactKey] = check.source.sourceEvent
-      facts[rule.settlesPostedEvent.creditorFactKey] = check.creditor
-      facts[rule.settlesPostedEvent.sourceEvidenceFactKey] = check.materialName
+  let verifiedReference: Extract<ReturnType<typeof verifyReferencedBalance>, { accepted: true }> | undefined
+
+  if (input.eventKind === MANUAL_ADJUSTMENT_KIND) {
+    const manual = buildManualAdjustmentPosting(pack, eventId, input)
+    if (!manual.accepted) return manual
+    posting = manual.posting
+    manualMeta = { treatment: manual.treatment, requiredRoles: manual.requiredRoles }
+  } else {
+    try {
+      rule = matchRule(pack.payload, event)
+      let referencedBalancePayload: {
+        readonly sourceEventId: string
+        readonly subjectCode: string
+        readonly sourceDirection: 'debit' | 'credit'
+        readonly availableAmount: string
+        readonly scheduledAmount?: string
+      } | undefined
+      if (!isSkipRule(rule) && rule.referencedBalance) {
+        const refCheck = verifyReferencedBalance(store, pack.payload, rule.referencedBalance, rule.ruleId, input, periodKey, historicalPeriod)
+        if (!refCheck.accepted) return refCheck
+        verifiedReference = refCheck
+        facts[rule.referencedBalance.sourceEventFactKey] = refCheck.source.sourceEvent
+        referencedBalancePayload = {
+          sourceEventId: refCheck.source.sourceEvent,
+          subjectCode: rule.referencedBalance.subjectCode,
+          sourceDirection: rule.referencedBalance.sourceDirection,
+          availableAmount: formatCents(refCheck.source.remainingCents),
+          ...(refCheck.scheduledCents !== undefined ? { scheduledAmount: formatCents(refCheck.scheduledCents) } : {}),
+        }
+      }
+      if (!isSkipRule(rule) && rule.settlesPostedEvent) {
+        const check = verifyPersonalAdvanceRepayment(store, pack.payload, rule.settlesPostedEvent, input, periodKey, historicalPeriod)
+        if (!check.accepted) return check
+        verifiedAdvance = check
+        facts[rule.settlesPostedEvent.sourceEventFactKey] = check.source.sourceEvent
+        facts[rule.settlesPostedEvent.creditorFactKey] = check.creditor
+        facts[rule.settlesPostedEvent.sourceEvidenceFactKey] = check.materialName
+      }
+      posting = postParsedEvent(
+        pack.payload,
+        pack.packRef,
+        referencedBalancePayload ? { ...event, referencedBalance: referencedBalancePayload } : event,
+      )
+    } catch (error) {
+      if (!(error instanceof LedgerPostingError)) throw error
+      return refuse(error.code, POSTING_MESSAGES[error.code] ?? error.message, error.details)
     }
-    posting = postParsedEvent(pack.payload, pack.packRef, event)
-  } catch (error) {
-    if (!(error instanceof LedgerPostingError)) throw error
-    return refuse(error.code, POSTING_MESSAGES[error.code] ?? error.message, error.details)
   }
 
   const legs = legView(posting.legs)
@@ -257,14 +400,17 @@ export function recordEntry(store: BookStore, pack: LoadedPack, input: RecordEnt
     evidence.add('settlement')
   }
 
-  const ruleRoles = 'evidenceRoles' in rule ? (rule.evidenceRoles as readonly string[] | undefined) : undefined
-  const requiredRoles =
-    ruleRoles ?? pack.payload.evidenceRequirements.find((e) => e.eventKind === input.eventKind)?.requiredRoles ?? []
+  const ruleRoles = rule && 'evidenceRoles' in rule ? (rule.evidenceRoles as readonly string[] | undefined) : undefined
+  const requiredRoles = manualMeta
+    ? manualMeta.requiredRoles
+    : (ruleRoles ?? pack.payload.evidenceRequirements.find((e) => e.eventKind === input.eventKind)?.requiredRoles ?? [])
+  const treatmentText = manualMeta?.treatment ?? (rule && 'treatment' in rule && rule.treatment ? rule.treatment : undefined)
+  const followUpTitle = rule && 'requiresTask' in rule && rule.requiresTask ? rule.requiresTask.title : undefined
   const view = {
     periodKey,
     legs,
-    ...('treatment' in rule && rule.treatment ? { treatment: rule.treatment } : {}),
-    ...('requiresTask' in rule && rule.requiresTask ? { followUp: rule.requiresTask.title } : {}),
+    ...(treatmentText ? { treatment: treatmentText } : {}),
+    ...(followUpTitle ? { followUp: followUpTitle } : {}),
     ...(verifiedAdvance
       ? {
           personalAdvance: {
@@ -273,6 +419,16 @@ export function recordEntry(store: BookStore, pack: LoadedPack, input: RecordEnt
             materialId: verifiedAdvance.materialId,
             remainingBefore: formatCents(verifiedAdvance.source.remainingCents),
             remainingAfter: formatCents(verifiedAdvance.remainingAfterCents),
+          },
+        }
+      : {}),
+    ...(verifiedReference
+      ? {
+          referencedBalance: {
+            sourceEvent: verifiedReference.source.sourceEvent,
+            subjectCode: verifiedReference.source.subjectCode,
+            remainingBefore: formatCents(verifiedReference.source.remainingCents),
+            remainingAfter: formatCents(verifiedReference.remainingAfterCents),
           },
         }
       : {}),

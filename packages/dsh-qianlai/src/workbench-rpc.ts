@@ -51,7 +51,7 @@ export function registerWorkbench(
           typeof periodKey !== 'string' || !PERIOD_KEY.test(periodKey)) {
           return reply(refuse('REPORT_REQUEST_INVALID', '请选择有效的报表版本下载。'))
         }
-        const artifact = store.reportArtifact(id)
+        const artifact = store.readTransaction(() => store.reportArtifact(id))
         if (!artifact || artifact.kind !== kind || artifact.periodKey !== periodKey || artifact.content.byteLength > MAX_REPORT_BYTES) {
           return reply(refuse('REPORT_FILE_UNAVAILABLE', '这份报表文件暂时无法打开，请刷新后重试。'))
         }

@@ -234,7 +234,7 @@ describe('季度申报准备单', () => {
 })
 
 describe('复核包', () => {
-  it('固定资产和预付月末事项须交会计复核，工资仍提示正常办理', () => {
+  it('未计提的折旧、预付摊销与工资月末事项均纳入结账拦截并导出至复核清单', () => {
     const store = januaryBook()
     const dir = mkdtempSync(join(tmpdir(), 'qianlai-month-end-'))
     try {
@@ -243,15 +243,14 @@ describe('复核包', () => {
       const check = closingCheck(store, pack, '2026-01', NOW)
       if (!('checks' in check)) throw Error('缺少结账检查')
       const items = check.checks.flatMap(c => c.blockers).filter(b => 'itemId' in b)
-      for (const itemId of ['closing.depreciation', 'closing.prepaid_amortization']) {
-        expect(items).toContainEqual(expect.objectContaining({ itemId, requiresManualReview: true, message: expect.stringContaining('会计') }))
+      for (const itemId of ['closing.depreciation', 'closing.prepaid_amortization', 'closing.payroll_accrual']) {
+        expect(items).toContainEqual({ kind: 'closing_item_pending', itemId, itemName: expect.any(String) })
       }
-      expect(items).toContainEqual({ kind: 'closing_item_pending', itemId: 'closing.payroll_accrual', itemName: expect.any(String) })
       const result = exportReviewPack(store, pack, '2026-01', dir, NOW)
       if (!result.accepted) throw Error(result.message)
       const tasks = readFileSync(join(result.dir, '7-还没处理完的事.csv'), 'utf8')
-      expect(tasks).toMatch(/折旧[^\r\n]*会计/)
-      expect(tasks).toMatch(/摊销[^\r\n]*会计/)
+      expect(tasks).toMatch(/折旧/)
+      expect(tasks).toMatch(/摊销/)
       expect(closePeriod(store, pack, '2026-01', NOW)).toMatchObject({ code: 'CLOSING_BLOCKED' })
       expect(store.vouchers({ periodKey: '2026-01' })).toEqual(before)
     } finally {

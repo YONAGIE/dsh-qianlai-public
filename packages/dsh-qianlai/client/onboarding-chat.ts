@@ -1,6 +1,9 @@
-/* global AbortController, AbortSignal, FormData, setInterval, clearInterval */
 
-export function onboardingFieldError(key, value, { savedNumber = false, lastMonth } = {}) {
+export function onboardingFieldError(
+  key: string,
+  value: unknown,
+  { savedNumber = false, lastMonth }: { savedNumber?: boolean; lastMonth?: string } = {},
+) {
   const input = String(value ?? '').trim()
   if (key === 'accountTail' && !/^\d{4}$/.test(input)) return '请输入四位数字，开头的 0 也要保留。'
   if (key === 'number' && (!savedNumber || input) && !/^\d{4,34}$/.test(input.replace(/[ -]/g, '')))
@@ -23,7 +26,7 @@ export function onboardingFieldError(key, value, { savedNumber = false, lastMont
 }
 
 export function registerOnboardingChat(ctx, {
-  jsx, useEffect, useRef, useState, usePreset, useCurrentOnboardingReply, OnboardingDateInput = 'input',
+  jsx, useEffect, useRef, useState, usePreset, useCurrentOnboardingReply, OnboardingDateInput = 'input' as unknown,
   openOnboarding, refreshOnboarding, onboardingRequest, sendOnboardingReply, pickOnboardingAttachment, subscribeOnboarding,
   readOnboardingFile, taxRequest, previewOnboardingTax, taxRegionCities = {},
 }) {
@@ -419,16 +422,20 @@ export function registerOnboardingChat(ctx, {
       }
     }
 
+    const requestRef = useRef(request)
+    useEffect(() => {
+      requestRef.current = request
+    })
     useEffect(() => {
       const current = { stopped: false, pending: false, serial: 0 }
       attempt.current = current
-      void request('initial', current)
+      void requestRef.current('initial', current)
       return () => { current.stopped = true }
     }, [sessionId, card.id])
     const phase = flow?.phase
     useEffect(() => {
       if (!['opening', 'waiting', 'reading', 'submitting'].includes(phase)) return
-      const timer = setInterval(() => void request('status'), 1400)
+      const timer = setInterval(() => void requestRef.current('status'), 1400)
       return () => clearInterval(timer)
     }, [sessionId, card.id, phase])
 
@@ -492,12 +499,16 @@ export function registerOnboardingChat(ctx, {
       setStatus(result)
       if (result.view) refreshOnboarding(sessionId, result.view)
     }
+    const applyStatusRef = useRef(applyStatus)
+    useEffect(() => {
+      applyStatusRef.current = applyStatus
+    })
     useEffect(() => {
       let active = true
       const version = statusVersion.current
       void onboardingRequest(sessionId, 'card-status', { cardId }).then(result => {
         if (!active || version !== statusVersion.current) return
-        applyStatus(result)
+        applyStatusRef.current(result)
       }, error => {
         if (active && version === statusVersion.current) setError(shownError(error, '建档卡片暂时无法加载。'))
       })
@@ -513,7 +524,7 @@ export function registerOnboardingChat(ctx, {
       })
     }, [sessionId, draftId, projectedCard.kind])
 
-    async function openDraft(options) {
+    async function openDraft(options?: { mode?: string; view?: unknown }) {
       try {
         if (await openOnboarding(sessionId, options) === false)
           setError('暂时无法打开建档表单，请重试。')
@@ -539,7 +550,7 @@ export function registerOnboardingChat(ctx, {
       }
     }
 
-    async function finishCard(result, input = {}) {
+    async function finishCard(result, input: Record<string, unknown> = {}) {
       applyStatus(result)
       if (result.incomplete && result.card) {
         setValues({})
@@ -594,11 +605,12 @@ export function registerOnboardingChat(ctx, {
         const result = await onboardingRequest(sessionId, 'submit-card', payload)
         await finishCard(result, payload)
       } catch (error) {
+        const err = error as { code?: string; details?: { field?: string } } | undefined
         const message = shownError(error, '建档资料暂时无法保存，请重试。')
-        if (Object.hasOwn(input.values ?? {}, error?.details?.field))
-          setServerIssue({ field: error.details.field, message })
+        if (err?.details?.field && Object.hasOwn(input.values ?? {}, err.details.field))
+          setServerIssue({ field: err.details.field, message })
         else setError(message)
-        if (['DRAFT_STALE', 'CARD_UNAVAILABLE', 'ONBOARDING_CHANGED'].includes(error?.code))
+        if (['DRAFT_STALE', 'CARD_UNAVAILABLE', 'ONBOARDING_CHANGED'].includes(err?.code ?? ''))
           setStatusAttempt(attempt => attempt + 1)
       } finally {
         submitting.current = false
@@ -629,8 +641,9 @@ export function registerOnboardingChat(ctx, {
         setRecognition({ phase: 'ready', name })
       } catch (error) {
         if (version !== statusVersion.current) return
-        const stale = ['DRAFT_STALE', 'CARD_UNAVAILABLE', 'ONBOARDING_CHANGED'].includes(error?.code)
-        const retryFile = stale || ['DOCUMENT_INVALID', 'DOCUMENT_TYPE'].includes(error?.code) ? undefined : file
+        const errCode = (error as { code?: string } | undefined)?.code ?? ''
+        const stale = ['DRAFT_STALE', 'CARD_UNAVAILABLE', 'ONBOARDING_CHANGED'].includes(errCode)
+        const retryFile = stale || ['DOCUMENT_INVALID', 'DOCUMENT_TYPE'].includes(errCode) ? undefined : file
         setRecognition({ phase: 'error', name, retryFile,
           message: shownError(error, '这份资料暂时无法识别，可以重试或继续填写。') })
         if (stale) setStatusAttempt(attempt => attempt + 1)
@@ -655,8 +668,8 @@ export function registerOnboardingChat(ctx, {
     function pasteDocument(event) {
       const transfer = event.clipboardData
       if (!transfer || event.target?.closest?.('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return
-      const files = transfer.files?.length ? transfer.files : Array.from(transfer.items ?? [])
-        .filter(item => item.kind === 'file').map(item => item.getAsFile()).filter(Boolean)
+      const files = transfer.files?.length ? transfer.files : (Array.from(transfer.items ?? []) as Array<{ kind?: string; getAsFile?: () => File | null }>)
+        .filter(item => item.kind === 'file').map(item => item.getAsFile?.()).filter(Boolean)
       if (!files.length) return
       event.preventDefault()
       event.stopPropagation()
@@ -769,8 +782,9 @@ export function registerOnboardingChat(ctx, {
       const manualValues = { ...prefilled, ...values }
       const documentValues = { ...defaults, ...documentPreview, ...manualValues }
       const fields = bankCard ? bankFields.map(field => {
-        if (field.key !== 'currency' || field.options.some(option => option.value === documentValues.currency)) return field
-        return { ...field, options: [...field.options, { value: documentValues.currency, label: documentValues.currency }] }
+        const opts = field.options ?? []
+        if (field.key !== 'currency' || opts.some(option => option.value === documentValues.currency)) return field
+        return { ...field, options: [...opts, { value: documentValues.currency, label: documentValues.currency }] }
       }) : card.fields
       const complete = !bankCard && fields.every(field => (field.requiredWhen && documentValues[field.requiredWhen] !== '其他') ||
         documentValues[field.key]?.trim())

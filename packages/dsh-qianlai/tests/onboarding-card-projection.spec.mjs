@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { registerOnboardingChat } from '../client/onboarding-chat.src.js'
+import { registerOnboardingChat } from '../client/onboarding-chat.ts'
 
 function definition() {
   let contribution

@@ -241,5 +241,56 @@ describe('C-4 currentWork 优先级与 qianlai/workbench 统一聚合', () => {
     const cw = currentWork(store, pack, NOW)
     expect(cw.nextAction).toMatchObject({ kind: 'payroll', period: '2026-11' })
     expect(JSON.stringify(cw)).not.toMatch(/合成保密员工|5970|secret-emp/)
+
+    // 切到 2026-12 时，底部工资核对按钮仍指向实际待核对的 2026-11 而非串月到 2026-12
+    const decWb = readWorkbench(store, pack, NOW, '2026-12')
+    expect(decWb.activePeriod).toBe('2026-12')
+    expect(decWb.dock.kind).toBe('payroll')
+    expect(decWb.dock.primaryAction.prompt).toBe('核对 2026-11 工资发放')
+    expect(decWb.dock.summary).toContain('2026-11')
+  })
+
+  it('P0 回归：224101/224103/224104 不误判个人垫付，且同月多税种历史报税回执按税种+所属期去重', () => {
+    const store = onboarded({ startMonth: '2026-10', history: 'previous', lastMonth: '2026-09' })
+    setOpeningBalances(store, pack, [], NOW)
+    // 记一笔贷方 224103（暂估未到票费用，且无 1002 银行存款分录），不含 224102 个人垫付
+    expect(recordEntry(store, pack, {
+      date: '2026-11-28',
+      summary: '暂估物业水电费',
+      eventKind: 'utility',
+      facts: { 'settlement.method': 'unsettled' },
+      amounts: { contract: '1200.00' },
+      evidenceRoles: ['contract'],
+    }, NOW)).toMatchObject({ accepted: true })
+    // 再记一笔贷方含 224101（代扣社保）和 224104（代扣公积金）的工资发放凭证
+    expect(recordEntry(store, pack, {
+      date: '2026-11-28',
+      summary: '发放本月工资含代扣社保公积金',
+      eventKind: 'payroll',
+      facts: { 'settlement.method': 'bank' },
+      amounts: {
+        payroll_gross: '10000.00',
+        payroll_net: '8000.00',
+        payroll_personal_social: '1000.00',
+        payroll_personal_tax: '500.00',
+        housing_fund_personal: '500.00',
+      },
+    }, NOW)).toMatchObject({ accepted: true })
+
+    // 2026-10 同月归档增值税与个税两份不同税种的历史报税回执
+    store.recordWork('local-work:tax', { action: 'attach', kind: 'vat', periodKey: '2026-10', evidenceKind: 'filing-receipt' }, {
+      evidence: { name: '10月增值税申报回执.pdf', date: '2026-11-10', amount: '0.00' },
+    }, NOW)
+    store.recordWork('local-work:tax', { action: 'attach', kind: 'payroll-withholding', periodKey: '2026-10', evidenceKind: 'filing-receipt' }, {
+      evidence: { name: '10月个税扣缴回执.pdf', date: '2026-11-11', amount: '150.00' },
+    }, NOW)
+
+    const wb = readWorkbench(store, pack, NOW, '2026-11')
+    expect(wb.subpages.funds.personalAdvanceNote).toBeUndefined()
+    expect(wb.subpages.funds.personalAdvances).toBeUndefined()
+
+    const octTaxes = wb.subpages.reports.taxItems.filter(item => item.period === '2026-10')
+    expect(octTaxes).toHaveLength(2)
+    expect(octTaxes.map(t => t.title)).toEqual(expect.arrayContaining(['增值税及附加', '工资个人所得税']))
   })
 })

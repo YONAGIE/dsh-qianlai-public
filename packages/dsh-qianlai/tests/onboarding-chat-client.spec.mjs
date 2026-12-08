@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import { registerOnboardingChat } from '../client/onboarding-chat.src.js'
+import { registerOnboardingChat } from '../client/onboarding-chat.ts'
 import { onboardingFields, taxFields } from '../src/onboarding-fields.js'
 
 const sessionId = 'synthetic-zhangjie'
@@ -51,7 +51,7 @@ function client(onboardingRequest, preset = 'moneycome-zhangjie', extras = {}) {
     useEffect(effect, deps) {
       const slot = index++
       const original = hooks[slot]
-      if (original?.deps.every((value, i) => value === deps[i])) return
+      if (deps && original?.deps?.length === deps.length && original.deps.every((value, i) => value === deps[i])) return
       const slots = hooks
       effects.push(() => {
         original?.cleanup?.()

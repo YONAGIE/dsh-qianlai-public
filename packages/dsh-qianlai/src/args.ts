@@ -10,6 +10,8 @@
 interface Schema {
   readonly type?: string
   readonly enum?: readonly unknown[]
+  readonly minimum?: number
+  readonly maximum?: number
   readonly properties?: Readonly<Record<string, Schema>>
   readonly required?: readonly string[]
   readonly additionalProperties?: Schema | boolean
@@ -42,7 +44,24 @@ function normalizeValue(schema: Schema, value: unknown, path: string, problems: 
       if (typeof value !== 'boolean') problems.push(`${at(path)} 应为 true 或 false`)
       return value
     case 'integer':
-      if (!Number.isSafeInteger(value)) problems.push(`${at(path)} 应为整数`)
+      if (!Number.isSafeInteger(value)) {
+        problems.push(`${at(path)} 应为整数`)
+      } else {
+        if (schema.minimum !== undefined && (value as number) < schema.minimum)
+          problems.push(`${at(path)} 不能小于 ${schema.minimum}`)
+        if (schema.maximum !== undefined && (value as number) > schema.maximum)
+          problems.push(`${at(path)} 不能大于 ${schema.maximum}`)
+      }
+      return value
+    case 'number':
+      if (typeof value !== 'number' || !Number.isFinite(value)) {
+        problems.push(`${at(path)} 应为数字`)
+      } else {
+        if (schema.minimum !== undefined && value < schema.minimum)
+          problems.push(`${at(path)} 不能小于 ${schema.minimum}`)
+        if (schema.maximum !== undefined && value > schema.maximum)
+          problems.push(`${at(path)} 不能大于 ${schema.maximum}`)
+      }
       return value
     case 'array':
       if (!Array.isArray(value)) {

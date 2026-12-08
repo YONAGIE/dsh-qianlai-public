@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { onboardingCalendarDays, onboardingDateBounds } from '../client/onboarding-date.src.js'
+import { onboardingCalendarDays, onboardingDateBounds } from '../client/onboarding-date.ts'
 
 describe('建档日历', () => {
   it('按周一开头并保留真实闰日，跨世纪也按公历计算', () => {

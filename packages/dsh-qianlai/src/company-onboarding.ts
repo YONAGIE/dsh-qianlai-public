@@ -202,8 +202,11 @@ function isBlockedStatus(value: string) {
   return blockedStatuses.some(status => status === value.trim())
 }
 
+/** 会计包已内置商贸/硬件采购销售与结转成本规则（purchase_goods / sale_hardware / closing.cogs_hardware），仅拦截确无规则支撑的复杂经营形态。 */
+const unsupportedBusinesses = new Set<Business>(['production', 'cross-border', 'multiple-entities'])
+
 function unsupportedEnterpriseFields(data: Enterprise) {
-  const business = data.business.filter(value => value !== 'none').map(value => businessLabels[value])
+  const business = data.business.filter(value => unsupportedBusinesses.has(value)).map(value => businessLabels[value])
   return [
     ...(isBlockedStatus(data.taxStatus) ? [{ key: 'taxStatus' as const, reason: `纳税人状态为${data.taxStatus}` }] : []),
     ...(data.taxpayerIdentity === 'general' ? [{ key: 'taxpayerIdentity' as const, reason: '增值税一般纳税人' }] : []),
@@ -332,7 +335,7 @@ function validateEnterprise(data: Enterprise | undefined, today: string): Refusa
     `当前版本暂不能承接${unsupported.map(({ reason }) => reason).join('、')}的企业。请核对这一步的资料。`, { step: 1 })
   const missingTax = missingTaxFields({ ...data })
   if (missingTax.length) return refuse('TAX_DETAILS_REQUIRED', '请补齐' + missingTax.map(field => field.label).join('、') + '。', { step: 1 })
-  if (!data.business.includes('none')) return refuse('BUSINESS_REQUIRED', '请确认企业目前实际开展的业务。')
+  if (!data.business.length) return refuse('BUSINESS_REQUIRED', '请确认企业目前实际开展的业务。')
   if (!data.bankStatus) return refuse('BANK_STATUS_REQUIRED', '请确认银行账户情况，资料未齐可以选待补。')
   if (data.bankStatus === 'provided' && (!data.accounts.length || data.accounts.some(account => !account.holder || !account.number || !account.bank || !account.currency)))
     return refuse('BANK_ACCOUNT_REQUIRED', '请补齐账户户名、账号、开户行和币种，资料未齐可以选待补。')
@@ -494,7 +497,9 @@ export function effectiveCompanyFacts(store: BookStore): Record<string, string> 
   } else if (payroll?.payroll === 'scheduled') {
     derived['entity.has_payroll'] = 'yes'
   }
-  if (enterprise.business.includes('none')) {
+  if (enterprise.business.includes('goods')) {
+    derived['entity.sells_goods'] = 'yes'
+  } else if (enterprise.business.includes('none')) {
     derived['entity.sells_goods'] = 'no'
   }
   return { ...derived, ...explicit }
@@ -595,6 +600,18 @@ export class CompanyOnboarding {
   }
 
   status(): OnboardingView {
+    // 已有最新结构草稿时走非阻塞只读快照，避免 UI 轮询抢占写锁；仅首次初始化或旧草稿迁移时才升级为写事务。
+    const existing = this.store.readTransaction(() => {
+      const saved = this.store.companyOnboarding()
+      if (!saved) return undefined
+      if (saved.enterprise && !Object.hasOwn(saved.enterprise, 'incomeMethod')) return undefined
+      const enterprise = saved.enterprise
+      if (enterprise?.business.includes('none') && enterprise.business.some(value => value !== 'none')) {
+        enterprise.business = enterprise.business.filter(value => value !== 'none')
+      }
+      return this.view(saved)
+    })
+    if (existing) return existing
     return this.store.transaction(() => this.view(this.record()))
   }
 

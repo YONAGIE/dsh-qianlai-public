@@ -157,6 +157,30 @@ describe('插件入口', () => {
       accepted: true, items: expect.arrayContaining([expect.objectContaining({ dueDate: expect.any(String) })]),
     })
   })
+
+  it('moneycome_book_status 向 Agent 暴露个人垫付台账且仍不主动附带 dueSoon', async () => {
+    const bookPath = location()
+    const previous = new BookStore(bookPath)
+    try {
+      expect(openBook(previous, { companyName: '合成垫付企业', accountingStartMonth: '2026-11' }))
+        .toMatchObject({ accepted: true })
+      previous.setOpeningBalances([
+        { subjectCode: '1002', subjectName: '银行存款', netDebitCents: 200000n },
+        { subjectCode: '224102', subjectName: '其他应付款—个人垫付', netDebitCents: -200000n },
+      ], NOW)
+    } finally { previous.close() }
+    const { call } = activate(bookPath)
+    const status = await call('moneycome_book_status')
+    expect(status).toMatchObject({
+      accepted: true,
+      personalAdvances: {
+        totalRemaining: '2000.00',
+        openingSourceEvent: 'opening:224102',
+        unpaid: [expect.objectContaining({ sourceEvent: 'opening:224102', remaining: '2000.00' })],
+      },
+    })
+    expect(status).not.toHaveProperty('dueSoon')
+  })
 })
 
 describe('界面那一行', () => {

@@ -41,10 +41,44 @@ describe('工具参数枚举', () => {
       expect(run).not.toHaveBeenCalled()
       expect(await tools.get('moneycome_wechat')!.execute({ action: 'status' })).toMatchObject({ accepted: true, status: 'disconnected' })
       expect(run).toHaveBeenCalledTimes(1)
+      expect(tools.get('moneycome_read_upload')).toBeDefined()
     } finally {
       dispose(); off()
       if (original === undefined) delete process.env.DSH_HOME
       else process.env.DSH_HOME = original
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+
+  it('强制校验 schema.minimum 与 schema.maximum，且 moneycome_read_upload 描述包含 XML/OFD', async () => {
+    const minSchema = {
+      type: 'object',
+      properties: {
+        matterId: { type: 'integer', minimum: 1 },
+        version: { type: 'integer', minimum: 1, maximum: 99 },
+      },
+      required: ['matterId'],
+    }
+    expect(checkArgs(minSchema, { matterId: 0 }).problems).toEqual([expect.stringContaining('不能小于 1')])
+    expect(checkArgs(minSchema, { matterId: -3 }).problems).toEqual([expect.stringContaining('不能小于 1')])
+    expect(checkArgs(minSchema, { matterId: 1, version: 100 }).problems).toEqual([expect.stringContaining('不能大于 99')])
+    expect(checkArgs(minSchema, { matterId: 1, version: 2 }).problems).toEqual([])
+
+    const home = mkdtempSync(join(tmpdir(), 'qianlai-min-'))
+    const registered: { name: string; description: string; execute(args: Record<string, unknown>): Promise<unknown> }[] = []
+    let dispose = () => {}
+    try {
+      apply(
+        { effect: fn => { dispose = fn() }, tools: { register: tool => { registered.push(tool as never); return () => {} } } },
+        { bookPath: join(home, 'book.sqlite') },
+      )
+      const uploadTool = registered.find(t => t.name === 'moneycome_read_upload')
+      expect(uploadTool?.description).toContain('XML')
+      expect(uploadTool?.description).toContain('OFD')
+      const archiveTool = registered.find(t => t.name === 'moneycome_material_archive')
+      expect(await archiveTool!.execute({ matterId: 0 })).toMatchObject({ accepted: false, code: 'ARGUMENT_INVALID' })
+    } finally {
+      dispose()
       rmSync(home, { recursive: true, force: true })
     }
   })

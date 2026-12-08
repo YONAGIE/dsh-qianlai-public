@@ -157,38 +157,42 @@ function classifyDocument(text: string, fileName: string): TriageCategory {
   const head = flattened.slice(0, 600)
 
   // 1. 个人垫付费用确认单（优先于发票，因为第 2 页或正文常引用所附数电票号码）
-  if (/个人垫付费用(?:报销)?确认单|股东个人垫付费用/.test(head)) return 'personal_advance'
+  if (/个人垫付费用(?:报销)?确认单|股东个人垫付费用|(?:个人垫付|员工垫付|股东垫付).{0,20}(?:报销单|确认单|明细)/.test(head)) return 'personal_advance'
   // 2. 税务登记及税（费）种认定信息表
   if (/税务登记及税[（(]费[）)]种认定信息表|纳税人税务登记|税[（(]费[）)]种认定/.test(head)) return 'tax_registration'
   // 3. 已申报税务回执（优先于待申报税表）
-  if (/(?:申报回执|季报回执|月报回执|已申报成功|电子受理专用章)/.test(flattened)) return 'tax_receipt'
+  if (/(?:申报回执|季报回执|月报回执|已申报成功|电子受理专用章|税收完税证明|电子缴款凭证)/.test(flattened)) return 'tax_receipt'
   // 4. 待申报税表/核对表
-  if (/(?:申报数据核对表|待申报税表|待最终提交申报)/.test(flattened)) return 'tax_form'
-  // 5. 期初科目余额表
-  if (/科目余额表/.test(head)) return 'opening_balance_sheet'
+  if (/(?:申报数据核对表|待申报税表|待最终提交申报|增值税及附加税费申报表|扣缴个人所得税报告表)/.test(flattened)) return 'tax_form'
+  // 5. 期初科目余额表（兼容金蝶/用友/好会计/柠檬云常见标题）
+  if (/(?:科目余额表|发生额及余额表|总账科目余额表|试算平衡表)/.test(head)) return 'opening_balance_sheet'
   // 6. 数电/增值税发票（优先级高于银行对账单，防止备注栏的收款账号导致误判！）
   if (/(?:数电电子发票|电子发票[（(]普通发票[）)]|电子发票[（(]增值税专用发票[）)]|发票联[（(]电子归档[）)]|发票号码[:：]?\d{8,20})/.test(head)
     || (/购买方信息/.test(flattened) && /销售方信息/.test(flattened) && /价税合计/.test(flattened))) {
     return 'invoice'
   }
-  // 7. 银行对账单（整月对账单，含对账起止日期和期初期末余额）
-  if (/(?:对公账户电子对账单|银行对账单|对账起止日期)/.test(head) && /期初余额/.test(flattened) && /期末余额/.test(flattened)) {
+  // 7. 银行对账单 / 交易明细（兼容工农中建招等真实网银 PDF，不再要求必须同时打印「期初余额」与「期末余额」）
+  const hasBankTableMarkers = /(?:交易日期|记账日期|入账日期|交易时间)/.test(flattened)
+    && /(?:借方|贷方|支出|收入|交易金额|发生额)/.test(flattened)
+    && /余额/.test(flattened)
+  if ((/(?:对公账户电子对账单|银行对账单|对账起止日期|历史交易明细|活期交易明细|账户交易明细|对公活期明细|交易明细清单|银行流水|账务明细)/.test(head) && (hasBankTableMarkers || (/期初余额|上期余额|起始余额/.test(flattened) && /期末余额|当前余额/.test(flattened))))
+    || (extractBank(normalized) && hasBankTableMarkers && !/(?:电子回单专用章|回单编号[:：]|客户入账电子回单)/.test(head))) {
     return 'bank_statement'
   }
-  // 8. 员工工资发放表 / 工资更正及补发凭证（可能内嵌批量代发回单，优先归为工资资料）
-  if (/(?:员工工资发放表|员工工资更正|工资绩效补发|工资所属月份|应发工资.*实发工资)/.test(flattened)) {
+  // 8. 员工工资发放表 / 薪酬汇总 / 代发工资明细（可能内嵌批量代发回单，优先归为工资资料）
+  if (/(?:员工工资发放表|员工工资更正|工资绩效补发|工资所属月份|应发工资.*实发工资|薪酬汇总表|工资明细表|代发工资明细)/.test(flattened)) {
     return 'payroll'
   }
-  // 9. 社保缴费证明 / 参保人员名册 / 参保增员申报表
-  if (/(?:社会保险费缴费证明|参保人员名册|参保人员增加申报表|社会保险信息系统|单位社保编号)/.test(flattened)) {
+  // 9. 社保缴费证明 / 参保人员名册 / 公积金汇缴
+  if (/(?:社会保险费缴费证明|社会保险费.*完税证明|社保缴费清单|参保人员名册|参保人员增加申报表|社会保险信息系统|单位社保编号|住房公积金汇缴)/.test(flattened)) {
     return 'social_insurance'
   }
   // 10. 经营票据及往来还款汇总表
   if (/(?:经营票据及往来还款汇总表|补账期间收支票据)/.test(head)) return 'voucher_summary'
   // 11. 单笔银行客户入账/付款电子回单（优先于合同，避免回单备注中提及「交付确认单/合同」导致误判）
-  if (/(?:客户入账电子回单|电子回单专用章|回单编号[:：])/.test(head)) return 'bank_receipt'
-  // 12. 技术/服务合同及交付确认单
-  if (/(?:技术咨询服务合同|服务合同核心条款|项目成果交付确认回执|交付确认单|甲方[（(]委托方[）)])/.test(flattened)) {
+  if (/(?:客户入账电子回单|电子回单专用章|回单编号[:：]|银行电子回单|业务回单|收款回单|付款回单|网上银行电子回单)/.test(head)) return 'bank_receipt'
+  // 12. 技术/服务/采购/租赁合同及交付确认单
+  if (/(?:技术咨询服务合同|服务合同核心条款|项目成果交付确认回执|交付确认单|甲方[（(]委托方[）)]|(?:技术服务|咨询服务|采购|房屋租赁|办公租赁)合同|项目验收单)/.test(flattened)) {
     return 'contract'
   }
   if (/入账日期/.test(head)) return 'bank_receipt'
@@ -216,7 +220,9 @@ function extractPeriodByCategory(category: TriageCategory, text: string, fileNam
   }
   switch (category) {
     case 'bank_statement':
-      return tryLabel(/对账起止日期\s*[:：]?\s*([^\n]{6,45})/) ?? parsePeriod(fileName)
+      return tryLabel(/(?:对账起止日期|查询起止日期|交易起止日期|统计区间|查询区间|起止日期|明细期间)\s*[:：]?\s*([^\n]{6,45})/)
+        ?? parsePeriod(normalized)
+        ?? parsePeriod(fileName)
     case 'invoice': {
       const issue = /开票日期\s*[:：]?\s*([^\n]{6,30})/.exec(normalized)?.[1]
       const d = issue ? parseDate(issue) : undefined
@@ -230,7 +236,7 @@ function extractPeriodByCategory(category: TriageCategory, text: string, fileNam
     case 'tax_form':
       return tryLabel(/税款所属期\s*[:：]?\s*([^\n]{6,50}(?:\n[^\n]{0,20})?)/) ?? parsePeriod(fileName)
     case 'opening_balance_sheet':
-      return tryLabel(/会计期间\s*[:：]?\s*([^\n]{6,40})/) ?? parsePeriod(fileName)
+      return tryLabel(/(?:会计期间|所属期间|期间|账期)\s*[:：]?\s*([^\n]{6,40})/) ?? parsePeriod(fileName)
     case 'personal_advance': {
       const d = parseDate(/业务发生日期\s*[:：]?\s*([^\n]{6,30})/.exec(normalized)?.[1] ?? '')
       return d ? d.slice(0, 7) : parsePeriod(fileName)

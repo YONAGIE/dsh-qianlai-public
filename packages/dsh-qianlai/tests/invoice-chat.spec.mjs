@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import { invoiceUploadDefinition, registerInvoiceUpload } from '../client/invoice-chat.src.js'
+import { invoiceUploadDefinition, registerInvoiceUpload } from '../client/invoice-chat.ts'
 
 const call = (callId, name = 'moneycome_check_invoice') => ({ type: 'tool/call', data: { callId, name } })
 const result = (callId, kind, recordable = false) => ({

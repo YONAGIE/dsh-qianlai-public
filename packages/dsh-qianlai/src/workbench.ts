@@ -5,7 +5,8 @@ import { reviewBenefit } from './benefit-work.js'
 import { closingCheck } from './closing.js'
 import { effectiveCompanyFacts, onboardingBookStatus } from './company-onboarding.js'
 import { currentWork, pendingPayrollPeriod, pendingTaxReview, staleFinancialReport } from './current-work.js'
-import { recordedFilingReceipts, registeredVatCadence, upcomingDeadlines } from './deadlines.js'
+import { deadlineTaxKind, recordedFilingReceipts, registeredVatCadence, upcomingDeadlines } from './deadlines.js'
+import { bankSubjectCode, payrollAndSocialEventKinds } from './pack-meta.js'
 import type { LoadedPack } from './pack.js'
 import { reviewPayroll } from './payroll-work.js'
 import { monthRange, PERIOD_KEY, previousPeriod, todayInChina } from './period.js'
@@ -245,8 +246,12 @@ function pickDefaultPeriod(store: BookStore, periods: readonly string[], startMo
   return earliestOpen ?? periods[0] ?? currentMonth
 }
 
-/** 聚合本机账本真实状态，驱动方案 C v2（顶部进度丸、输入框行动条、右侧极简首页与 5 个二级子页）。完全只读。 */
+/** 聚合本机账本真实状态，驱动方案 C v2（顶部进度丸、输入框行动条、右侧极简首页与 5 个二级子页）。完全只读，使用 WAL 非阻塞只读快照事务。 */
 export function readWorkbench(store: BookStore, pack: LoadedPack, now: Date, requestedPeriod?: string): WorkbenchSnapshot {
+  return store.readTransaction(() => readWorkbenchSnapshot(store, pack, now, requestedPeriod))
+}
+
+function readWorkbenchSnapshot(store: BookStore, pack: LoadedPack, now: Date, requestedPeriod?: string): WorkbenchSnapshot {
   const businessDate = todayInChina(now)
   const currentMonth = businessDate.slice(0, 7)
   const company = store.company()
@@ -368,9 +373,13 @@ export function readWorkbench(store: BookStore, pack: LoadedPack, now: Date, req
     }
   })
   const advancesSummary = readPersonalAdvances(store, pack.payload, { periodKey: activePeriod })
-  const hasPersonalAdvance = advancesSummary.items.length > 0 || vouchers.some(v =>
-    v.legs.some(l => l.subjectCode.startsWith('2241') && l.direction === 'credit') &&
-    !v.legs.some(l => l.subjectCode === '1002'),
+  const advanceSubjectCode = advancesSummary.liabilitySubjectCode
+  const bankSubject = bankSubjectCode(pack.payload)
+  const hasPersonalAdvance = advancesSummary.items.length > 0 || (
+    Boolean(advanceSubjectCode) && vouchers.some(v =>
+      v.legs.some(l => l.subjectCode === advanceSubjectCode && l.direction === 'credit') &&
+      (!bankSubject || !v.legs.some(l => l.subjectCode === bankSubject)),
+    )
   )
   const personalAdvanceNote = hasPersonalAdvance
     ? advancesSummary.totalRemainingCents > 0n
@@ -385,8 +394,9 @@ export function readWorkbench(store: BookStore, pack: LoadedPack, now: Date, req
   const payrollMatches = payrollInfo && 'accepted' in payrollInfo && payrollInfo.accepted && 'suggestedStatementMatches' in payrollInfo
     ? payrollInfo.suggestedStatementMatches.length
     : 0
-  const payrollVouchers = vouchers.filter(v => v.eventKind === 'payroll' || v.eventKind === 'closing.payroll_accrual')
-  const payrollPaidPosted = payrollVouchers.some(v => v.eventKind === 'payroll')
+  const { payrollPaid, payrollAccrual, socialPaid, socialAccrual } = payrollAndSocialEventKinds(pack.payload)
+  const payrollVouchers = vouchers.filter(v => payrollPaid.has(v.eventKind) || payrollAccrual.has(v.eventKind))
+  const payrollPaidPosted = payrollVouchers.some(v => payrollPaid.has(v.eventKind))
   const insuranceStatus = activePeriod >= company.accountingStartMonth
     ? reviewBenefit(store, { action: 'status', benefit: 'insurance', periodKey: activePeriod }, now)
     : null
@@ -405,14 +415,8 @@ export function readWorkbench(store: BookStore, pack: LoadedPack, now: Date, req
   const housingPeopleCount = housingStatus && 'accepted' in housingStatus && housingStatus.accepted && 'people' in housingStatus
     ? housingStatus.people.filter(p => p.status !== 'failed').length
     : 0
-  const socialVouchers = vouchers.filter(v =>
-    v.eventKind === 'social_insurance' ||
-    v.eventKind === 'housing_fund' ||
-    v.eventKind === 'closing.social_accrual' ||
-    v.eventKind === 'closing.social_insurance_accrual' ||
-    v.eventKind === 'closing.housing_fund_accrual',
-  )
-  const socialPaidPosted = socialVouchers.some(v => v.eventKind === 'social_insurance' || v.eventKind === 'housing_fund')
+  const socialVouchers = vouchers.filter(v => socialPaid.has(v.eventKind) || socialAccrual.has(v.eventKind))
+  const socialPaidPosted = socialVouchers.some(v => socialPaid.has(v.eventKind))
   const hasBenefitActivity = Boolean(insuranceContribution || housingContribution || insurancePeopleCount > 0 || housingPeopleCount > 0)
   const hasSocial = hasBenefitActivity || socialVouchers.length > 0 || (draft?.payroll?.social ? draft.payroll.social !== 'none' : hasPayroll)
   const socialDone = Boolean(insuranceContribution?.paid || housingContribution?.paid)
@@ -437,9 +441,12 @@ export function readWorkbench(store: BookStore, pack: LoadedPack, now: Date, req
   const filedReceipts = recordedFilingReceipts(store)
   const taxReviewPending = pendingTaxReview(store, pack, now)
   const taxItems: WorkbenchSnapshot['subpages']['reports']['taxItems'][number][] = []
+  const seenTaxKeys = new Set<string>()
   if (deadlinesRes.accepted) {
     for (const item of deadlinesRes.items) {
       if (item.deadlineId === 'period_close.monthly') continue
+      const taxKind = deadlineTaxKind(item.deadlineId)
+      if (taxKind) seenTaxKeys.add(`${taxKind}|${item.period}`)
       const isReviewNeeded = taxReviewPending?.period === item.period && item.title.includes(taxReviewPending.title.slice(0, 2))
       const status = item.done === true ? 'filed' as const
         : isReviewNeeded ? 'review-needed' as const
@@ -455,10 +462,20 @@ export function readWorkbench(store: BookStore, pack: LoadedPack, now: Date, req
       })
     }
   }
-  // 补充历史已归档的报税回执（例如 2026-Q3、2026-10 已过截止期仍可供查阅，不重报）
+  // 补充历史已归档的报税回执（按「税种 + 所属期」联合去重，避免同月不同税种互相吞掉）
   for (const r of filedReceipts) {
-    if (taxItems.some(t => t.period === r.periodKey)) continue
-    const title = r.kind === 'vat' ? '增值税及附加' : r.kind === 'payroll-withholding' ? '工资个人所得税' : '企业所得税'
+    const key = `${r.kind}|${r.periodKey}`
+    if (seenTaxKeys.has(key)) continue
+    seenTaxKeys.add(key)
+    const title = r.kind === 'vat'
+      ? '增值税及附加'
+      : r.kind === 'payroll-withholding'
+        ? '工资个人所得税'
+        : r.kind === 'income-prepayment'
+          ? '企业所得税季度预缴'
+          : r.kind === 'income-annual'
+            ? '企业所得税汇算清缴'
+            : '企业所得税'
     taxItems.push({
       title,
       period: r.periodKey,
@@ -643,6 +660,7 @@ export function readWorkbench(store: BookStore, pack: LoadedPack, now: Date, req
   // 顶部绿丸 & 输入框行动条 & 首页 Hero（统一联动 currentWork）
   const cw = currentWork(store, pack, now)
   const globalStale = staleFinancialReport(store, pack, now)
+  const pendingPayroll = pendingPayrollPeriod(store, currentMonth)
   const pendingCount = exceptions.length
 
   const pill: WorkbenchSnapshot['pill'] = isClosed
@@ -709,12 +727,22 @@ export function readWorkbench(store: BookStore, pack: LoadedPack, now: Date, req
       secondarySubpage: 'funds',
       secondaryLabel: '看资金对账',
     }
-  } else if (pendingPayrollPeriod(store, currentMonth)) {
+  } else if (pendingPayroll) {
+    const pendingPayrollMatches = pendingPayroll === activePeriod
+      ? payrollMatches
+      : (() => {
+          const info = reviewPayroll(store, { action: 'status', periodKey: pendingPayroll }, now, '')
+          return info && 'accepted' in info && info.accepted && 'suggestedStatementMatches' in info
+            ? info.suggestedStatementMatches.length
+            : 0
+        })()
     dock = {
       kind: 'payroll',
       label: '工资核对',
-      summary: payrollMatches ? '已从银行流水命中批量代发工资，点击一键确认拆分。' : '本月工资实发待核对，可发回单或核对银行代发流水。',
-      primaryAction: { label: '核对工资发放', intent: 'send-prompt', prompt: `核对 ${activePeriod} 工资发放` },
+      summary: pendingPayrollMatches
+        ? `${pendingPayroll} 已从银行流水命中批量代发工资，点击一键确认拆分。`
+        : `${pendingPayroll} 工资实发待核对，可发回单或核对银行代发流水。`,
+      primaryAction: { label: '核对工资发放', intent: 'send-prompt', prompt: `核对 ${pendingPayroll} 工资发放` },
       secondarySubpage: 'progress',
       secondaryLabel: '看进度明细',
     }

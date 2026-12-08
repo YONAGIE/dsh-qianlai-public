@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import { batchTriageDefinition, registerBatchTriageChat } from '../client/batch-triage-chat.src.js'
+import { batchTriageDefinition, registerBatchTriageChat } from '../client/batch-triage-chat.ts'
 
 const readCall = (callId, name = 'moneycome_read_referenced_pdf') => ({ type: 'tool/call', data: { callId, name } })
 const readResult = (callId, id, triage) => ({

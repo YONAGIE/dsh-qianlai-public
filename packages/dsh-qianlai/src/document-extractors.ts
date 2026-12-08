@@ -122,6 +122,17 @@ function normalizeMoney(raw: string | undefined): string | undefined {
   return cents !== undefined ? formatCents(cents) : undefined
 }
 
+/** 纯字符串小数转百分比，彻底避免 JS 浮点乘法误差（如 0.07 * 100 === 7.000000000000001）。 */
+function formatDecimalTaxRate(rawRate: string): string {
+  const trimmed = rawRate.trim()
+  const match = /^0?\.(\d+)$/.exec(trimmed)
+  if (!match) return trimmed
+  const padded = match[1]!.padEnd(2, '0')
+  const intPart = padded.slice(0, 2).replace(/^0+(?=\d)/, '') || '0'
+  const fracPart = padded.slice(2).replace(/0+$/, '')
+  return fracPart ? `${intPart}.${fracPart}%` : `${intPart}%`
+}
+
 function verifyInvoiceAmounts(inv: {
   amountExclTax?: string
   taxAmount?: string
@@ -174,9 +185,7 @@ export function extractInvoiceFromXml(xmlText: string, engine: 'xml' | 'ofd' = '
   )
   const chineseTotal = firstXmlTag(xmlText, ['TotalTax-includedAmountInChinese', 'TotalTaxIncludedAmountInChinese', 'JshjDx'])
   const rawRate = firstXmlTag(xmlText, ['TaxRate', 'Slv'])
-  const taxRate = rawRate
-    ? (/^0?\.\d+$/.test(rawRate) ? `${Number(rawRate) * 100}%` : rawRate)
-    : undefined
+  const taxRate = rawRate ? formatDecimalTaxRate(rawRate) : undefined
 
   if (!invoiceNumber && !totalInclTax && !buyerName && !sellerName) return undefined
 
@@ -243,11 +252,19 @@ export function extractZipEntries(bytes: Uint8Array): Map<string, Buffer> {
     if (dataEnd > buf.length) continue
 
     const raw = buf.subarray(dataStart, dataEnd)
+    const remainingBudget = MAX_ZIP_TOTAL_BYTES - totalBytes
+    if (remainingBudget <= 0) break
     let decoded: Buffer
     if (method === 0) {
+      if (raw.length > MAX_ZIP_ENTRY_BYTES || raw.length > remainingBudget) continue
       decoded = Buffer.from(raw)
     } else if (method === 8) {
-      decoded = inflateRawSync(raw, { maxOutputLength: MAX_ZIP_ENTRY_BYTES })
+      try {
+        decoded = inflateRawSync(raw, { maxOutputLength: Math.min(MAX_ZIP_ENTRY_BYTES, remainingBudget) })
+      } catch {
+        // 损坏的 Deflate 流或伪造未压缩长度的 zip-bomb，跳过该条目避免崩溃主线程
+        continue
+      }
     } else {
       continue
     }
@@ -402,49 +419,60 @@ function closestColumn(x: number, columns: readonly { readonly key: string; read
   return best.key
 }
 
-/** 利用 PDF (x, y) 坐标还原中国网银电子对账单表格，并用 fintax-core 自查余额连续性。 */
+/** 利用 PDF (x, y) 坐标还原中国网银电子对账单表格（兼容双栏借贷与单栏带符号/收支标志），并用 fintax-core 自查余额连续性。 */
 export function extractBankStatementFromPdfLayout(layout: PdfPageLayout, rawText: string): ExtractedBankStatement | undefined {
-  if (!/银行对账单|电子对账单|对公账户/.test(rawText) || !/交易日期|记账日期/.test(rawText)) return undefined
+  const hasBankHeader = /银行对账单|电子对账单|对公账户|交易明细|历史明细|账户明细|活期明细|银行流水|账务明细/.test(rawText)
+  const hasDateHeader = /交易日期|记账日期|入账日期|交易时间/.test(rawText)
+  if (!hasBankHeader || !hasDateHeader) return undefined
 
   const lines = groupLines(layout.tokens, 5)
   const fullText = lines.map(l => joinLineTokens(l.tokens)).join('\n')
 
-  // 找表头 y 坐标（包含「交易日期」且附近有「余额」）
-  const dateHeaderToken = layout.tokens.find(t => /交易日期|记账日期/.test(t.text))
+  // 找表头 y 坐标（包含「交易日期/记账日期/入账日期/交易时间」）
+  const dateHeaderToken = layout.tokens.find(t => /交易日期|记账日期|入账日期|交易时间/.test(t.text))
   if (!dateHeaderToken) return undefined
   const headerY = dateHeaderToken.y
-  const headerBand = layout.tokens.filter(t => Math.abs(t.y - headerY) <= 14)
+  const headerBand = layout.tokens.filter(t => Math.abs(t.y - headerY) <= 16)
 
   const colX = (pattern: RegExp) => headerBand.find(t => pattern.test(t.text))?.x
   const dateX = dateHeaderToken.x
   const debitX = colX(/借方|支出/)
   const creditX = colX(/贷方|收入/)
-  const balanceX = colX(/账户余额|余额/)
-  if (debitX === undefined || creditX === undefined || balanceX === undefined) return undefined
+  const signedAmountX = (debitX === undefined || creditX === undefined)
+    ? colX(/交易金额|发生额|收支金额|金额/)
+    : undefined
+  const directionX = colX(/借贷标志|收支标志|收支方向|方向/)
+  const balanceX = colX(/账户余额|联机余额|当前余额|余额/)
+  if (balanceX === undefined) return undefined
+  const dualColumn = debitX !== undefined && creditX !== undefined
+  if (!dualColumn && signedAmountX === undefined) return undefined
 
-  const refX = colX(/流水|凭证号/)
-  const descX = colX(/摘要|用途|附言/)
-  const counterpartyX = colX(/对方户名|对方名称|交易对手/)
+  const refX = colX(/流水|凭证号|交易号/)
+  const descX = colX(/摘要|用途|附言|交易类型|业务类型|备注/)
+  const counterpartyX = colX(/对方户名|对方名称|交易对手|对方单位|收\/付款人|对手户名/)
 
   const columns: { key: string; x: number }[] = [
     { key: 'date', x: dateX },
     ...(refX !== undefined ? [{ key: 'ref', x: refX }] : []),
     ...(descX !== undefined ? [{ key: 'desc', x: descX }] : []),
-    { key: 'debit', x: debitX },
-    { key: 'credit', x: creditX },
+    ...(dualColumn
+      ? [{ key: 'debit', x: debitX }, { key: 'credit', x: creditX }]
+      : [{ key: 'amount', x: signedAmountX! }]),
+    ...(directionX !== undefined ? [{ key: 'dir', x: directionX }] : []),
     { key: 'balance', x: balanceX },
     ...(counterpartyX !== undefined ? [{ key: 'counterparty', x: counterpartyX }] : []),
   ]
 
   // 表尾截断 Y（合计行或对账说明开始处）
   const footerToken = layout.tokens
-    .filter(t => t.y < headerY - 12 && /^(?:本期发生额|合计|对账说明|总计)/.test(t.text))
+    .filter(t => t.y < headerY - 12 && /^(?:本期发生额|合计|对账说明|总计|交易笔数|打印时间|温馨提示)/.test(t.text))
     .sort((a, b) => b.y - a.y)[0]
   const footerY = footerToken ? footerToken.y + 4 : -Infinity
 
-  // 在日期列寻找所有交易锚点行
+  // 在日期列寻找所有交易锚点行（支持 YYYY-MM-DD / YYYY/MM/DD / YYYY.MM.DD / YYYYMMDD 及带时分秒）
+  const dateTokenRe = /^(20\d{2}[-/.]\d{1,2}[-/.]\d{1,2}|20\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01]))(?:\s+\d{2}:\d{2}(?::\d{2})?)?$/
   const dateAnchors = layout.tokens
-    .filter(t => t.y < headerY - 12 && t.y > footerY && Math.abs(t.x - dateX) <= 35 && /^20\d{2}[-/.]\d{2}[-/.]\d{2}$/.test(t.text))
+    .filter(t => t.y < headerY - 12 && t.y > footerY && Math.abs(t.x - dateX) <= 45 && dateTokenRe.test(t.text.trim()))
     .sort((a, b) => b.y - a.y)
   if (!dateAnchors.length) return undefined
 
@@ -465,23 +493,40 @@ export function extractBankStatementFromPdfLayout(layout: PdfPageLayout, rawText
       buckets.set(col, [...(buckets.get(col) ?? []), tok.text])
     }
 
-    const occurredAt = normalizeDate(anchor.text)
-    const debitText = buckets.get('debit')?.join('')
-    const creditText = buckets.get('credit')?.join('')
+    const occurredAt = normalizeDate(dateTokenRe.exec(anchor.text.trim())?.[1])
     const balanceText = buckets.get('balance')?.join('')
-    const debit = normalizeMoney(debitText)
-    const credit = normalizeMoney(creditText)
     const balanceAfter = normalizeMoney(balanceText)
+    if (!occurredAt || !balanceAfter) continue
 
-    const hasDebit = debit !== undefined && parseAmountToCents(debit)! > 0n
-    const hasCredit = credit !== undefined && parseAmountToCents(credit)! > 0n
-    if (!occurredAt || (!hasDebit && !hasCredit) || (hasDebit && hasCredit) || !balanceAfter) continue
+    let direction: 'in' | 'out' | undefined
+    let amount: string | undefined
+
+    if (dualColumn) {
+      const debit = normalizeMoney(buckets.get('debit')?.join(''))
+      const credit = normalizeMoney(buckets.get('credit')?.join(''))
+      const hasDebit = debit !== undefined && parseAmountToCents(debit)! > 0n
+      const hasCredit = credit !== undefined && parseAmountToCents(credit)! > 0n
+      if ((!hasDebit && !hasCredit) || (hasDebit && hasCredit)) continue
+      direction = hasCredit ? 'in' : 'out'
+      amount = hasCredit ? credit! : debit!
+    } else {
+      const rawAmt = (buckets.get('amount')?.join('') ?? '').replace(/[¥￥,\s元]/g, '').trim()
+      const dirHint = (buckets.get('dir')?.join('') ?? '').trim()
+      const isNeg = rawAmt.startsWith('-') || /^(?:借|支出|出|付|D|DR)$/i.test(dirHint)
+      const isPos = rawAmt.startsWith('+') || /^(?:贷|收入|入|收|C|CR)$/i.test(dirHint)
+      const unsigned = rawAmt.replace(/^[+-]/, '')
+      const normalizedAmt = normalizeMoney(unsigned)
+      if (!normalizedAmt || parseAmountToCents(normalizedAmt)! <= 0n) continue
+      if (!isNeg && !isPos) continue
+      direction = isNeg ? 'out' : 'in'
+      amount = normalizedAmt
+    }
 
     rows.push({
       rowNumber: rows.length + 1,
       occurredAt,
-      direction: hasCredit ? 'in' : 'out',
-      amount: hasCredit ? credit! : debit!,
+      direction,
+      amount,
       balanceAfter,
       counterpartyName: (buckets.get('counterparty') ?? []).join('').trim(),
       rawDescription: (buckets.get('desc') ?? []).join('').trim(),
@@ -489,15 +534,18 @@ export function extractBankStatementFromPdfLayout(layout: PdfPageLayout, rawText
   }
   if (!rows.length) return undefined
 
-  const periodMatch = /(20\d{2}-\d{2}-\d{2})\s*(?:至|到|~|-)\s*(20\d{2}-\d{2}-\d{2})/.exec(fullText)
-  const periodStart = periodMatch?.[1]
-  const periodEnd = periodMatch?.[2]
-  const printedOpeningBalance = normalizeMoney(/期初余额(?:（元）|\(元\))?\s*[:：]?\s*([¥￥]?[\d,]+\.\d{2})/.exec(fullText)?.[1])
-  const printedClosingBalance = normalizeMoney(/期末余额(?:（元）|\(元\))?\s*[:：]?\s*([¥￥]?[\d,]+\.\d{2})/.exec(fullText)?.[1])
-  const accountNumber = /账号\s*[:：]?\s*(\d{10,25})/.exec(fullText)?.[1]
-  const accountTail = /尾号\s*[:：]?\s*(\d{4,6})/.exec(fullText)?.[1] ?? accountNumber?.slice(-4)
-  const bankName = /开户网点\s*[:：]?\s*([^\n]+?)(?:\s+账户性质|$)/m.exec(fullText)?.[1]?.trim()
-  const holder = /(?:^|\n)户名\s*[:：]?\s*([^\n]+?)(?:\s+账号|$)/m.exec(fullText)?.[1]?.trim()
+  const periodMatch = /(20\d{2}[-/.]\d{1,2}[-/.]\d{1,2})\s*(?:至|到|~|-)\s*(20\d{2}[-/.]\d{1,2}[-/.]\d{1,2})/.exec(fullText)
+  const periodStart = normalizeDate(periodMatch?.[1])
+  const periodEnd = normalizeDate(periodMatch?.[2])
+  const printedOpeningBalance = normalizeMoney(/(?:期初余额|上期余额|起始余额)(?:（元）|\(元\))?\s*[:：]?\s*([¥￥]?[\d,]+\.\d{2})/.exec(fullText)?.[1])
+  const printedClosingBalance = normalizeMoney(/(?:期末余额|当前余额|截至余额)(?:（元）|\(元\))?\s*[:：]?\s*([¥￥]?[\d,]+\.\d{2})/.exec(fullText)?.[1])
+  const rawAcct = /(?:本方账号|银行账号|账号|账户|卡号)\s*[:：]?\s*([\d\s-]{10,30})/.exec(fullText)?.[1]
+  const accountNumber = rawAcct?.replace(/[\s-]/g, '')
+  const accountTail = /尾号\s*[:：]?\s*(\d{4,6})/.exec(fullText)?.[1]
+    ?? (accountNumber && accountNumber.length >= 10 ? accountNumber.slice(-4) : undefined)
+  const bankName = /(?:开户网点|开户行|开户机构|银行名称)\s*[:：]?\s*([^\n]+?)(?:\s+(?:账户性质|币种|账号)|$)/m.exec(fullText)?.[1]?.trim()
+    ?? /(中国工商银行|工商银行|招商银行|中国建设银行|建设银行|中国农业银行|农业银行|中国银行|交通银行|平安银行|兴业银行|浦发银行|民生银行|中信银行|光大银行|杭州银行|宁波银行|浙商银行)/.exec(fullText)?.[1]
+  const holder = /(?:^|\n)(?:户名|账户名称|客户名称)\s*[:：]?\s*([^\n]+?)(?:\s+(?:账号|币种|开户)|$)/m.exec(fullText)?.[1]?.trim()
 
   // 用 fintax-core 确定性自查余额首尾连续性与打印期初期末核对
   const checkStart = periodStart ?? rows[0]!.occurredAt
@@ -534,30 +582,36 @@ export function extractBankStatementFromPdfLayout(layout: PdfPageLayout, rawText
   }
 }
 
-/** 利用 PDF 坐标抽取三栏式期初科目余额表并验证借贷平衡。 */
+/** 利用 PDF 坐标抽取科目余额表（兼容金蝶/用友/好会计/柠檬云双栏借贷与单栏余额+方向，正确跳过 0.00 占位）并验证借贷平衡。 */
 export function extractTrialBalanceFromPdfLayout(layout: PdfPageLayout, rawText: string): ExtractedTrialBalance | undefined {
-  if (!/科\s*目\s*余\s*额\s*表/.test(rawText) || !/科目编码/.test(rawText)) return undefined
+  if (!/(?:科\s*目\s*余\s*额\s*表|发生额及余额表|试算平衡表)/.test(rawText)
+    || !/(?:科目编码|科目代码|科目编号)/.test(rawText)) return undefined
 
-  const closingHeader = layout.tokens.find(t => /期末余额/.test(t.text))
-  const codeHeader = layout.tokens.find(t => /科目编码/.test(t.text))
+  const closingHeader = layout.tokens.find(t => /期末余额|期末数/.test(t.text))
+  const codeHeader = layout.tokens.find(t => /科目编码|科目代码|科目编号/.test(t.text))
   if (!closingHeader || !codeHeader) return undefined
 
-  // 取「期末余额」列下方的一对「借方」「贷方」列坐标
+  // 取「期末余额」列下方最邻近的一对「借方」「贷方」列坐标（兼容 6 栏/8 栏多组借贷表头）
   const subHeaders = layout.tokens
-    .filter(t => t.y < closingHeader.y && t.y >= closingHeader.y - 35 && t.x >= closingHeader.x - 10 && /^(?:借方|贷方)$/.test(t.text))
+    .filter(t => t.y < closingHeader.y && t.y >= closingHeader.y - 40 && t.x >= closingHeader.x - 45 && /^(?:借方|贷方|方向|余额)$/.test(t.text))
     .sort((a, b) => a.x - b.x)
-  const debitX = subHeaders.find(t => t.text === '借方')?.x
-  const creditX = subHeaders.find(t => t.text === '贷方')?.x
-  if (debitX === undefined || creditX === undefined) return undefined
+  const debitSub = subHeaders.find(t => t.text === '借方')
+  const creditSub = subHeaders.find(t => t.text === '贷方')
+  const dirSub = subHeaders.find(t => t.text === '方向')
+  const singleMode = (!debitSub || !creditSub) && Boolean(dirSub)
+  if (!singleMode && (!debitSub || !creditSub)) return undefined
 
-  const headerBottomY = Math.min(debitX, creditX) ? subHeaders[0]!.y : closingHeader.y - 20
+  const debitX = debitSub?.x ?? closingHeader.x
+  const creditX = creditSub?.x ?? closingHeader.x
+  const closingMinX = singleMode ? Math.min(dirSub!.x, closingHeader.x) : Math.min(debitX, creditX)
+  const headerBottomY = subHeaders.length > 0 ? Math.min(...subHeaders.map(t => t.y)) : closingHeader.y - 20
   const totalToken = layout.tokens
-    .filter(t => t.y < headerBottomY && /^合/.test(t.text) && t.x < debitX)
+    .filter(t => t.y < headerBottomY && /^(?:合\s*计|总\s*计)/.test(t.text) && t.x < closingMinX)
     .sort((a, b) => b.y - a.y)[0]
   const footerY = totalToken ? totalToken.y + 4 : -Infinity
 
   const codeAnchors = layout.tokens
-    .filter(t => t.y < headerBottomY - 5 && t.y > footerY && Math.abs(t.x - codeHeader.x) <= 30 && /^\d{4,8}$/.test(t.text))
+    .filter(t => t.y < headerBottomY - 5 && t.y > footerY && Math.abs(t.x - codeHeader.x) <= 35 && /^\d{4,8}$/.test(t.text))
     .sort((a, b) => b.y - a.y)
   if (!codeAnchors.length) return undefined
 
@@ -571,17 +625,37 @@ export function extractTrialBalanceFromPdfLayout(layout: PdfPageLayout, rawText:
     const lower = i === codeAnchors.length - 1 ? footerY : (anchor.y + codeAnchors[i + 1]!.y) / 2
     const rowTokens = layout.tokens.filter(t => t.y <= upper && t.y > lower).sort((a, b) => b.y - a.y || a.x - b.x)
 
-    const nameTokens = rowTokens.filter(t => t.x > anchor.x + 15 && t.x < debitX - 60 && !/^[\d,]+\.\d{2}$/.test(t.text))
-    const closingMoneyTokens = rowTokens.filter(t => t.x >= debitX - 30 && /^[\d,]+\.\d{2}$/.test(t.text))
+    const nameTokens = rowTokens.filter(t => t.x > anchor.x + 15 && t.x < closingMinX - 45 && !/^-?[\d,]+\.\d{2}$/.test(t.text))
+    const closingMoneyTokens = rowTokens.filter(t => t.x >= closingMinX - 30 && /^-?[\d,]+\.\d{2}$/.test(t.text))
     if (!closingMoneyTokens.length) continue
 
-    const target = closingMoneyTokens[0]!
-    const amount = normalizeMoney(target.text)
-    if (!amount) continue
-    const cents = parseAmountToCents(amount)!
-    if (cents <= 0n) continue
+    let amount: string | undefined
+    let cents = 0n
+    let side: 'debit' | 'credit' | undefined
 
-    const side: 'debit' | 'credit' = Math.abs(target.x - debitX) <= Math.abs(target.x - creditX) ? 'debit' : 'credit'
+    if (singleMode) {
+      const dirToken = rowTokens.find(t => Math.abs(t.x - dirSub!.x) <= 25 && /^(?:借|贷|平)$/.test(t.text))
+      const valToken = closingMoneyTokens
+        .sort((a, b) => Math.abs(a.x - closingHeader.x) - Math.abs(b.x - closingHeader.x))[0]
+      if (!valToken || !dirToken || dirToken.text === '平') continue
+      const parsedAmt = normalizeMoney(valToken.text.replace(/^-/, ''))
+      if (!parsedAmt) continue
+      cents = parseAmountToCents(parsedAmt)!
+      if (cents <= 0n) continue
+      amount = parsedAmt
+      side = dirToken.text === '借' ? 'debit' : 'credit'
+    } else {
+      // 跳过打印为 0.00 的空列占位（金蝶/用友/柠檬云常见），精准命中非零的借方或贷方余额
+      const nonZero = closingMoneyTokens
+        .map(tok => ({ tok, amt: normalizeMoney(tok.text) }))
+        .filter((x): x is { tok: LayoutToken; amt: string } => Boolean(x.amt && parseAmountToCents(x.amt)! > 0n))
+      if (!nonZero.length) continue
+      const target = nonZero[0]!
+      amount = target.amt
+      cents = parseAmountToCents(amount)!
+      side = Math.abs(target.tok.x - debitX) <= Math.abs(target.tok.x - creditX) ? 'debit' : 'credit'
+    }
+
     if (side === 'debit') debitCents += cents
     else creditCents += cents
 
@@ -595,7 +669,7 @@ export function extractTrialBalanceFromPdfLayout(layout: PdfPageLayout, rawText:
   if (!balances.length) return undefined
 
   const periodMatch = /新账衔接起账日期\s*[:：]?\s*(20\d{2}-\d{2})/.exec(rawText)
-    ?? /会计期间\s*[:：]?\s*(20\d{2})年(\d{1,2})月/.exec(rawText)
+    ?? /(?:会计期间|所属期间|期间|账期)\s*[:：]?\s*(20\d{2})\s*(?:年第?|-)\s*(\d{1,2})\s*[月期]?/.exec(rawText)
   const periodKey = periodMatch
     ? (periodMatch[2] ? `${periodMatch[1]}-${periodMatch[2].padStart(2, '0')}` : periodMatch[1])
     : undefined

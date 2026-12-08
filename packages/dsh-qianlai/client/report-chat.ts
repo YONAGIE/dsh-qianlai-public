@@ -1,4 +1,3 @@
-/* global window */
 const reportChatKind = 'moneycome-report-action'
 const reportTools = new Set(['moneycome_company_report', 'ask_user_question', 'moneycome_onboarding', 'moneycome_check_invoice', 'moneycome_record_entry'])
 const reportUploadLabels = {

@@ -1,4 +1,3 @@
-/* global window */
 const archiveChatKind = 'moneycome-material-archive'
 
 export function materialArchiveDefinition(toolResultText) {

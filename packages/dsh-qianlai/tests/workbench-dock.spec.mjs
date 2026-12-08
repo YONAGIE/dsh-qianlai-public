@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import { createWorkbenchClient, registerWorkbenchDock } from '../client/workbench-dock.src.js'
+import { createWorkbenchClient, registerWorkbenchDock } from '../client/workbench-dock.ts'
 
 const sampleReadySnapshot = {
   accepted: true,

@@ -1,4 +1,3 @@
-/* global window */
 
 const WORKBENCH_SUBPAGE_TITLES = {
   home: '张姐工作台',

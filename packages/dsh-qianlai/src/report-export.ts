@@ -249,7 +249,14 @@ export function compareEquipmentReport(
   const chart = new Map(pack.payload.catalogs[0]!.subjects.map(row => [row.subjectCode, row.normalBalance]))
   const current = readProfit(store, pack, periodKey)
   const base = current.accepted && current.month.totals ? parseAmountToCents(current.month.totals.profit) : undefined
-  const options = []
+  const options: Array<{
+    treatment: string
+    label: string | undefined
+    legs: readonly { readonly side: '借' | '贷'; readonly subjectCode: string; readonly subjectName: string; readonly amount: string }[]
+    monthlyProfitChange: string
+    monthlyProfitAfter: string | null
+    futureExpense: string
+  }> = []
   const confirmedTotal = formatCents(invoice.totalCents)
   for (const treatment of new Set(treatments)) {
     const preview = recordEntry(store, pack, {

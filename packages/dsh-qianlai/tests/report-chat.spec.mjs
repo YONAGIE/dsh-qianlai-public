@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import { companyReportDefinition, registerCompanyReportChat } from '../client/report-chat.src.js'
+import { companyReportDefinition, registerCompanyReportChat } from '../client/report-chat.ts'
 
 const call = (callId, name = 'moneycome_company_report') => ({ type: 'tool/call', data: { callId, name } })
 const result = (callId, fields = {}) => ({

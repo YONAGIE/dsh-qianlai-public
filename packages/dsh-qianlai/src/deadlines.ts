@@ -27,6 +27,11 @@ const DEADLINE_TAX_KIND: Readonly<Record<string, string>> = {
   'cit.annual': 'income-annual',
 }
 
+/** 将会计包申报期限 id 映射到税种回执类别，供去重与联动使用。 */
+export function deadlineTaxKind(deadlineId: string): string | undefined {
+  return DEADLINE_TAX_KIND[deadlineId]
+}
+
 export interface RecordedFilingReceipt {
   readonly kind: string
   readonly periodKey: string
@@ -277,7 +282,7 @@ export function quarterFilingPrep(store: BookStore, pack: LoadedPack, quarter: s
     const tax = invoiceCents(invoiceFigure(invoice.facts, 'taxAmount'))
     const parsedRate = parseInvoiceTaxRate(invoiceFigure(invoice.facts, 'taxRate') ?? '')
     const rate = parsedRate === undefined ? '未读到税率' : percent.format(parsedRate)
-    const fields = []
+    const fields: string[] = []
     if (net === null) fields.push('amountExclTax')
     if (tax === null) fields.push('taxAmount')
     if (parsedRate === undefined) fields.push('taxRate')

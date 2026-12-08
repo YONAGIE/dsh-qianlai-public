@@ -318,8 +318,13 @@ export class BookStore {
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true })
     // 同一本账可能被几个 DSH 进程同时打开（终端和网页各开一个）：写锁被占时等一会儿，不直接报 database is locked。
     this.db = new DatabaseSync(path, { enableForeignKeyConstraints: true, timeout: BUSY_TIMEOUT_MS })
-    this.db.exec('PRAGMA journal_mode = WAL')
+    // 已是 WAL 模式时不再执行写锁版 PRAGMA journal_mode = WAL，避免与另一连接的写事务争抢锁。
+    const modeRow = this.db.prepare('PRAGMA journal_mode').get() as { journal_mode?: string } | undefined
+    if (modeRow?.journal_mode?.toLowerCase() !== 'wal') {
+      this.db.exec('PRAGMA journal_mode = WAL')
+    }
     this.migrate()
+    this.ensureIndexes()
   }
 
   close(): void {
@@ -327,7 +332,10 @@ export class BookStore {
   }
 
   private migrate(): void {
-    // 版本号在拿到写锁以后再读：两个进程同时打开旧账本时，后到的那个不会把同一步升级再跑一遍。
+    // 已经是最新 schema 版本时直接无锁返回，不触发 BEGIN IMMEDIATE 写锁争抢。
+    const { user_version: current } = this.db.prepare('PRAGMA user_version').get() as { user_version: number }
+    if (current >= MIGRATIONS.length) return
+    // 需要升级时再在写锁内复查版本号：两个进程同时打开旧账本时，后到的那个不会把同一步升级再跑一遍。
     const step = () => {
       const { user_version: v } = this.db.prepare('PRAGMA user_version').get() as { user_version: number }
       if (v >= MIGRATIONS.length) return false
@@ -336,6 +344,36 @@ export class BookStore {
       return true
     }
     while (this.transaction(step));
+  }
+
+  /**
+   * 幂等确保 work_event 表达式索引存在（不改动列结构与 user_version，100% 向后兼容旧库）：
+   * 索引齐备时纯只读返回，不申请写锁；仅首次打开旧库时补建一次。
+   */
+  private ensureIndexes(): void {
+    const existing = this.db
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name IN ('work_event_op_id', 'work_event_op_period_id', 'work_event_op_sub_period_id')")
+      .all() as { name: string }[]
+    if (existing.length === 3) return
+    this.transaction(() => {
+      this.db.exec(`
+        CREATE INDEX IF NOT EXISTS work_event_op_id
+          ON work_event(operation, id DESC);
+        CREATE INDEX IF NOT EXISTS work_event_op_period_id
+          ON work_event(operation, json_extract(request_json, '$.periodKey'), id DESC);
+        CREATE INDEX IF NOT EXISTS work_event_op_sub_period_id
+          ON work_event(
+            operation,
+            COALESCE(
+              json_extract(request_json, '$.benefit'),
+              json_extract(request_json, '$.kind'),
+              json_extract(request_json, '$.action')
+            ),
+            json_extract(request_json, '$.periodKey'),
+            id DESC
+          );
+      `)
+    })
   }
 
   /** 写事务。已经在事务里时直接执行，由外层提交或回滚。 */
@@ -348,6 +386,20 @@ export class BookStore {
       return result
     } catch (error) {
       this.db.exec('ROLLBACK')
+      throw error
+    }
+  }
+
+  /** 只读快照事务（BEGIN DEFERRED）：在 WAL 模式下获取一致读视图，不申请写锁，不与并发写事务争抢。 */
+  readTransaction<T>(fn: () => T): T {
+    if (this.db.isTransaction) return fn()
+    this.db.exec('BEGIN DEFERRED')
+    try {
+      const result = fn()
+      this.db.exec('COMMIT')
+      return result
+    } catch (error) {
+      if (this.db.isTransaction) this.db.exec('ROLLBACK')
       throw error
     }
   }
@@ -481,8 +533,33 @@ export class BookStore {
     }))
   }
 
-  workEventsByOperation(operation: string): WorkEvent[] {
-    return this.workEvents(undefined, Number.MAX_SAFE_INTEGER, operation)
+  workEventsByOperation(
+    operation: string,
+    filter?: { readonly periodKey?: string; readonly subKey?: string; readonly limit?: number },
+  ): WorkEvent[] {
+    if (!filter?.periodKey && !filter?.subKey && filter?.limit === undefined) {
+      return this.workEvents(undefined, Number.MAX_SAFE_INTEGER, operation)
+    }
+    const clauses = ['operation = ?']
+    const params: (string | number)[] = [operation]
+    if (filter.subKey !== undefined) {
+      clauses.push("COALESCE(json_extract(request_json, '$.benefit'), json_extract(request_json, '$.kind'), json_extract(request_json, '$.action')) = ?")
+      params.push(filter.subKey)
+    }
+    if (filter.periodKey !== undefined) {
+      clauses.push("json_extract(request_json, '$.periodKey') = ?")
+      params.push(filter.periodKey)
+    }
+    params.push(filter.limit ?? Number.MAX_SAFE_INTEGER)
+    const rows = this.db.prepare(
+      `SELECT id, operation, request_json, result_json, created_at FROM work_event WHERE ${clauses.join(' AND ')} ORDER BY id DESC LIMIT ?`,
+    ).all(...params) as {
+      id: number; operation: string; request_json: string; result_json: string; created_at: string
+    }[]
+    return rows.map(row => ({
+      id: row.id, operation: row.operation, request: JSON.parse(row.request_json) as Record<string, unknown>,
+      result: JSON.parse(row.result_json) as Record<string, unknown>, createdAt: row.created_at,
+    }))
   }
 
   workMaterial(id: number): WorkMaterial | undefined {

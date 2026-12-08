@@ -1,3 +1,7 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
 import { createCanvas } from '@napi-rs/canvas'
 import { PDFDocument } from 'pdf-lib'
 import { describe, expect, it, vi } from 'vitest'
@@ -213,7 +217,71 @@ describe('R-3 免费开源本地 OCR 级联与纯文本模型适配', () => {
       { text: '成立日期：2024年12月08日', x: 5, y: 20 },
       { text: '合计 100.00' },
     ])
+    expect(parseNativeOcrJson(JSON.stringify({
+      missingZh: true,
+      lines: [{ text: 'INVOICE 2026', x: 10, y: 20 }],
+    }))).toEqual([{ text: 'INVOICE 2026', x: 10, y: 20 }])
   })
+
+  it('M4：按 cacheDir 复用 ppu-paddle-ocr 实例，且带页眉水印（>12字）的混合扫描 PDF 不再漏跑 OCR', async () => {
+    const cacheDir = mkdtempSync(join(tmpdir(), 'qianlai-paddle-reuse-'))
+    try {
+      const pkgDir = join(cacheDir, 'node_modules', 'ppu-paddle-ocr')
+      mkdirSync(pkgDir, { recursive: true })
+      writeFileSync(join(cacheDir, 'package.json'), '{"name":"ocr-cache"}', 'utf8')
+      writeFileSync(join(pkgDir, 'package.json'), '{"name":"ppu-paddle-ocr","main":"index.cjs"}', 'utf8')
+      const counterPath = join(cacheDir, 'counter.json')
+      writeFileSync(join(pkgDir, 'index.cjs'), `
+        const fs = require('node:fs');
+        const counterPath = ${JSON.stringify(counterPath)};
+        const bump = (key) => {
+          const cur = fs.existsSync(counterPath) ? JSON.parse(fs.readFileSync(counterPath, 'utf8')) : { init: 0, recognize: 0 };
+          cur[key] = (cur[key] || 0) + 1;
+          fs.writeFileSync(counterPath, JSON.stringify(cur));
+          return cur;
+        };
+        exports.PaddleOcrService = class {
+          async initialize() { bump('init'); }
+          async recognize() {
+            const c = bump('recognize');
+            return { text: '复用实例识别成功 第' + c.recognize + '次' };
+          }
+        };
+      `, 'utf8')
+
+      const png = makeSamplePng(['REUSE TEST 2026'])
+      const r1 = await recognizeImageLocally(png, 'image/png', { cacheDir })
+      const r2 = await recognizeImageLocally(png, 'image/png', { cacheDir })
+      expect(r1?.engine).toBe('rapidocr-onnx')
+      expect(r1?.text).toContain('第1次')
+      expect(r2?.text).toContain('第2次')
+      const counts = JSON.parse(await import('node:fs/promises').then(m => m.readFile(counterPath, 'utf8'))) as { init: number; recognize: number }
+      expect(counts.init).toBe(1)
+      expect(counts.recognize).toBe(2)
+
+      // 带页眉/打印时间/签章文字（> 12 字）的混合扫描 PDF 仍应自动触发本地 OCR
+      const doc = await PDFDocument.create()
+      const page = doc.addPage([595, 842])
+      page.drawText('Page 1 of 1  https://etax.example.com/seal', { x: 40, y: 810, size: 10 })
+      const embedded = await doc.embedPng(png)
+      page.drawImage(embedded, { x: 40, y: 500, width: 500, height: 150 })
+      const mixedPdf = Buffer.from(await doc.save())
+
+      const parsed = await parseReferencedPdf(mixedPdf, 1, new AbortController().signal, {
+        customRunner: async () => ({
+          engine: 'rapidocr-onnx',
+          text: '社会保险费缴费证明\n费款所属期：2026年11月\n单位缴纳合计：2700.00\n个人缴纳合计：900.00\n共计 3600.00 元',
+          lines: [{ text: '社会保险费缴费证明' }],
+        }),
+      })
+      expect(parsed.accepted).toBe(true)
+      expect(String(parsed.text).trim().length).toBeGreaterThanOrEqual(12)
+      expect(parsed.ocrEngine).toBe('rapidocr-onnx')
+      expect(String(parsed.ocrText)).toContain('3600.00')
+    } finally {
+      rmSync(cacheDir, { recursive: true, force: true })
+    }
+  }, 15_000)
 
   it('在系统内置 OCR 可用的环境中能完成离线图片识别（不可用时安全返回 null）', async () => {
     const png = makeSamplePng(['INVOICE 2026-12-07', 'TOTAL 1234.56'])

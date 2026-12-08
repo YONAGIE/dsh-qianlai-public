@@ -7,7 +7,8 @@ import {
 } from '@moneycome/fintax-core'
 
 import { effectiveCompanyFacts } from './company-onboarding.js'
-import { packParameter, postingGuide } from './entries.js'
+import { postingGuide } from './entries.js'
+import { bankSubjectCode, housingFundMetadata, type HousingFundPackMetadata } from './pack-meta.js'
 import type { LoadedPack } from './pack.js'
 import { monthRange, PERIOD_KEY, previousPeriod, refuse, todayInChina } from './period.js'
 import { balanceTransferItems, readProfit } from './reports.js'
@@ -93,22 +94,22 @@ export function bankBalanceCheck(store: BookStore, bankSubject: string, periodKe
   return { check: BANK_BALANCE_CHECK, passed: blockers.length === 0, blockers }
 }
 
-/** 当月无公积金参保/缴费/凭证记录，且老板已明确确认不交公积金（entity.has_housing_fund = no）或核对工资表全员个人公积金均为 0 时，不强求零金额公积金计提。 */
+/** 当月无公积金参保/缴费/凭证记录，且老板已明确确认不交公积金或核对工资表全员个人公积金均为 0 时，不强求零金额公积金计提。 */
 function housingFundConfirmedZero(
   store: BookStore,
   periodKey: string,
+  housing: HousingFundPackMetadata,
   vouchers: readonly { readonly eventKind: string; readonly legs: readonly { readonly subjectCode: string }[] }[],
 ): boolean {
-  if (vouchers.some(v => v.eventKind === 'housing_fund' || v.legs.some(l => l.subjectCode === '224104'))) return false
-  const housingContrib = store.workEventsByOperation('local-work:benefit-contribution')
-    .filter(e => e.request.benefit === 'housing' && e.request.periodKey === periodKey)
+  const paymentKinds = new Set(housing.paymentEventKinds)
+  const withholdingCodes = new Set(housing.withholdingSubjectCodes)
+  if (vouchers.some(v => paymentKinds.has(v.eventKind) || v.legs.some(l => withholdingCodes.has(l.subjectCode)))) return false
+  const housingContrib = store.workEventsByOperation('local-work:benefit-contribution', { periodKey, subKey: 'housing' })
   if (housingContrib.length > 0) return false
-  const housingEnroll = store.workEventsByOperation('local-work:benefit-enrollment')
-    .filter(e => e.request.benefit === 'housing' && e.request.periodKey === periodKey)
+  const housingEnroll = store.workEventsByOperation('local-work:benefit-enrollment', { periodKey, subKey: 'housing' })
   if (housingEnroll.length > 0) return false
-  if (store.companyFacts()['entity.has_housing_fund'] === 'no') return true
-  const draft = store.workEventsByOperation('local-work:payroll-draft')
-    .find(e => e.request.periodKey === periodKey)
+  if (store.companyFacts()[housing.optOutFactKey] === 'no') return true
+  const draft = store.workEventsByOperation('local-work:payroll-draft', { periodKey })[0]
   const rows = Array.isArray(draft?.result?.rows) ? (draft.result.rows as { personalHousing?: string }[]) : []
   return rows.length > 0 && rows.every(r => r.personalHousing === '0.00')
 }
@@ -126,13 +127,14 @@ function runChecks(store: BookStore, pack: LoadedPack, periodKey: string, startM
   for (const c of store.statementCoverage()) {
     if (c.to >= startMonth + '-01') coverage.set(c.accountRef, [...(coverage.get(c.accountRef) ?? []), c])
   }
-  const bankSubject = packParameter(pack.payload, 'transaction.account.bank.subject')
+  const bankSubject = bankSubjectCode(pack.payload)
   if (coverage.size === 0 && bankSubject && vouchers.some((v) => v.legs.some((l) => l.subjectCode === bankSubject)))
     coverage.set(UNREGISTERED_BANK_ACCOUNT, [])
 
   const completedClosingItemIds = [...new Set(vouchers.map((v) => v.eventKind))]
-  if (housingFundConfirmedZero(store, periodKey, vouchers) && !completedClosingItemIds.includes('closing.housing_fund_accrual')) {
-    completedClosingItemIds.push('closing.housing_fund_accrual')
+  const housing = housingFundMetadata(pack.payload)
+  if (housing && housingFundConfirmedZero(store, periodKey, housing, vouchers) && !completedClosingItemIds.includes(housing.closingItemId)) {
+    completedClosingItemIds.push(housing.closingItemId)
   }
 
   const prev = previousPeriod(periodKey)
@@ -188,9 +190,15 @@ function runChecks(store: BookStore, pack: LoadedPack, periodKey: string, startM
       case 'closing_item_pending': {
         const item = { kind: b.kind, itemId: b.itemId, itemName: itemName(b.itemId) }
         const guide = postingGuide(pack.payload, b.itemId)
-        if (guide.accepted && guide.variants?.length && guide.variants.every(v => v.supported === false)) {
-          const reasons = [...new Set(guide.variants.map(v => v.reason))]
-          return { ...item, requiresManualReview: true, message: reasons.join(' ') }
+        if (guide.accepted && guide.variants?.length) {
+          const unsupported = guide.variants.filter(
+            (v): v is typeof v & { supported: false; reason: string } =>
+              'supported' in v && v.supported === false && 'reason' in v && typeof v.reason === 'string',
+          )
+          if (unsupported.length === guide.variants.length) {
+            const reasons = [...new Set(unsupported.map(v => v.reason))]
+            return { ...item, requiresManualReview: true, message: reasons.join(' ') }
+          }
         }
         return item
       }

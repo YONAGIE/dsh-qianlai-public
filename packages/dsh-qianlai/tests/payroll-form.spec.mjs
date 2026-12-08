@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import { payrollFormDefinition, registerPayrollForm } from '../client/payroll-work.src.js'
+import { payrollFormDefinition, registerPayrollForm } from '../client/payroll-work.ts'
 
 const card = { kind: 'schedule', earliestMonth: '2026-01', currentMonth: '2026-02', periodKey: '2026-03', mode: 'once', payday: 31 }
 const call = (callId, name = 'moneycome_payroll') => ({ type: 'tool/call', data: { callId, name } })

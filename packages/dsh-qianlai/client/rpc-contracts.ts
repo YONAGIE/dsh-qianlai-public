@@ -1,0 +1,194 @@
+/**
+ * 前后端共享 RPC 与客户端宿主类型契约。
+ * 直接复用服务端导出的 `WorkbenchSnapshot`、`OnboardingView`、`FormField`、`ReportKind`、`MaterialTriage`，
+ * 在编译期锁定字段名与状态枚举，消除手工拼接脚本造成的契约漂移。
+ */
+import type { OnboardingView } from '../src/company-onboarding.js'
+import type { MaterialTriage } from '../src/material-triage.js'
+import type { FormField } from '../src/onboarding-fields.js'
+import type { ReportKind } from '../src/report-export.js'
+import type {
+  WorkbenchAction,
+  WorkbenchMenuKey,
+  WorkbenchSnapshot,
+  WorkbenchSubpage,
+} from '../src/workbench.js'
+
+export type {
+  FormField,
+  MaterialTriage,
+  OnboardingView,
+  ReportKind,
+  WorkbenchAction,
+  WorkbenchMenuKey,
+  WorkbenchSnapshot,
+  WorkbenchSubpage,
+}
+
+export interface RpcRefusal {
+  readonly accepted: false
+  readonly code: string
+  readonly message: string
+  readonly details?: Record<string, unknown>
+}
+
+export type RpcResponse<T> =
+  | { readonly ok: true; readonly value: T }
+  | { readonly ok: false; readonly error: { readonly message: string; readonly code?: string } }
+
+export interface WorkbenchRpcSnapshotRequest {
+  readonly sessionId: string
+  readonly action?: 'snapshot'
+  readonly periodKey?: string
+}
+
+export interface WorkbenchRpcDownloadRequest {
+  readonly sessionId: string
+  readonly action: 'download-report'
+  readonly id: string
+  readonly kind: ReportKind
+  readonly periodKey: string
+}
+
+export interface BinaryDownloadPayload {
+  readonly accepted: true
+  readonly fileName: string
+  readonly base64: string
+}
+
+export interface RpcMethodMap {
+  'qianlai/workbench': {
+    request: WorkbenchRpcSnapshotRequest | WorkbenchRpcDownloadRequest
+    response: WorkbenchSnapshot | BinaryDownloadPayload | RpcRefusal
+  }
+  'qianlai/company-onboarding': {
+    request: Record<string, unknown>
+    response: OnboardingView | RpcRefusal | Record<string, unknown>
+  }
+  'qianlai/company-report': {
+    request: Record<string, unknown>
+    response: BinaryDownloadPayload | RpcRefusal | Record<string, unknown>
+  }
+  'qianlai/material-archive': {
+    request: { readonly callId: string; readonly sessionId: string; readonly matterId: number; readonly materialId: number }
+    response: BinaryDownloadPayload | RpcRefusal
+  }
+  'qianlai/wechat': {
+    request: { readonly action: string; readonly sessionId?: string }
+    response: Record<string, unknown>
+  }
+  'qianlai/tax-onboarding': {
+    request: Record<string, unknown>
+    response: Record<string, unknown>
+  }
+}
+
+export interface ClientConnection {
+  readonly rpc: {
+    call<M extends keyof RpcMethodMap>(
+      path: string,
+      method: M,
+      payload: RpcMethodMap[M]['request'],
+      signal?: AbortSignal,
+    ): Promise<RpcResponse<RpcMethodMap[M]['response']>>
+    call(path: string, method: string, payload: Record<string, unknown>, signal?: AbortSignal): Promise<RpcResponse<unknown>>
+  }
+}
+
+export interface ClientSessionEvent {
+  readonly type: string
+  readonly seq?: number
+  readonly surfaceOp?: string
+  readonly data?: {
+    readonly name?: string
+    readonly callId?: string
+    readonly arguments?: string
+    readonly turn?: number
+    readonly reason?: { readonly kind?: string }
+    readonly message?: {
+      readonly isError?: boolean
+      readonly source?: { readonly kind?: string; readonly callId?: string }
+      readonly content?: readonly { readonly type?: string; readonly text?: string }[]
+    }
+  }
+}
+
+export interface ClientInjectScope {
+  effect(fn: () => unknown, label?: string): void
+  connection?: ClientConnection
+  sessions?: {
+    binding(sessionId: string): {
+      eventSource?: {
+        getSnapshot(): {
+          revision: number
+          change: { kind: string; entries: Array<{ event: ClientSessionEvent }> }
+          entries: Array<{ event: ClientSessionEvent }>
+        }
+        subscribe(fn: () => void): () => void
+      }
+    } | undefined
+    scope(sessionId: string): { get(name: string): { send(text: string): Promise<unknown>; input?: { pickFiles?: (sessionId: string) => void; canPickFiles?: (sessionId: string) => boolean } } | undefined } | undefined
+  }
+  theme?: { overrideTokens(id: string, tokens: Record<string, unknown>): () => void }
+  sidebarRight?: {
+    commandTarget(arg: null): { sessionId: string } | null
+    isExpanded(): boolean
+    active(): { kind?: string } | null
+    openTabFromTarget(tab: string, target: unknown): void
+    close?: () => void
+    collapse?: () => void
+  }
+  sidebarRightTabs?: { register(tab: Record<string, unknown>): unknown }
+  uiConversation?: {
+    events: {
+      register(def: Record<string, unknown>): unknown
+      entries(): Array<{ kind?: string }>
+    }
+  }
+  [key: string]: unknown
+}
+
+export interface ClientContext {
+  inject(dependencies: readonly string[], callback: (scope: ClientInjectScope) => void): void
+  readonly slots: {
+    inject(name: string, callback: () => unknown): unknown
+    register(descriptor: Record<string, unknown>, component: unknown): unknown
+  }
+}
+
+export type JsxFn = (type: unknown, props: Record<string, unknown>, key?: string | number) => unknown
+
+export interface WorkbenchClientState {
+  readonly loading: boolean
+  readonly error: string | null
+  readonly snapshot: WorkbenchSnapshot | null
+  readonly subpage: WorkbenchSubpage
+  readonly selectedPeriod?: string
+}
+
+export interface WorkbenchClientApi {
+  getState(sessionId: string): WorkbenchClientState
+  subscribe(listener: () => void): () => void
+  refresh(sessionId: string, periodKey?: string): Promise<WorkbenchSnapshot | null>
+  setPeriod(sessionId: string, periodKey: string): Promise<WorkbenchSnapshot | null>
+  openSubpage(sessionId: string, subpage: WorkbenchSubpage): void
+  toggleSidebar(sessionId: string): void
+  runAction(sessionId: string, action: WorkbenchAction): void
+  downloadReport(
+    sessionId: string,
+    item: { readonly id: string; readonly kind: ReportKind; readonly periodKey: string },
+  ): Promise<BinaryDownloadPayload | RpcRefusal>
+}
+
+export interface ClientDepsBase {
+  readonly jsx: JsxFn
+  readonly useState: <S>(initial: S | (() => S)) => [S, (next: S | ((prev: S) => S)) => void]
+  readonly useEffect?: (effect: () => void | (() => void), deps?: readonly unknown[]) => void
+  readonly useRef?: <T>(initial: T) => { current: T }
+  readonly useId?: () => string
+  readonly usePreset?: (useSessions: unknown, sessionId: string) => unknown
+  readonly toolResultText?: (event: unknown) => string | undefined
+  readonly buttonStyle?: Record<string, unknown>
+  readonly panelSectionStyle?: Record<string, unknown>
+  readonly workbenchClient?: WorkbenchClientApi
+}

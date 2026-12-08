@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import { materialRetryDefinition, registerMaterialRetry } from '../client/material-chat.src.js'
+import { materialRetryDefinition, registerMaterialRetry } from '../client/material-chat.ts'
 
 const failed = { accepted: false, code: 'FILE_FORMAT_MISMATCH', material: { id: 1, name: '合成流水.pdf', status: 'failed' } }
 const read = { accepted: true, material: { id: 2, name: '合成发票.pdf', status: 'read' } }

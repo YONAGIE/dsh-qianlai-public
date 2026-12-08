@@ -1,8 +1,7 @@
-/* global AbortController, AbortSignal, window */
 
 export function createWorkbenchClient({ getConnection, openSidebar, toggleSidebar, sendReply, pickFiles }) {
   const states = new Map()
-  const listeners = new Set()
+  const listeners = new Set<(sessionId: string, entry: unknown) => void>()
 
   function ensure(sessionId) {
     let entry = states.get(sessionId)
@@ -27,7 +26,7 @@ export function createWorkbenchClient({ getConnection, openSidebar, toggleSideba
     return ensure(sessionId)
   }
 
-  async function refresh(sessionId, requestedPeriod) {
+  async function refresh(sessionId: string, requestedPeriod?: string) {
     const conn = getConnection()
     if (!sessionId || !conn?.rpc?.call) return null
     const entry = ensure(sessionId)

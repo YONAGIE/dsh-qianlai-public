@@ -12,7 +12,8 @@ import {
   extractTrialBalanceFromPdfLayout,
   parseOfdDocument,
 } from '../src/document-extractors.js'
-import { readUpload } from '../src/uploads.js'
+import { triageDocumentText } from '../src/material-triage.js'
+import { isPathWithinRoot, readUpload, shouldTriggerPdfOcr } from '../src/uploads.js'
 
 /** 构造合法的最小标准 ZIP（用于合成 OFD 测试归档，零外部依赖）。 */
 function buildSyntheticZip(files: readonly { name: string; content: Buffer; deflate?: boolean }[]): Buffer {
@@ -259,5 +260,166 @@ describe('R-1 零费用数电票 XML/OFD 直读与 PDF 坐标级结构化提取'
       personalTotal: '900.00',
       total: '3600.00',
     })
+  })
+
+  it('P1 加固：税率小数无浮点污染、余额表 headerBottomY 取子表头最低 Y、损坏 OFD 不崩溃且 Windows 路径忽略大小写', async () => {
+    // 1. 浮点易错税率 0.07 / 0.14 / 0.015 精确格式化
+    for (const [raw, expected] of [['0.07', '7%'], ['0.14', '14%'], ['0.015', '1.5%'], ['0.0056', '0.56%']] as const) {
+      const xml = SAMPLE_INVOICE_XML.replace('<TaxRate>0.01</TaxRate>', `<TaxRate>${raw}</TaxRate>`)
+      expect(extractInvoiceFromXml(xml)?.taxRate).toBe(expected)
+    }
+
+    // 2. 余额表借贷子表头高度交错时，headerBottomY 正确取两者最低 Y
+    const staggeredTb = [
+      { x: 249, y: 792, text: '科 目 余 额 表' },
+      { x: 46, y: 708, text: '科目编码' },
+      { x: 459, y: 720, text: '期末余额' },
+      { x: 471, y: 700, text: '借方' },
+      { x: 526, y: 690, text: '贷方' },
+      { x: 53, y: 660, text: '1002' },
+      { x: 98, y: 660, text: '银行存款' },
+      { x: 461, y: 660, text: '10,000.00' },
+      { x: 53, y: 630, text: '4001' },
+      { x: 98, y: 630, text: '实收资本' },
+      { x: 516, y: 630, text: '10,000.00' },
+    ]
+    expect(extractTrialBalanceFromPdfLayout({ width: 596, height: 843, tokens: staggeredTb }, staggeredTb.map(t => t.text).join('\n')))
+      .toMatchObject({ verified: true, debitTotal: '10000.00', creditTotal: '10000.00' })
+
+    // 3. 损坏 deflate 流的 OFD 不抛未捕获异常
+    const goodOfd = buildSyntheticZip([
+      { name: 'Doc_0/Attachs/original_invoice.xml', content: Buffer.from(SAMPLE_INVOICE_XML, 'utf8'), deflate: true },
+    ])
+    // 破坏第一个条目压缩载荷字节（保持 ZIP 头有效）
+    const corruptOfd = Buffer.from(goodOfd)
+    const payloadOffset = 30 + Buffer.byteLength('Doc_0/Attachs/original_invoice.xml', 'utf8')
+    corruptOfd.fill(0xff, payloadOffset, payloadOffset + 16)
+    expect(() => parseOfdDocument(corruptOfd)).not.toThrow()
+    expect(parseOfdDocument(corruptOfd)).toBeUndefined()
+
+    const dir = mkdtempSync(join(tmpdir(), 'qianlai-p1-ofd-'))
+    try {
+      const uploads = join(dir, 'attachments')
+      mkdirSync(uploads, { recursive: true })
+      const corruptPath = join(uploads, 'corrupt.ofd')
+      writeFileSync(corruptPath, corruptOfd)
+      expect(await readUpload(dir, corruptPath)).toMatchObject({ accepted: false, code: 'FILE_PARSE_FAILED' })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+
+    // 4. Windows 路径 startsWith 大小写不敏感，POSIX 保持大小写敏感
+    expect(isPathWithinRoot('D:\\DSH\\Attachments\\inv.pdf', 'd:\\dsh\\attachments', 'win32')).toBe(true)
+    expect(isPathWithinRoot('D:\\DSH\\attachments-other\\inv.pdf', 'd:\\dsh\\attachments', 'win32')).toBe(false)
+    expect(isPathWithinRoot('/tmp/DSH/attachments/inv.pdf', '/tmp/dsh/attachments', 'linux')).toBe(false)
+    expect(isPathWithinRoot('/tmp/dsh/attachments/inv.pdf', '/tmp/dsh/attachments', 'linux')).toBe(true)
+  })
+
+  it('M4 泛化：真实招行单栏带符号流水、金蝶 0.00 占位多栏余额表与柠檬云单栏方向余额表均精确抽取', () => {
+    // 1. 招商银行历史交易明细（单栏带 +/- 符号交易金额 + 联机余额 + 无「期初余额」表头）
+    const cmbTokens = [
+      { x: 60, y: 780, text: '招商银行企业网银历史交易明细' },
+      { x: 40, y: 745, text: '账户名称：合成科技咨询有限公司' },
+      { x: 320, y: 745, text: '本方账号：5719 0888 1010 8890' },
+      { x: 40, y: 720, text: '查询起止日期：2026/11/01 至 2026/11/30' },
+      { x: 45, y: 680, text: '交易时间' },
+      { x: 170, y: 680, text: '业务类型' },
+      { x: 280, y: 680, text: '交易金额' },
+      { x: 375, y: 680, text: '联机余额' },
+      { x: 465, y: 680, text: '对方单位' },
+      { x: 45, y: 645, text: '2026/11/06 09:30:12' },
+      { x: 170, y: 645, text: '咨询服务回款' },
+      { x: 280, y: 645, text: '+25,250.00' },
+      { x: 375, y: 645, text: '75,250.00' },
+      { x: 465, y: 645, text: '星澜数字有限公司' },
+      { x: 45, y: 610, text: '2026/11/12 14:15:00' },
+      { x: 170, y: 610, text: '支付办公租金' },
+      { x: 280, y: 610, text: '-3,500.00' },
+      { x: 375, y: 610, text: '71,750.00' },
+      { x: 465, y: 610, text: '合成物业管理处' },
+    ]
+    const cmbRaw = cmbTokens.map(t => t.text).join('\n')
+    expect(triageDocumentText('cmb-nov.pdf', cmbRaw, '合成科技咨询有限公司')).toMatchObject({
+      category: 'bank_statement',
+      bankName: '招商银行',
+      period: '2026-11',
+    })
+    expect(extractBankStatementFromPdfLayout({ width: 596, height: 843, tokens: cmbTokens }, cmbRaw)).toMatchObject({
+      kind: 'bank_statement',
+      verified: true,
+      bankName: '招商银行',
+      accountTail: '8890',
+      periodStart: '2026-11-01',
+      periodEnd: '2026-11-30',
+      rows: [
+        { rowNumber: 1, occurredAt: '2026-11-06', direction: 'in', amount: '25250.00', balanceAfter: '75250.00' },
+        { rowNumber: 2, occurredAt: '2026-11-12', direction: 'out', amount: '3500.00', balanceAfter: '71750.00' },
+      ],
+    })
+
+    // 2. 金蝶/用友风格多栏发生额及余额表（空列打印 0.00 占位）
+    const kingdeeTokens = [
+      { x: 220, y: 790, text: '发生额及余额表' },
+      { x: 220, y: 760, text: '期间：2026年第10期' },
+      { x: 40, y: 720, text: '科目代码' },
+      { x: 120, y: 720, text: '科目名称' },
+      { x: 290, y: 732, text: '本期发生额' },
+      { x: 270, y: 710, text: '借方' },
+      { x: 330, y: 710, text: '贷方' },
+      { x: 470, y: 732, text: '期末余额' },
+      { x: 450, y: 710, text: '借方' },
+      { x: 525, y: 710, text: '贷方' },
+      { x: 40, y: 675, text: '1002' },
+      { x: 120, y: 675, text: '银行存款' },
+      { x: 450, y: 675, text: '50,000.00' },
+      { x: 525, y: 675, text: '0.00' },
+      { x: 40, y: 640, text: '4001' },
+      { x: 120, y: 640, text: '实收资本' },
+      { x: 450, y: 640, text: '0.00' },
+      { x: 525, y: 640, text: '50,000.00' },
+    ]
+    expect(extractTrialBalanceFromPdfLayout({ width: 596, height: 843, tokens: kingdeeTokens }, kingdeeTokens.map(t => t.text).join('\n')))
+      .toMatchObject({
+        verified: true,
+        balanced: true,
+        periodKey: '2026-10',
+        debitTotal: '50000.00',
+        creditTotal: '50000.00',
+        balances: [
+          { subjectCode: '1002', side: 'debit', amount: '50000.00' },
+          { subjectCode: '4001', side: 'credit', amount: '50000.00' },
+        ],
+      })
+
+    // 3. 柠檬云单栏「方向 + 期末余额」科目余额表
+    const singleTbTokens = [
+      { x: 220, y: 790, text: '总账科目余额表' },
+      { x: 40, y: 720, text: '科目编号' },
+      { x: 130, y: 720, text: '科目名称' },
+      { x: 450, y: 732, text: '期末余额' },
+      { x: 430, y: 710, text: '方向' },
+      { x: 495, y: 710, text: '余额' },
+      { x: 40, y: 670, text: '1002' },
+      { x: 130, y: 670, text: '银行存款' },
+      { x: 430, y: 670, text: '借' },
+      { x: 495, y: 670, text: '30,000.00' },
+      { x: 40, y: 635, text: '4001' },
+      { x: 130, y: 635, text: '实收资本' },
+      { x: 430, y: 635, text: '贷' },
+      { x: 495, y: 635, text: '30,000.00' },
+    ]
+    expect(extractTrialBalanceFromPdfLayout({ width: 596, height: 843, tokens: singleTbTokens }, singleTbTokens.map(t => t.text).join('\n')))
+      .toMatchObject({
+        verified: true,
+        balanced: true,
+        debitTotal: '30000.00',
+        creditTotal: '30000.00',
+      })
+
+    // 4. 混合扫描 PDF 页眉/签章水印阈值判断
+    expect(shouldTriggerPdfOcr('第 1 页 共 1 页 打印日期：2026-11-30 电子签章已验真', undefined)).toBe(true)
+    expect(shouldTriggerPdfOcr('扫描全能王 CamScanner https://camscanner.com/1234', undefined)).toBe(true)
+    expect(shouldTriggerPdfOcr('合成有限公司 电子普通发票 发票号码：26332000002611999001 价税合计 ¥25,250.00', { verified: true })).toBe(false)
+    expect(shouldTriggerPdfOcr('发票号码：26332000002611999001\n开票日期：2026-11-05\n购买方：合成有限公司\n销售方：服务有限公司\n价税合计 ¥25,250.00', undefined)).toBe(false)
   })
 })

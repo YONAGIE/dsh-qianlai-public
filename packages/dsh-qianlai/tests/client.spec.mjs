@@ -1,33 +1,18 @@
-import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
 import { describe, expect, it, vi } from 'vitest'
 
-import { onboardingFieldError } from '../client/onboarding-chat.src.js'
-import { createOnboardingDateInput } from '../client/onboarding-date.src.js'
+import { buildClientBundle } from '../scripts/build-client.mjs'
 import { taxFields } from '../src/onboarding-fields.js'
 import { taxRegionCities, taxScanCities } from '../src/tax-portals.js'
 
+const bundledClientSource = await buildClientBundle(new URL('..', import.meta.url), {
+  taxFields,
+  taxRegionCities,
+  taxScanCities: taxScanCities(),
+})
+
 function makeClient() {
-  const reportChat = readFileSync(new URL('../client/report-chat.src.js', import.meta.url), 'utf8').replace(/^export /gm, '')
-  const source = readFileSync(new URL('../client/client.src.js', import.meta.url), 'utf8')
-    .replace('/* tax-region-catalogue */ {}', JSON.stringify(taxRegionCities))
-    .replace('/* tax-fields */ []', JSON.stringify(taxFields))
-    .replace('/* material-chat-client */', () => 'function registerMaterialRetry() {}')
-    .replace('/* material-archive-chat-client */', () => 'function registerMaterialArchiveChat() {}')
-    .replace('/* payroll-work-client */', () => 'function registerPayrollForm() {}')
-    .replace('/* workbench-dock-client */', () =>
-      readFileSync(new URL('../client/workbench-dock.src.js', import.meta.url), 'utf8').replace(/^export /gm, ''))
-    .replace('/* batch-triage-chat-client */', () =>
-      readFileSync(new URL('../client/batch-triage-chat.src.js', import.meta.url), 'utf8').replace(/^export /gm, ''))
-    .replace('/* workbench-panel-client */', () =>
-      readFileSync(new URL('../client/workbench-panel.src.js', import.meta.url), 'utf8').replace(/^export /gm, ''))
-    .replace('/* tax-scan-cities */ {}', JSON.stringify(taxScanCities()))
-    .replace('/* onboarding-date-client */', () => createOnboardingDateInput.toString())
-    .replace('/* report-chat-client */', () => reportChat)
-    .replace('/* onboarding-chat-client */', () => onboardingFieldError.toString() +
-      '\nfunction registerOnboardingChat(_ctx, client) { window.onboardingClient = client }')
-    .replace('/* invoice-chat-client */', () =>
-      readFileSync(new URL('../client/invoice-chat.src.js', import.meta.url), 'utf8').replace(/^export /gm, ''))
+  const source = bundledClientSource
   const fibers = new Map()
   const pendingEffects = []
   const intervals = new Map()
@@ -90,11 +75,25 @@ function makeClient() {
         && dependencies.every((value, item) => Object.is(value, previous.dependencies[item]))
       if (!unchanged) pendingEffects.push({ fiber, index, callback, dependencies })
     },
+    useCallback(callback, dependencies) {
+      const fiber = activeFiber
+      const index = hookIndex++
+      const previous = fiber.hooks[index]
+      const unchanged = previous && dependencies && dependencies.length === previous.dependencies?.length
+        && dependencies.every((value, item) => Object.is(value, previous.dependencies[item]))
+      if (unchanged) return previous.callback
+      fiber.hooks[index] = { callback, dependencies }
+      return callback
+    },
+    useSyncExternalStore(_subscribe, getSnapshot) {
+      return getSnapshot()
+    },
   }
   const jsx = (type, props, key) => ({ type, props, key })
   const window = {
     crypto: { randomUUID: () => 'synthetic-flow' },
     __ModuleLoader__: { load(definition) { this.factory = definition.factory } },
+    __QIANLAI_TEST_HOOK__: { onOnboardingClient(client) { window.onboardingClient = client } },
   }
   const timerSet = globalThis.setTimeout
   const timerClear = globalThis.clearTimeout
