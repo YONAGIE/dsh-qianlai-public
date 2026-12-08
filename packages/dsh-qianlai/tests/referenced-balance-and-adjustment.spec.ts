@@ -474,6 +474,105 @@ describe('M5 核心业务闭环：7 条余额引用规则、受控手工调整�
       { subjectCode: '1601', side: 'debit', amount: '500.00' },
       { subjectCode: '4001', side: 'credit', amount: '62000.00' },
     ], NOW)).toMatchObject({ accepted: false, code: 'OPENING_REFERENCED_BALANCE_CONSUMED' })
+
+    // D. 回归：带期初 1602 累计折旧且无后续折旧凭证时，重录期初不得双计死锁；有后续折旧后仅按真实凭证消耗 + 新期初 1602 校验
+    const contraStore = new BookStore(':memory:')
+    stores.push(contraStore)
+    expect(openBook(contraStore, { companyName: '期初累计折旧回归测试有限公司', taxId: '91330106MA2M500010', accountingStartMonth: '2026-11' }))
+      .toMatchObject({ accepted: true })
+    expect(setOpeningBalances(contraStore, pack, [
+      { subjectCode: '1002', side: 'debit', amount: '50000.00' },
+      { subjectCode: '1601', side: 'debit', amount: '10000.00' },
+      { subjectCode: '1602', side: 'credit', amount: '6000.00' },
+      { subjectCode: '4001', side: 'credit', amount: '54000.00' },
+    ], NOW)).toMatchObject({ accepted: true })
+
+    // 尚未计提任何折旧凭证，仅调整期初银行存款并原样保留 1601=10000 / 1602=6000，必须放行
+    expect(setOpeningBalances(contraStore, pack, [
+      { subjectCode: '1002', side: 'debit', amount: '51000.00' },
+      { subjectCode: '1601', side: 'debit', amount: '10000.00' },
+      { subjectCode: '1602', side: 'credit', amount: '6000.00' },
+      { subjectCode: '4001', side: 'credit', amount: '55000.00' },
+    ], NOW)).toMatchObject({ accepted: true })
+
+    // 计提一笔 1000 元后续折旧后：保留 1601=10000 / 1602=6000（净额 4000 >= 1000）应放行，但改大 1602 至 9500（1000+9500 > 10000）必须拦截
+    expect(recordEntry(contraStore, pack, {
+      date: '2026-11-30',
+      summary: '期初固定资产11月折旧1000',
+      eventKind: 'closing.depreciation',
+      facts: { 'source.event': 'opening:1601', 'recognition.period': '2026-11' },
+      amounts: {
+        declared: '1000.00', allocation_admin: '1000.00',
+        allocation_delivery: '0.00', allocation_selling: '0.00',
+        allocation_production: '0.00', allocation_research: '0.00',
+        allocation_development: '0.00', allocation_construction: '0.00',
+      },
+    }, NOW)).toMatchObject({ accepted: true })
+
+    expect(setOpeningBalances(contraStore, pack, [
+      { subjectCode: '1002', side: 'debit', amount: '52000.00' },
+      { subjectCode: '1601', side: 'debit', amount: '10000.00' },
+      { subjectCode: '1602', side: 'credit', amount: '6000.00' },
+      { subjectCode: '4001', side: 'credit', amount: '56000.00' },
+    ], NOW)).toMatchObject({ accepted: true })
+
+    const contraBlocked = setOpeningBalances(contraStore, pack, [
+      { subjectCode: '1002', side: 'debit', amount: '55500.00' },
+      { subjectCode: '1601', side: 'debit', amount: '10000.00' },
+      { subjectCode: '1602', side: 'credit', amount: '9500.00' },
+      { subjectCode: '4001', side: 'credit', amount: '56000.00' },
+    ], NOW)
+    expect(contraBlocked).toMatchObject({ accepted: false, code: 'OPENING_REFERENCED_BALANCE_CONSUMED' })
+    if (!contraBlocked.accepted) expect(contraBlocked.message).toContain('1000.00')
+
+    // E. 回归：首期未传残值（默认 0）次月企图补非零残值触发漂移拦截；非法残值字符串直接报 SCHEDULE_RESIDUAL_INVALID
+    const buyZeroRes = recordEntry(store, pack, {
+      date: '2026-10-15',
+      summary: '购入未填残值设备',
+      eventKind: 'equipment_purchase',
+      facts: { 'settlement.method': 'bank', 'asset.treatment': 'capitalize', 'asset.in_service_period': '2026-10', 'asset.useful_months': '12' },
+      amounts: { invoice_total: '12000.00' },
+    }, NOW)
+    if (!buyZeroRes.accepted || !('voucherNo' in buyZeroRes)) throw Error('expected buyZeroRes')
+
+    expect(recordEntry(store, pack, {
+      date: '2026-11-30',
+      summary: '11月按默认零残值计提折旧',
+      eventKind: 'closing.depreciation',
+      facts: { 'source.event': buyZeroRes.voucherNo, 'recognition.period': '2026-11' },
+      amounts: {
+        declared: '1000.00', allocation_admin: '1000.00',
+        allocation_delivery: '0.00', allocation_selling: '0.00',
+        allocation_production: '0.00', allocation_research: '0.00',
+        allocation_development: '0.00', allocation_construction: '0.00',
+      },
+    }, NOW)).toMatchObject({ accepted: true })
+
+    expect(recordEntry(store, pack, {
+      date: '2026-12-31',
+      summary: '12月企图补传非零残值',
+      eventKind: 'closing.depreciation',
+      facts: { 'source.event': buyZeroRes.voucherNo, 'recognition.period': '2026-12', 'asset.residual_amount': '1200.00' },
+      amounts: {
+        declared: '900.00', allocation_admin: '900.00',
+        allocation_delivery: '0.00', allocation_selling: '0.00',
+        allocation_production: '0.00', allocation_research: '0.00',
+        allocation_development: '0.00', allocation_construction: '0.00',
+      },
+    }, NOW)).toMatchObject({ accepted: false, code: 'SCHEDULE_PARAMETER_DRIFT' })
+
+    expect(recordEntry(store, pack, {
+      date: '2026-12-31',
+      summary: '12月传入非法残值字符串',
+      eventKind: 'closing.depreciation',
+      facts: { 'source.event': buyWithSchedule.voucherNo, 'recognition.period': '2026-12', 'asset.residual_amount': 'abc' },
+      amounts: {
+        declared: '1000.00', allocation_admin: '1000.00',
+        allocation_delivery: '0.00', allocation_selling: '0.00',
+        allocation_production: '0.00', allocation_research: '0.00',
+        allocation_development: '0.00', allocation_construction: '0.00',
+      },
+    }, NOW)).toMatchObject({ accepted: false, code: 'SCHEDULE_RESIDUAL_INVALID' })
   })
 
   it('5. 商贸/硬件类经营（goods）与建档准入对齐并自动推导 entity.sells_goods = yes', () => {
