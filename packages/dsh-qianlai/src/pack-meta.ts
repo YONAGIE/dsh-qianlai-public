@@ -121,3 +121,32 @@ export function payrollAndSocialEventKinds(pack: AccountingPackPayload): Payroll
 
   return { payrollPaid, payrollAccrual, socialPaid, socialAccrual }
 }
+
+/**
+ * 从会计包推导禁止由 `manual.adjustment` 手工调整直接修改的受控科目（无硬编码科目号）：
+ * - 月结损益结转目标科目（如 `4103` 本年利润，仅能由结账流程生成）
+ * - 个人垫付逐笔核销台账科目（如 `224102`）
+ * - 余额引用规则逐笔追踪的源科目与累计抵减科目（如 `1601`/`1602`/`1123`/`222101`/`224103`）
+ */
+export function protectedAdjustmentSubjects(pack: AccountingPackPayload): Map<string, string> {
+  const subjects = new Map<string, string>()
+  for (const item of pack.closingItems) {
+    const target = item.balanceTransfer?.toSubjectCode
+    if (target) subjects.set(target, `月结「${item.itemName}」专用科目`)
+  }
+  for (const table of pack.decisionTables) {
+    for (const rule of table.rules) {
+      if (isSkipRule(rule)) continue
+      if (rule.settlesPostedEvent) {
+        subjects.set(rule.settlesPostedEvent.liabilitySubjectCode, '个人垫付逐笔台账受控科目')
+      }
+      if (rule.referencedBalance) {
+        subjects.set(rule.referencedBalance.subjectCode, '余额引用逐笔台账受控科目')
+        if (rule.referencedBalance.consumptionSubjectCode) {
+          subjects.set(rule.referencedBalance.consumptionSubjectCode, '余额引用累计抵减受控科目')
+        }
+      }
+    }
+  }
+  return subjects
+}

@@ -7,6 +7,7 @@ import { optionalCompanyFactLabels } from './pack-meta.js'
 import type { LoadedPack } from './pack.js'
 import { PERIOD_KEY, previousPeriod, refuse, todayInChina } from './period.js'
 import { readPersonalAdvances } from './personal-advances.js'
+import { openingReferencedBalanceUsages } from './referenced-balances.js'
 import { balanceTransferItems } from './reports.js'
 import { bankAccounts, unrecordedStatementLines } from './statements.js'
 import type { BookStore, SubjectMovement } from './store.js'
@@ -241,6 +242,28 @@ export function prepareOpeningBalances(store: BookStore, pack: LoadedPack, balan
         'OPENING_ADVANCE_ALREADY_REPAID',
         `期初个人垫付已有 ${openingAdvance.repaidAmount} 元有效还款凭证，修改后的期初余额不能小于已还金额。请先作废对应还款凭证。`,
         { repaid: openingAdvance.repaidAmount, subjectCode: currentAdvances.liabilitySubjectCode },
+      )
+    }
+  }
+  for (const usage of openingReferencedBalanceUsages(store, pack.payload)) {
+    const nextRow = rows.find(row => row.subjectCode === usage.subjectCode)
+    const nextBalance = nextRow
+      ? (usage.sourceDirection === 'debit' ? nextRow.netDebitCents : -nextRow.netDebitCents)
+      : 0n
+    // 若同时存在期初累计折旧等备抵科目，修改后的净额也不能低于已经消耗的累计金额
+    let contraCents = 0n
+    if (usage.consumptionSubjectCode && usage.consumptionSubjectCode !== usage.subjectCode) {
+      const contraRow = rows.find(row => row.subjectCode === usage.consumptionSubjectCode)
+      if (contraRow) {
+        contraCents = usage.sourceDirection === 'debit' ? -contraRow.netDebitCents : contraRow.netDebitCents
+        if (contraCents < 0n) contraCents = 0n
+      }
+    }
+    if (nextBalance < usage.consumedCents + contraCents) {
+      return refuse(
+        'OPENING_REFERENCED_BALANCE_CONSUMED',
+        `期初${usage.subjectName}（${usage.subjectCode}）已有 ${usage.consumedAmount} 元后续折旧、摊销、免征结转或暂估结算凭证，修改后的期初余额不能小于已消耗金额。请先作废对应后续凭证。`,
+        { consumed: usage.consumedAmount, subjectCode: usage.subjectCode },
       )
     }
   }

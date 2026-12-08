@@ -58,7 +58,7 @@ function hasPayrollOrBenefitsActivity(store: BookStore): boolean {
     store.workEventsByOperation('local-work:payroll-draft', { limit: 1 }).length > 0 ||
     store.workEventsByOperation('local-work:payroll-schedule', { limit: 1 }).length > 0 ||
     store.workEventsByOperation('local-work:benefit-contribution', { limit: 1 }).length > 0 ||
-    store.workEventsByOperation('local-work:benefit-paid', { limit: 1 }).length > 0
+    store.workEventsByOperation('local-work:benefit-enrollment', { limit: 1 }).length > 0
   ) {
     return true
   }

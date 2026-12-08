@@ -13,7 +13,7 @@ import {
   type LedgerPosting,
 } from '@moneycome/fintax-core'
 
-import { bankSubjectCode } from './pack-meta.js'
+import { bankSubjectCode, protectedAdjustmentSubjects } from './pack-meta.js'
 import type { LoadedPack } from './pack.js'
 import { isCalendarDate, PERIOD_KEY, refuse, todayInChina, type Refusal } from './period.js'
 import { verifyPersonalAdvanceRepayment } from './personal-advances.js'
@@ -198,6 +198,7 @@ function buildManualAdjustmentPosting(
     return refuse('ADJUSTMENT_LEGS_INVALID', '受控手工调整凭证须提供 2–20 条显式借贷分录（adjustmentLegs）。')
   }
   const subjects = new Map(pack.payload.catalogs[0]!.subjects.map((s) => [s.subjectCode, s.subjectName]))
+  const protectedSubjects = protectedAdjustmentSubjects(pack.payload)
   const bankSubject = bankSubjectCode(pack.payload)
   let debitCents = 0n
   let creditCents = 0n
@@ -211,6 +212,14 @@ function buildManualAdjustmentPosting(
     const subjectName = subjects.get(leg.subjectCode)
     if (!subjectName) {
       return refuse('SUBJECT_UNKNOWN', `会计包科目目录中不存在科目 ${leg.subjectCode}，受控调整凭证拒绝自造科目。`)
+    }
+    const protectedReason = protectedSubjects.get(leg.subjectCode)
+    if (protectedReason) {
+      return refuse(
+        'ADJUSTMENT_PROTECTED_SUBJECT',
+        `科目 ${subjectName}（${leg.subjectCode}）属于${protectedReason}，不能通过手工调整凭证直接修改，请使用对应专项规则以保持总账与明细台账一致。`,
+        { subjectCode: leg.subjectCode, subjectName, reason: protectedReason },
+      )
     }
     const cents = parseAmountToCents(leg.amount)
     if (cents === undefined || cents <= 0n) {
@@ -245,7 +254,7 @@ function buildManualAdjustmentPosting(
     accepted: true,
     posting,
     treatment: '受控手工调整凭证（已校验科目与借贷平衡，建议会计复核）',
-    requiredRoles: [],
+    requiredRoles: ['receipt'],
   }
 }
 
@@ -456,6 +465,26 @@ export function recordEntry(store: BookStore, pack: LoadedPack, input: RecordEnt
   return { accepted: true as const, voucherNo: voucher.voucherNo, ...(corrected ? { correctsVoucherNo: corrected } : {}), ...view }
 }
 
+/** 校验原凭证是否仍被有效后续凭证（个人垫付还款、折旧、摊销、免征结转或暂估结算）引用，区分准确错误码与文案。 */
+function checkActiveSourceConsumers(store: BookStore, voucherNo: string, actionLabel: '作废' | '冲销'): Refusal | undefined {
+  const activeConsumers = store.activeVouchersByFact('source.event', voucherNo)
+  if (!activeConsumers.length) return undefined
+  const consumerKinds = activeConsumers.map(no => store.vouchers({ voucherNo: no })[0]?.eventKind)
+  const allPersonalAdvanceRepayments = consumerKinds.length > 0 && consumerKinds.every(k => k === 'personal_advance_repayment')
+  if (allPersonalAdvanceRepayments) {
+    return refuse(
+      'ADVANCE_HAS_REPAYMENTS',
+      `${voucherNo} 还有有效的个人垫付还款凭证（${activeConsumers.join('、')}），请先作废或冲销对应的还款凭证，再${actionLabel}原垫付凭证。`,
+      { repaymentVouchers: activeConsumers },
+    )
+  }
+  return refuse(
+    'REFERENCED_SOURCE_HAS_CONSUMERS',
+    `${voucherNo} 还有有效的后续关联凭证（${activeConsumers.join('、')}，如折旧、摊销、免征结转或暂估结算），请先作废或冲销对应的后续凭证，再${actionLabel}原凭证。`,
+    { consumerVouchers: activeConsumers },
+  )
+}
+
 /** 校验冲销条件并推算反向分录，供审批和冲销共用。 */
 export function prepareReverseVoucher(
   store: BookStore,
@@ -478,13 +507,8 @@ export function prepareReverseVoucher(
     return refuse('NOT_REVERSIBLE', '结账生成的结转凭证和冲销凭证本身不能再冲销。')
   const existing = store.voucherLinkedTo('correction.reverses', original.voucherNo)
   if (existing) return refuse('ALREADY_REVERSED', `${original.voucherNo} 已经冲销过了，冲销凭证是 ${existing}。`)
-  const activeRepayments = store.activeVouchersByFact('source.event', original.voucherNo)
-  if (activeRepayments.length)
-    return refuse(
-      'ADVANCE_HAS_REPAYMENTS',
-      `${original.voucherNo} 还有有效的个人垫付还款凭证（${activeRepayments.join('、')}），请先作废或冲销对应的还款凭证，再冲销原垫付凭证。`,
-      { repaymentVouchers: activeRepayments },
-    )
+  const consumerBlock = checkActiveSourceConsumers(store, original.voucherNo, '冲销')
+  if (consumerBlock) return consumerBlock
   if (!isCalendarDate(input.date)) return refuse('DATE_INVALID', `日期要写成 YYYY-MM-DD，收到的是 ${input.date}。`)
   if (input.date > todayInChina(now)) return refuse('DATE_IN_FUTURE', `${input.date} 还没到。`)
   const periodKey = input.date.slice(0, 7)
@@ -741,13 +765,8 @@ export function prepareVoidVoucher(
     if (correction)
       return refuse('CORRECTION_ACTIVE', `还有有效更正凭证 ${correction}。要撤回本次更正，请先作废尚未结账的更正凭证，再作废冲销凭证。`, { correctionVoucherNo: correction })
   }
-  const activeRepayments = store.activeVouchersByFact('source.event', voucher.voucherNo)
-  if (activeRepayments.length)
-    return refuse(
-      'ADVANCE_HAS_REPAYMENTS',
-      `${voucher.voucherNo} 还有有效的个人垫付还款凭证（${activeRepayments.join('、')}），请先作废或冲销对应的还款凭证，再作废原垫付凭证。`,
-      { repaymentVouchers: activeRepayments },
-    )
+  const consumerBlock = checkActiveSourceConsumers(store, voucher.voucherNo, '作废')
+  if (consumerBlock) return consumerBlock
   const reason = input.reason.trim()
   if (reason.length < VOID_REASON_MIN_LENGTH || reason.length > VOID_REASON_MAX_LENGTH)
     return refuse('REASON_REQUIRED', `作废要写清原因，${VOID_REASON_MIN_LENGTH} 到 ${VOID_REASON_MAX_LENGTH} 个字。`)

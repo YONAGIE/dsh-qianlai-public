@@ -101,7 +101,7 @@ const READ_ONLY_TOOLS = new Set([
   'moneycome_unrecorded_statement_lines',
   'moneycome_work_progress',
   'moneycome_material_archive',
-  'moneycome_receipt_match',
+  'moneycome_company_report',
   'moneycome_export_review_pack',
 ])
 const POST_ENTRY = '确认记账'

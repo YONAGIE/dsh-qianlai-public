@@ -336,7 +336,22 @@ describe('M5 核心业务闭环：7 条余额引用规则、受控手工调整�
       ],
     }, NOW)).toMatchObject({ accepted: false, code: 'ADJUSTMENT_BANK_GUARD' })
 
-    // 合法重分类调整凭证顺利落账
+    // 涉及受控科目（4103 本年利润、224102 个人垫付、1602 累计折旧）均被禁止
+    for (const protectedCode of ['4103', '224102', '1602', '1601', '224103']) {
+      expect(recordEntry(store, pack, {
+        date: '2026-11-28',
+        summary: `尝试直改受控科目 ${protectedCode}`,
+        eventKind: MANUAL_ADJUSTMENT_KIND,
+        facts: { 'adjustment.reason': '尝试通过手工调整直接修改受控或结转科目' },
+        amounts: {},
+        adjustmentLegs: [
+          { direction: 'debit', subjectCode: protectedCode, amount: '100.00' },
+          { direction: 'credit', subjectCode: '660201', amount: '100.00' },
+        ],
+      }, NOW)).toMatchObject({ accepted: false, code: 'ADJUSTMENT_PROTECTED_SUBJECT' })
+    }
+
+    // 合法重分类调整凭证顺利落账，且与 postingGuide 一致要求 receipt 凭据
     expect(recordEntry(store, pack, {
       date: '2026-11-28',
       summary: '办公费与水电费重分类调整',
@@ -347,14 +362,118 @@ describe('M5 核心业务闭环：7 条余额引用规则、受控手工调整�
         { direction: 'debit', subjectCode: '660205', amount: '500.00' },
         { direction: 'credit', subjectCode: '660201', amount: '500.00' },
       ],
+      evidenceRoles: ['receipt'],
     }, NOW)).toMatchObject({
       accepted: true,
       voucherNo: 'PZ-202611-001',
+      missingEvidence: [],
       legs: [
         { side: '借', subjectCode: '660205', amount: '500.00' },
         { side: '贷', subjectCode: '660201', amount: '500.00' },
       ],
     })
+  })
+
+  it('6. 财务护栏加固：非期初资产缺排期拒绕过、跨月参数防漂移、作废报错区分消费凭证、重录期初拦截已消耗余额', () => {
+    const store = makeBook('2026-10')
+    // A. 新购固定资产未填排期参数时，折旧不得走 opening 兜底绕过直线法
+    const buyNoSchedule = recordEntry(store, pack, {
+      date: '2026-10-10',
+      summary: '购入设备未填排期',
+      eventKind: 'equipment_purchase',
+      facts: { 'settlement.method': 'bank', 'asset.treatment': 'capitalize' },
+      amounts: { invoice_total: '6000.00' },
+    }, NOW)
+    expect(buyNoSchedule).toMatchObject({ accepted: true })
+    if (!buyNoSchedule.accepted || !('voucherNo' in buyNoSchedule)) throw Error('expected buyNoSchedule')
+
+    expect(recordEntry(store, pack, {
+      date: '2026-11-30',
+      summary: '漏传排期尝试绕过折旧校核',
+      eventKind: 'closing.depreciation',
+      facts: { 'source.event': buyNoSchedule.voucherNo, 'recognition.period': '2026-11' },
+      amounts: {
+        declared: '999.00', allocation_admin: '999.00',
+        allocation_delivery: '0.00', allocation_selling: '0.00',
+        allocation_production: '0.00', allocation_research: '0.00',
+        allocation_development: '0.00', allocation_construction: '0.00',
+      },
+    }, NOW)).toMatchObject({ accepted: false, code: 'SCHEDULE_FACTS_REQUIRED' })
+
+    // B. 作废已有有效折旧凭证的原资产凭证，返回 REFERENCED_SOURCE_HAS_CONSUMERS（而非误报个人垫付还款）
+    const buyWithSchedule = recordEntry(store, pack, {
+      date: '2026-10-12',
+      summary: '购入有排期设备',
+      eventKind: 'equipment_purchase',
+      facts: {
+        'settlement.method': 'bank', 'asset.treatment': 'capitalize',
+        'asset.in_service_period': '2026-10', 'asset.useful_months': '12', 'asset.residual_amount': '0.00',
+      },
+      amounts: { invoice_total: '12000.00' },
+    }, NOW)
+    if (!buyWithSchedule.accepted || !('voucherNo' in buyWithSchedule)) throw Error('expected buyWithSchedule')
+
+    const dep1 = recordEntry(store, pack, {
+      date: '2026-11-30',
+      summary: '11月计提折旧',
+      eventKind: 'closing.depreciation',
+      facts: { 'source.event': buyWithSchedule.voucherNo, 'recognition.period': '2026-11' },
+      amounts: {
+        declared: '1000.00', allocation_admin: '1000.00',
+        allocation_delivery: '0.00', allocation_selling: '0.00',
+        allocation_production: '0.00', allocation_research: '0.00',
+        allocation_development: '0.00', allocation_construction: '0.00',
+      },
+    }, NOW)
+    expect(dep1).toMatchObject({ accepted: true })
+
+    // 跨月尝试篡改月数被拦截
+    expect(recordEntry(store, pack, {
+      date: '2026-12-31',
+      summary: '12月企图修改月数',
+      eventKind: 'closing.depreciation',
+      facts: { 'source.event': buyWithSchedule.voucherNo, 'recognition.period': '2026-12', 'asset.useful_months': '6' },
+      amounts: {
+        declared: '2000.00', allocation_admin: '2000.00',
+        allocation_delivery: '0.00', allocation_selling: '0.00',
+        allocation_production: '0.00', allocation_research: '0.00',
+        allocation_development: '0.00', allocation_construction: '0.00',
+      },
+    }, NOW)).toMatchObject({ accepted: false, code: 'SCHEDULE_PARAMETER_DRIFT' })
+
+    const voidBlocked = voidVoucher(store, [], { voucherNo: buyWithSchedule.voucherNo, reason: '尝试作废已提折旧的原资产' }, NOW)
+    expect(voidBlocked).toMatchObject({ accepted: false, code: 'REFERENCED_SOURCE_HAS_CONSUMERS' })
+    if (!voidBlocked.accepted) expect(voidBlocked.message).not.toContain('个人垫付还款')
+
+    // C. 重录期初余额时，若把已被消耗的期初 1601 固定资产改小到低于已提折旧，必须拦截
+    const openingStore = new BookStore(':memory:')
+    stores.push(openingStore)
+    expect(openBook(openingStore, { companyName: '期初护栏测试有限公司', taxId: '91330106MA2M500009', accountingStartMonth: '2026-11' }))
+      .toMatchObject({ accepted: true })
+    expect(setOpeningBalances(openingStore, pack, [
+      { subjectCode: '1002', side: 'debit', amount: '50000.00' },
+      { subjectCode: '1601', side: 'debit', amount: '12000.00' },
+      { subjectCode: '4001', side: 'credit', amount: '62000.00' },
+    ], NOW)).toMatchObject({ accepted: true })
+
+    expect(recordEntry(openingStore, pack, {
+      date: '2026-11-30',
+      summary: '期初固定资产11月折旧',
+      eventKind: 'closing.depreciation',
+      facts: { 'source.event': 'opening:1601', 'recognition.period': '2026-11' },
+      amounts: {
+        declared: '1000.00', allocation_admin: '1000.00',
+        allocation_delivery: '0.00', allocation_selling: '0.00',
+        allocation_production: '0.00', allocation_research: '0.00',
+        allocation_development: '0.00', allocation_construction: '0.00',
+      },
+    }, NOW)).toMatchObject({ accepted: true })
+
+    expect(setOpeningBalances(openingStore, pack, [
+      { subjectCode: '1002', side: 'debit', amount: '61500.00' },
+      { subjectCode: '1601', side: 'debit', amount: '500.00' },
+      { subjectCode: '4001', side: 'credit', amount: '62000.00' },
+    ], NOW)).toMatchObject({ accepted: false, code: 'OPENING_REFERENCED_BALANCE_CONSUMED' })
   })
 
   it('5. 商贸/硬件类经营（goods）与建档准入对齐并自动推导 entity.sells_goods = yes', () => {
