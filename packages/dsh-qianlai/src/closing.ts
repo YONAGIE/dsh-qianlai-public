@@ -33,6 +33,8 @@ export const EVIDENCE_ROLE_NAMES: Readonly<Record<string, string>> = {
   receipt: '付款凭证或报销说明',
 }
 
+const AUTOMATIC_EVIDENCE_ROLES = new Set(['invoice', 'settlement'])
+
 export function evidenceRoleName(role: string): string {
   return EVIDENCE_ROLE_NAMES[role] ?? role
 }
@@ -170,16 +172,48 @@ function runChecks(store: BookStore, pack: LoadedPack, periodKey: string, startM
   const lineById = new Map(lines.map((l) => [String(l.id), l]))
   const voucherByNo = new Map(vouchers.map((v) => [v.voucherNo, v]))
   const itemName = (id: string) => pack.payload.closingItems.find((i) => i.itemId === id)?.itemName ?? id
+  const recoveryHints: {
+    readonly kind: string
+    readonly target?: string
+    readonly missingRoles?: readonly string[]
+    readonly action: string
+  }[] = []
+  const seenRecovery = new Set<string>()
+  const addRecovery = (hint: { kind: string; target?: string; missingRoles?: readonly string[]; action: string }) => {
+    const key = `${hint.kind}:${hint.target ?? ''}`
+    if (seenRecovery.has(key)) return
+    seenRecovery.add(key)
+    recoveryHints.push(hint)
+  }
+
   const describe = (b: ClosingBlocker) => {
     switch (b.kind) {
       case 'statement_gap':
+        addRecovery({
+          kind: b.kind,
+          target: `${b.accountRef} ${b.from}..${b.to}`,
+          action: '补传该缺口日期段的银行对账单并用 moneycome_import_statement 导入。',
+        })
         return { kind: b.kind, account: b.accountRef, from: b.from, to: b.to }
       case 'unexplained_transaction': {
         const line = lineById.get(b.transactionRef)
+        addRecovery({
+          kind: b.kind,
+          action: '问清未关联流水用途后，未记账用 moneycome_record_entry(statementLineIds) 入账；已按发票记过账用 moneycome_link_statement 关联。',
+        })
         return { kind: b.kind, ...(line ? lineView(line) : { lineId: b.transactionRef }) }
       }
       case 'evidence_missing': {
         const v = voucherByNo.get(b.eventRef)
+        const declarable = b.missingRoles.filter(r => !AUTOMATIC_EVIDENCE_ROLES.has(r))
+        addRecovery({
+          kind: b.kind,
+          target: b.eventRef,
+          missingRoles: [...b.missingRoles],
+          action: declarable.length
+            ? `老板确认手上已有对应材料即可直接调 moneycome_add_evidence({ voucherNo: "${b.eventRef}", roles: ${JSON.stringify(declarable)} }) 补挂（无需上传合同或报销单原件）；发票走 moneycome_check_invoice，流水走 moneycome_link_statement。`
+            : '发票须先用 moneycome_check_invoice 核对并关联，银行流水须用 moneycome_link_statement 关联，不走 moneycome_add_evidence。',
+        })
         return {
           kind: b.kind,
           voucherNo: b.eventRef,
@@ -200,9 +234,19 @@ function runChecks(store: BookStore, pack: LoadedPack, periodKey: string, startM
             return { ...item, requiresManualReview: true, message: reasons.join(' ') }
           }
         }
+        addRecovery({
+          kind: b.kind,
+          target: b.itemId,
+          action: `先调 moneycome_posting_guide({ eventKind: "${b.itemId}" }) 查看所需 facts 与金额来源，再用 moneycome_record_entry 入账。`,
+        })
         return item
       }
       case 'entity_fact_unknown':
+        addRecovery({
+          kind: b.kind,
+          target: b.factKey,
+          action: `向老板明确确认后，用 moneycome_set_company_facts({ facts: { "${b.factKey}": "yes" 或 "no" } }) 记录。`,
+        })
         return { kind: b.kind, factKey: b.factKey, itemName: itemName(b.itemId) }
       case 'voucher_unbalanced':
         return {
@@ -224,16 +268,35 @@ function runChecks(store: BookStore, pack: LoadedPack, periodKey: string, startM
   }))
   if (bankSubject) {
     const complete = report.checks.find((c) => c.checkId === 'statement_complete')?.passed ?? true
-    checks.push(periodEnded
+    const bankCheck = periodEnded
       ? bankBalanceCheck(store, bankSubject, periodKey, complete)
-      : { check: BANK_BALANCE_CHECK, passed: false, blockers: [{ kind: 'bank_balance_pending', message: '月末余额待本期结束后核对。' }] })
+      : { check: BANK_BALANCE_CHECK, passed: false, blockers: [{ kind: 'bank_balance_pending', message: '月末余额待本期结束后核对。' }] }
+    if (bankCheck.blockers.some(b => (b as { kind?: string }).kind === 'bank_balance_mismatch')) {
+      addRecovery({
+        kind: 'bank_balance_mismatch',
+        action: '核对期初银行存款余额、是否漏导银行流水，以及已记凭证银行存款金额是否与流水一致。',
+      })
+    }
+    checks.push(bankCheck)
   }
   const openingConfirmed = store.openingBalancesSetAt() !== undefined
   const corrections = store.pendingCorrections(periodKey)
-  if (corrections.length) checks.push({
-    check: '已确认在本月补记的更正凭证已入账', passed: false,
-    blockers: corrections.map(row => ({ kind: 'correction_pending', ...row, replacementPeriod: periodKey })),
-  })
+  if (corrections.length) {
+    addRecovery({
+      kind: 'correction_pending',
+      action: '请用 moneycome_record_entry 并传 correctsVoucherNo 在本月补记更正凭证。',
+    })
+    checks.push({
+      check: '已确认在本月补记的更正凭证已入账', passed: false,
+      blockers: corrections.map(row => ({ kind: 'correction_pending', ...row, replacementPeriod: periodKey })),
+    })
+  }
+  if (!openingConfirmed) {
+    addRecovery({
+      kind: 'opening_balances_unconfirmed',
+      action: '用 moneycome_set_opening_balances 录入起账月初科目余额（若老板明确确认全为零则传空列表 []）。',
+    })
+  }
   checks.push(
     { check: '期初余额已经确认（含全零）', passed: openingConfirmed, blockers: openingConfirmed ? [] : [{ kind: 'opening_balances_unconfirmed' }] },
     { check: '本月业务期间已经结束', passed: periodEnded, blockers: periodEnded ? [] : [{ kind: 'period_not_ended', periodKey }] },
@@ -244,6 +307,7 @@ function runChecks(store: BookStore, pack: LoadedPack, periodKey: string, startM
     statementRange,
     canClose: checks.every((c) => c.passed),
     checks,
+    ...(recoveryHints.length ? { recoveryHints } : {}),
     atClose: [...transferIds].map(itemName),
   }
 }

@@ -281,10 +281,51 @@ function proposeSchedule(store: BookStore, periodKey: string, input: Record<stri
   ] } satisfies PayrollProposal
 }
 
+function diagnoseRowFailure(input: unknown): Record<string, unknown> {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    return { recovery: '每名员工须传对象，包含 employeeId、name 及各项金额（元）。' }
+  }
+  const data = input as Record<string, unknown>
+  const missingFields: string[] = []
+  const invalidAmounts: string[] = []
+  if (!keyText(data.employeeId, 64)) missingFields.push('employeeId')
+  if (!keyText(data.name, 80)) missingFields.push('name')
+  const parsed: Partial<Record<AmountKey, bigint>> = {}
+  for (const key of amounts) {
+    const raw = data[key]
+    if (raw === undefined || (typeof raw === 'string' && !raw.trim())) {
+      missingFields.push(key)
+      continue
+    }
+    const val = money(raw)
+    if (val === undefined) invalidAmounts.push(key)
+    else parsed[key] = val
+  }
+  const details: Record<string, unknown> = {}
+  if (missingFields.length) details.missingFields = missingFields
+  if (invalidAmounts.length) details.invalidAmounts = invalidAmounts
+  if (
+    parsed.gross !== undefined && parsed.personalSocial !== undefined && parsed.personalHousing !== undefined &&
+    parsed.individualTax !== undefined && parsed.otherDeduction !== undefined && parsed.net !== undefined
+  ) {
+    const sum = parsed.net + parsed.personalSocial + parsed.personalHousing + parsed.individualTax + parsed.otherDeduction
+    if (parsed.gross !== sum) {
+      details.arithmetic = { gross: formatCents(parsed.gross), sumOfNetAndDeductions: formatCents(sum) }
+    }
+  }
+  details.recovery = missingFields.length
+    ? '缺项字段若已确认无扣款请传 "0.00"（如不交公积金传 personalHousing="0.00"）；若原件留空未核实请先向老板确认，不要猜填零。'
+    : '请核对各金额为非负元，且 gross 必须等于 net + personalSocial + personalHousing + individualTax + otherDeduction。'
+  return details
+}
+
 function proposeDraft(store: BookStore, periodKey: string, input: Record<string, unknown>) {
   const current = events(store, DRAFT, periodKey)[0]
   const revision = current?.id ?? 0
-  if (input.revision !== revision) return refuse('PAYROLL_REVISION_CHANGED', '工资草稿已更新，请先打开这个月的最新版本。')
+  if (input.revision !== revision) return refuse('PAYROLL_REVISION_CHANGED', '工资草稿已更新，请先打开这个月的最新版本。', {
+    currentRevision: revision,
+    recovery: '请改用 details.currentRevision 重试，或先调 moneycome_payroll(action="status") 核对最新草稿。',
+  })
   if (input.materialId !== undefined && (!positiveId(input.materialId) || store.workMaterial(input.materialId)?.status !== 'read'))
     return refuse('PAYROLL_SOURCE_INVALID', '找不到这份已读取的工资表。请先上传并读取原件，或直接核对表单资料。')
   if (!Array.isArray(input.rows) || !input.rows.length || input.rows.length > 100)
@@ -295,7 +336,10 @@ function proposeDraft(store: BookStore, periodKey: string, input: Record<string,
     const reviewed = reviewDeductions(item, deductions)
     if (reviewed.conflict) return reviewed.conflict
     const row = readRow(reviewed.normalized)
-    if (!row) return refuse('PAYROLL_ROW_INVALID', '请核对这一行。应发工资须等于实发与所有已确认扣款之和，空金额不能按零处理。', { row: index + 1 })
+    if (!row) return refuse('PAYROLL_ROW_INVALID', '请核对这一行。应发工资须等于实发与所有已确认扣款之和，空金额不能按零处理。', {
+      row: index + 1,
+      ...diagnoseRowFailure(reviewed.normalized),
+    })
     if (supplied.has(row.employeeId)) return refuse('PAYROLL_EMPLOYEE_DUPLICATE', '同一份工资表中员工编号重复。', { row: index + 1 })
     supplied.set(row.employeeId, row)
   }
@@ -332,8 +376,14 @@ function proposePayment(store: BookStore, periodKey: string, input: Record<strin
   const draft = events(store, DRAFT, periodKey)[0]
   const draftRows = draft ? eventValue<Draft>(draft).rows : []
   const row = draftRows.find(employee => employee.employeeId === employeeId)
-  if (!draft || !row) return refuse('PAYROLL_EMPLOYEE_UNKNOWN', '请先核对这个月该员工的工资资料。')
-  if (input.revision !== draft.id) return refuse('PAYROLL_REVISION_CHANGED', '工资草稿已更新，请先核对最新版本。')
+  if (!draft || !row) return refuse('PAYROLL_EMPLOYEE_UNKNOWN', '请先核对这个月该员工的工资资料。', {
+    knownEmployeeIds: draftRows.map(employee => employee.employeeId),
+    recovery: draft ? '请按 details.knownEmployeeIds 中的员工编号关联付款。' : '请先用 moneycome_payroll(action="draft") 保存本月工资草稿。',
+  })
+  if (input.revision !== draft.id) return refuse('PAYROLL_REVISION_CHANGED', '工资草稿已更新，请先核对最新版本。', {
+    currentRevision: draft.id,
+    recovery: '请改用 details.currentRevision 重试，或先调 moneycome_payroll(action="status") 核对最新草稿。',
+  })
   const receipts = events(store, PAYMENT)
   let value: Payment
   if (positiveId(input.statementLineId) && input.materialId === undefined && input.reference === undefined) {
@@ -363,7 +413,9 @@ function proposePayment(store: BookStore, periodKey: string, input: Record<strin
       return refuse('PAYROLL_PAYMENT_ALREADY_USED', '这笔付款凭据已用于工资核对，请先查看原记录。', { paymentId: duplicate.id })
     }
   } else {
-    return refuse('PAYROLL_PAYMENT_SOURCE_NEEDED', '需要已导入的银行流水，或已读取的付款回单。')
+    return refuse('PAYROLL_PAYMENT_SOURCE_NEEDED', '需要已导入的银行流水，或已读取的付款回单。', {
+      recovery: '请二选一：传 statementLineId（不要同时传 materialId 或 reference），或传已读取的 materialId + reference（不要同时传 statementLineId）。',
+    })
   }
   const paid = receipts.filter(e => e.request.periodKey === periodKey && e.result.employeeId === employeeId)
     .reduce((sum, receipt) => sum + parseAmountToCents(String(receipt.result.amount))!, 0n)
@@ -384,7 +436,10 @@ function proposePaymentBatch(store: BookStore, periodKey: string, input: Record<
     return refuse('PAYROLL_PAYMENT_SOURCE_NEEDED', '请选择用于批量代发工资的已导入银行支出流水。')
   const draft = events(store, DRAFT, periodKey)[0]
   if (!draft) return refuse('PAYROLL_DRAFT_MISSING', '请先核对并保存这个月的工资准备稿。')
-  if (input.revision !== draft.id) return refuse('PAYROLL_REVISION_CHANGED', '工资草稿已更新，请先核对最新版本。')
+  if (input.revision !== draft.id) return refuse('PAYROLL_REVISION_CHANGED', '工资草稿已更新，请先核对最新版本。', {
+    currentRevision: draft.id,
+    recovery: '请改用 details.currentRevision 重试，或先调 moneycome_payroll(action="status") 核对最新草稿。',
+  })
   const line = store.statementLines({ ids: [input.statementLineId] })[0]
   if (!line || line.occurredOn !== paidOn || line.signedCents >= 0n)
     return refuse('PAYROLL_PAYMENT_SOURCE_INVALID', '流水日期、支出方向或金额与本次批量代发不符。请核对银行对账单。')
@@ -449,7 +504,11 @@ function proposePaymentStatus(store: BookStore, periodKey: string, input: Record
   const employeeId = input.employeeId === undefined ? '' : keyText(input.employeeId, 64)
   const draft = events(store, DRAFT, periodKey)[0]
   if (!draft || input.revision !== draft.id)
-    return refuse('PAYROLL_REVISION_CHANGED', '请先打开该月最新的工资准备稿。')
+    return refuse('PAYROLL_REVISION_CHANGED', '请先打开该月最新的工资准备稿。', {
+      currentRevision: draft?.id ?? 0,
+      ...(draft ? {} : { draftMissing: true }),
+      recovery: draft ? '请改用 details.currentRevision 重试。' : '请先用 moneycome_payroll(action="draft") 保存本月工资草稿。',
+    })
   const row = eventValue<Draft>(draft).rows.find(employee => employee.employeeId === employeeId)
   if (input.employeeId !== undefined && !row) return refuse('PAYROLL_EMPLOYEE_UNKNOWN', '请选择已核对的员工。')
   const status = input.paymentStatus

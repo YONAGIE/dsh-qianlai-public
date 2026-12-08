@@ -225,8 +225,8 @@ describe('M3 架构重构：会计包元数据回流、WAL 非阻塞只读事务
     expect(new Set(tools.map(t => t.name)).size).toBe(36)
     const descChars = tools.reduce((sum, t) => sum + t.description.length, 0)
     const schemaChars = tools.reduce((sum, t) => sum + JSON.stringify(t.parameters).length, 0)
-    expect(descChars).toBeLessThan(3_200)
-    expect(descChars + schemaChars).toBeLessThan(22_000)
+    expect(descChars).toBeLessThan(3_500)
+    expect(descChars + schemaChars).toBeLessThan(23_000)
 
     const uploadTool = tools.find(t => t.name === 'moneycome_read_upload')
     expect(uploadTool?.description).toContain('XML')

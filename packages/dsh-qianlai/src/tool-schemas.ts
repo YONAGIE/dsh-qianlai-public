@@ -15,7 +15,7 @@ export const openingBalances = {
     type: 'object',
     properties: {
       subjectCode: str('科目号如 1002'),
-      side: str('debit 或 credit'),
+      side: { type: 'string', enum: ['debit', 'credit'], description: '借方 debit 或贷方 credit' },
       amount: str('元，无符号如 85000.00'),
     },
     required: ['subjectCode', 'side', 'amount'],
@@ -65,7 +65,7 @@ const compactOpeningBalances = {
     type: 'object',
     properties: {
       subjectCode: { type: 'string' },
-      side: { type: 'string' },
+      side: { type: 'string', enum: ['debit', 'credit'] },
       amount: { type: 'string' },
     },
     required: ['subjectCode', 'side', 'amount'],
