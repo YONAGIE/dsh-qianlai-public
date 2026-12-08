@@ -133,7 +133,7 @@ describe('M3 架构重构：会计包元数据回流、WAL 非阻塞只读事务
 
     const inspectDb = new DatabaseSync(bookPath, { readOnly: true })
     cleanups.push(() => inspectDb.close())
-    expect((inspectDb.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(10)
+    expect((inspectDb.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(11)
     const plan = inspectDb.prepare(`
       EXPLAIN QUERY PLAN
       SELECT id FROM work_event
@@ -143,5 +143,93 @@ describe('M3 架构重构：会计包元数据回流、WAL 非阻塞只读事务
       ORDER BY id DESC
     `).all() as { detail: string }[]
     expect(plan.map(p => p.detail).join(' ')).toMatch(/USING (?:COVERING )?INDEX work_event_op_sub_period_id/)
+  })
+
+  it('文件型账本自动将新写入的 PDF 原件与 XLSX 报表剥离至内容寻址 blobs/，并无缝兼容老库 inline BLOB 及在线外置迁移', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'qianlai-blob-store-'))
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
+    const bookPath = join(dir, 'book.sqlite')
+
+    const store = new BookStore(bookPath)
+    cleanups.push(() => store.close())
+
+    const mat1 = store.saveWorkMaterial('fp-pdf-1', '2026-11-测试发票.pdf', 'read', null)
+    const mat2 = store.saveWorkMaterial('fp-pdf-2', '2026-11-同内容副本.pdf', 'read', null)
+    const pdfPayload = Buffer.from('%PDF-1.7\n' + 'A'.repeat(4096))
+    const xlsxPayload = Buffer.from('PK\x03\x04' + 'B'.repeat(4096))
+
+    store.saveWorkMaterialOriginal(mat1.id, pdfPayload)
+    // 同内容二次保存走内容寻址去重
+    store.saveWorkMaterialOriginal(mat2.id, pdfPayload)
+    store.saveReportArtifact({
+      id: '11111111-1111-4111-8111-111111111111',
+      kind: 'financial',
+      periodKey: '2026-11',
+      version: 1,
+      fingerprint: 'fp-rep-1',
+      fileName: '2026-11-月度财务报表-v1.xlsx',
+      createdAt: NOW.toISOString(),
+    }, xlsxPayload)
+
+    // 读取完全无损
+    expect(store.hasWorkMaterialOriginal(mat1.id)).toBe(true)
+    expect(Buffer.from(store.workMaterialOriginal(mat1.id)!).equals(pdfPayload)).toBe(true)
+    expect(Buffer.from(store.workMaterialOriginal(mat2.id)!).equals(pdfPayload)).toBe(true)
+    const rep = store.reportArtifact('11111111-1111-4111-8111-111111111111')
+    expect(rep && Buffer.from(rep.content).equals(xlsxPayload)).toBe(true)
+
+    // SQLite 行内 content 已清空（仅 0 字节），实际去重落盘 2 个外置文件
+    const rawCheck = new DatabaseSync(bookPath, { readOnly: true })
+    cleanups.push(() => rawCheck.close())
+    const inlineOrigBytes = (rawCheck.prepare('SELECT SUM(length(content)) AS s FROM work_material_original').get() as { s: number }).s
+    const inlineRepBytes = (rawCheck.prepare('SELECT SUM(length(content)) AS s FROM report_artifact').get() as { s: number }).s
+    expect(inlineOrigBytes).toBe(0)
+    expect(inlineRepBytes).toBe(0)
+    const summary = store.blobStorageSummary()
+    expect(summary.external.referencedCount).toBe(2)
+    expect(summary.external.presentCount).toBe(2)
+    expect(summary.external.missingHashes).toEqual([])
+    expect(summary.inlineCount).toBe(0)
+
+    // 模拟历史老库直接插入的 inline BLOB 行：无缝兼容读取 + 支持一键外置迁移
+    const matLegacy = store.saveWorkMaterial('fp-legacy', '老版本库内原件.pdf', 'read', null)
+    const legacyBytes = Buffer.from('%PDF-1.4-legacy-inline-content')
+    const rawWriter = new DatabaseSync(bookPath)
+    rawWriter.prepare('INSERT INTO work_material_original (material_id, content) VALUES (?, ?)').run(matLegacy.id, legacyBytes)
+    rawWriter.close()
+
+    expect(store.hasWorkMaterialOriginal(matLegacy.id)).toBe(true)
+    expect(Buffer.from(store.workMaterialOriginal(matLegacy.id)!).equals(legacyBytes)).toBe(true)
+    expect(store.blobStorageSummary().inlineCount).toBe(1)
+
+    const migrated = store.migrateInlineBlobsToFiles()
+    expect(migrated.migrated).toBe(1)
+    expect(migrated.migratedBytes).toBe(legacyBytes.byteLength)
+    expect(store.blobStorageSummary().inlineCount).toBe(0)
+    expect(Buffer.from(store.workMaterialOriginal(matLegacy.id)!).equals(legacyBytes)).toBe(true)
+  })
+
+  it('36 工具目录完整注册且描述与 Schema 总字符预算收敛（防回归膨胀）', () => {
+    const tools: { name: string; description: string; parameters: object }[] = []
+    let dispose = () => {}
+    try {
+      apply({
+        effect: fn => { dispose = fn() },
+        tools: { register: t => { tools.push(t); return () => {} } },
+      }, { bookPath: ':memory:' })
+    } finally {
+      dispose()
+    }
+
+    expect(tools).toHaveLength(36)
+    expect(new Set(tools.map(t => t.name)).size).toBe(36)
+    const descChars = tools.reduce((sum, t) => sum + t.description.length, 0)
+    const schemaChars = tools.reduce((sum, t) => sum + JSON.stringify(t.parameters).length, 0)
+    expect(descChars).toBeLessThan(3_200)
+    expect(descChars + schemaChars).toBeLessThan(22_000)
+
+    const uploadTool = tools.find(t => t.name === 'moneycome_read_upload')
+    expect(uploadTool?.description).toContain('XML')
+    expect(uploadTool?.description).toContain('OFD')
   })
 })

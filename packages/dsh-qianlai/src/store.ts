@@ -1,235 +1,45 @@
 import { randomInt } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
-import { dirname } from 'node:path'
+import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
 import { parseAmountToCents, type LedgerPosting } from '@moneycome/fintax-core'
 
+import { BlobStore, type BlobVerificationSummary } from './blob-store.js'
 import type { OnboardingRecord } from './company-onboarding.js'
+import { MIGRATIONS, WORK_EVENT_INDEXES_SQL, WORK_EVENT_INDEX_NAMES } from './store-migrations.js'
+import type {
+  ActiveVoucherWithFacts,
+  Company,
+  InvoiceRecord,
+  ReportArtifact,
+  StatementImport,
+  StatementLine,
+  SubjectMovement,
+  VoucherRecord,
+  WorkEvent,
+  WorkMaterial,
+  WorkMaterialLink,
+  WorkMatter,
+} from './store-types.js'
 
-/**
- * 本机一本账。一个 SQLite 文件只放一家企业。
- *
- * 金额一律存整数分，读出时用 bigint，避免浮点误差让借贷平衡判错。
- * 表结构的版本记在 `PRAGMA user_version`，加表时在 MIGRATIONS 末尾追加一段。
- */
-const MIGRATIONS: readonly string[] = [
-  `
-  CREATE TABLE company (
-    id INTEGER PRIMARY KEY CHECK (id = 1),
-    name TEXT NOT NULL,
-    tax_id TEXT,
-    accounting_start_month TEXT NOT NULL,
-    is_sample INTEGER NOT NULL
-  );
-  CREATE TABLE company_fact (
-    fact_key TEXT PRIMARY KEY,
-    value TEXT NOT NULL
-  );
-  CREATE TABLE voucher (
-    id INTEGER PRIMARY KEY,
-    period_key TEXT NOT NULL,
-    voucher_no TEXT NOT NULL UNIQUE,
-    voucher_date TEXT NOT NULL,
-    summary TEXT NOT NULL,
-    event_id TEXT NOT NULL UNIQUE,
-    event_kind TEXT NOT NULL,
-    facts_json TEXT NOT NULL,
-    rule_id TEXT NOT NULL,
-    pack_ref TEXT NOT NULL,
-    required_roles_json TEXT NOT NULL,
-    created_at TEXT NOT NULL
-  );
-  CREATE TABLE voucher_leg (
-    voucher_id INTEGER NOT NULL REFERENCES voucher(id),
-    seq INTEGER NOT NULL,
-    direction TEXT NOT NULL CHECK (direction IN ('debit', 'credit')),
-    subject_code TEXT NOT NULL,
-    subject_name TEXT NOT NULL,
-    amount_cents INTEGER NOT NULL CHECK (amount_cents >= 0),
-    PRIMARY KEY (voucher_id, seq)
-  );
-  CREATE TABLE voucher_evidence (
-    voucher_id INTEGER NOT NULL REFERENCES voucher(id),
-    role TEXT NOT NULL,
-    PRIMARY KEY (voucher_id, role)
-  );
-  CREATE TABLE invoice (
-    invoice_number TEXT PRIMARY KEY,
-    issue_date TEXT,
-    direction TEXT NOT NULL,
-    counterparty TEXT,
-    total_cents INTEGER,
-    facts_json TEXT NOT NULL,
-    checked_at TEXT NOT NULL,
-    voucher_id INTEGER REFERENCES voucher(id)
-  );
-  CREATE TABLE statement_import (
-    id INTEGER PRIMARY KEY,
-    account_ref TEXT NOT NULL,
-    period_start TEXT NOT NULL,
-    period_end TEXT NOT NULL,
-    imported_at TEXT NOT NULL
-  );
-  CREATE TABLE statement_line (
-    id INTEGER PRIMARY KEY,
-    import_id INTEGER NOT NULL REFERENCES statement_import(id),
-    row_number INTEGER NOT NULL,
-    occurred_on TEXT NOT NULL,
-    signed_cents INTEGER NOT NULL,
-    counterparty TEXT,
-    description TEXT,
-    voucher_id INTEGER REFERENCES voucher(id)
-  );
-  CREATE TABLE period_lock (
-    period_key TEXT PRIMARY KEY,
-    locked_at TEXT NOT NULL
-  );
-  CREATE INDEX voucher_period ON voucher(period_key);
-  CREATE INDEX statement_line_date ON statement_line(occurred_on);
-  `,
-  // 作废凭证：不删行，只打标记；作废的凭证不进余额、利润和结账检查，凭证号不复用。
-  `
-  ALTER TABLE voucher ADD COLUMN voided_at TEXT;
-  ALTER TABLE voucher ADD COLUMN void_reason TEXT;
-  `,
-  // 期初余额：建账那个月月初各科目已有的余额，不是凭证，不占凭证号。
-  // 流水导入时记下这段开始前的账户余额，结账时按它推出月末余额，和账上银行存款核对。
-  `
-  CREATE TABLE opening_balance (
-    subject_code TEXT PRIMARY KEY,
-    subject_name TEXT NOT NULL,
-    net_debit_cents INTEGER NOT NULL
-  );
-  ALTER TABLE company ADD COLUMN opening_balances_set_at TEXT;
-  ALTER TABLE statement_import ADD COLUMN opening_balance_cents INTEGER;
-  `,
-  // 业务进度与工具事实共享于同一本本地账本；换掉样本账时一同清理。
-  `
-  CREATE TABLE work_event (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    operation TEXT NOT NULL,
-    request_json TEXT NOT NULL,
-    result_json TEXT NOT NULL,
-    created_at TEXT NOT NULL
-  );
-  `,
-  // Native host call receipts commit atomically with the corresponding ledger operation.
-  `
-  CREATE TABLE tool_receipt (
-    request_key TEXT PRIMARY KEY,
-    operation TEXT NOT NULL,
-    args_hash TEXT NOT NULL,
-    result_json TEXT NOT NULL
-  );
-  `,
-  `
-  CREATE TABLE company_onboarding (
-    id INTEGER PRIMARY KEY CHECK (id = 1),
-    payload_json TEXT NOT NULL
-  );
-  `,
-  // Keep the reporting schema compatible with existing fork databases.
-  `
-  CREATE TABLE work_material (
-    id INTEGER PRIMARY KEY,
-    fingerprint TEXT NOT NULL UNIQUE,
-    display_name TEXT NOT NULL,
-    status TEXT NOT NULL CHECK (status IN ('read', 'failed')),
-    failure_code TEXT,
-    updated_at TEXT NOT NULL
-  );
-  CREATE TABLE work_matter (
-    id INTEGER PRIMARY KEY,
-    title TEXT NOT NULL,
-    period TEXT,
-    missing_json TEXT NOT NULL,
-    material_links_json TEXT NOT NULL DEFAULT '[]',
-    revision INTEGER NOT NULL DEFAULT 1,
-    voucher_no TEXT UNIQUE REFERENCES voucher(voucher_no),
-    posting_hash TEXT,
-    updated_at TEXT NOT NULL
-  );
-  `,
-  `
-  CREATE TABLE report_artifact (
-    id TEXT PRIMARY KEY,
-    kind TEXT NOT NULL,
-    period_key TEXT NOT NULL,
-    version INTEGER NOT NULL,
-    fingerprint TEXT NOT NULL,
-    file_name TEXT NOT NULL,
-    content BLOB NOT NULL,
-    created_at TEXT NOT NULL,
-    UNIQUE (kind, period_key, version)
-  );
-  `,
-  `
-  CREATE TABLE work_material_original (
-    material_id INTEGER PRIMARY KEY REFERENCES work_material(id) ON DELETE CASCADE,
-    content BLOB NOT NULL
-  );
-  `,
-  `
-  CREATE TABLE historical_book_period (
-    period_key TEXT PRIMARY KEY,
-    opening_json TEXT NOT NULL
-  );
-  `,
-]
+export type {
+  ActiveVoucherWithFacts,
+  Company,
+  InvoiceRecord,
+  ReportArtifact,
+  StatementImport,
+  StatementLine,
+  SubjectMovement,
+  VoucherRecord,
+  WorkEvent,
+  WorkMaterial,
+  WorkMaterialLink,
+  WorkMatter,
+} from './store-types.js'
 
-export interface Company {
-  readonly name: string
-  readonly taxId?: string
-  readonly accountingStartMonth: string
-  readonly isSample: boolean
-}
-
-export interface ReportArtifact {
-  readonly id: string
-  readonly kind: string
-  readonly periodKey: string
-  readonly version: number
-  readonly fingerprint: string
-  readonly fileName: string
-  readonly createdAt: string
-}
-
+const EMPTY_BLOB = new Uint8Array(0)
 const REPORT_COLUMNS = 'id, kind, period_key AS periodKey, version, fingerprint, file_name AS fileName, created_at AS createdAt'
-
-export interface WorkEvent {
-  readonly id: number
-  readonly operation: string
-  readonly request: Record<string, unknown>
-  readonly result: Record<string, unknown>
-  readonly createdAt: string
-}
-
-export interface WorkMaterial {
-  readonly id: number
-  readonly name: string
-  readonly status: 'read' | 'failed'
-  readonly code: string | null
-  readonly updatedAt: string
-}
-
-export interface WorkMaterialLink {
-  readonly materialId: number
-  readonly replacesMaterialId?: number
-}
-
-export interface WorkMatter {
-  readonly id: number
-  readonly title: string
-  readonly period: string | null
-  readonly missing: readonly string[]
-  readonly materialLinks: readonly WorkMaterialLink[]
-  readonly revision: number
-  readonly voucherNo: string | null
-  readonly postingHash: string | null
-  readonly updatedAt: string
-}
-
 type WorkMatterRow = Omit<WorkMatter, 'missing' | 'materialLinks'> & { missingJson: string; linksJson: string }
 
 const MATERIAL_COLUMNS = 'id, display_name AS name, status, failure_code AS code, updated_at AS updatedAt'
@@ -247,75 +57,20 @@ function matterFromRow({ missingJson, linksJson, ...row }: WorkMatterRow): WorkM
   }
 }
 
-export interface SubjectMovement {
-  readonly subjectCode: string
-  readonly subjectName: string
-  /** 借方合计减贷方合计，单位分。 */
-  readonly netDebitCents: bigint
-}
-
-export interface VoucherRecord {
-  readonly id: number
-  readonly voucherNo: string
-  readonly voucherDate: string
-  readonly summary: string
-  readonly eventKind: string
-  readonly ruleId: string
-  readonly requiredRoles: readonly string[]
-  readonly evidenceRoles: readonly string[]
-  readonly voided: boolean
-  readonly legs: readonly {
-    readonly direction: 'debit' | 'credit'
-    readonly subjectCode: string
-    readonly subjectName: string
-    readonly amountCents: bigint
-  }[]
-}
-
-export interface ActiveVoucherWithFacts extends VoucherRecord {
-  readonly periodKey: string
-  readonly facts: Readonly<Record<string, string>>
-}
-
-export interface StatementImport {
-  readonly id: number
-  readonly accountRef: string
-  readonly from: string
-  readonly to: string
-  /** 这段流水开始前账户里的钱，单位分。旧版本导入的流水没记，为 null。 */
-  readonly openingBalanceCents: bigint | null
-}
-
-export interface StatementLine {
-  readonly id: number
-  readonly accountRef: string
-  readonly rowNumber: number
-  readonly occurredOn: string
-  readonly signedCents: bigint
-  readonly counterparty: string | null
-  readonly description: string | null
-  readonly voucherNo: string | null
-}
-
-export interface InvoiceRecord {
-  readonly invoiceNumber: string
-  readonly issueDate: string | null
-  readonly direction: string
-  readonly counterparty: string | null
-  readonly totalCents: bigint | null
-  /** 核票时读到的票面要素原样，见 `InvoiceReading`。 */
-  readonly facts: Readonly<Record<string, unknown>>
-  readonly voucherNo: string | null
-}
-
 /** 等写锁的最长时间。账本的写操作都是毫秒级，5 秒足够排队。 */
 const BUSY_TIMEOUT_MS = 5000
 
 export class BookStore {
   private readonly db: DatabaseSync
+  readonly dbPath: string
+  private readonly blobs?: BlobStore
 
   constructor(path: string) {
-    if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true })
+    this.dbPath = path
+    if (path !== ':memory:') {
+      mkdirSync(dirname(path), { recursive: true })
+      this.blobs = new BlobStore(join(dirname(path), 'blobs'))
+    }
     // 同一本账可能被几个 DSH 进程同时打开（终端和网页各开一个）：写锁被占时等一会儿，不直接报 database is locked。
     this.db = new DatabaseSync(path, { enableForeignKeyConstraints: true, timeout: BUSY_TIMEOUT_MS })
     // 已是 WAL 模式时不再执行写锁版 PRAGMA journal_mode = WAL，避免与另一连接的写事务争抢锁。
@@ -351,28 +106,13 @@ export class BookStore {
    * 索引齐备时纯只读返回，不申请写锁；仅首次打开旧库时补建一次。
    */
   private ensureIndexes(): void {
+    const placeholders = WORK_EVENT_INDEX_NAMES.map(() => '?').join(', ')
     const existing = this.db
-      .prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name IN ('work_event_op_id', 'work_event_op_period_id', 'work_event_op_sub_period_id')")
-      .all() as { name: string }[]
-    if (existing.length === 3) return
+      .prepare(`SELECT name FROM sqlite_master WHERE type = 'index' AND name IN (${placeholders})`)
+      .all(...WORK_EVENT_INDEX_NAMES) as { name: string }[]
+    if (existing.length === WORK_EVENT_INDEX_NAMES.length) return
     this.transaction(() => {
-      this.db.exec(`
-        CREATE INDEX IF NOT EXISTS work_event_op_id
-          ON work_event(operation, id DESC);
-        CREATE INDEX IF NOT EXISTS work_event_op_period_id
-          ON work_event(operation, json_extract(request_json, '$.periodKey'), id DESC);
-        CREATE INDEX IF NOT EXISTS work_event_op_sub_period_id
-          ON work_event(
-            operation,
-            COALESCE(
-              json_extract(request_json, '$.benefit'),
-              json_extract(request_json, '$.kind'),
-              json_extract(request_json, '$.action')
-            ),
-            json_extract(request_json, '$.periodKey'),
-            id DESC
-          );
-      `)
+      this.db.exec(WORK_EVENT_INDEXES_SQL)
     })
   }
 
@@ -470,14 +210,34 @@ export class BookStore {
   }
 
   reportArtifact(id: string): (ReportArtifact & { content: Uint8Array }) | undefined {
-    return this.db.prepare(`SELECT ${REPORT_COLUMNS}, content FROM report_artifact WHERE id = ?`)
-      .get(id) as unknown as (ReportArtifact & { content: Uint8Array }) | undefined
+    const row = this.db.prepare(`SELECT ${REPORT_COLUMNS}, content, blob_sha256 AS blobSha256 FROM report_artifact WHERE id = ?`)
+      .get(id) as unknown as (ReportArtifact & { content: Uint8Array; blobSha256: string | null }) | undefined
+    if (!row) return undefined
+    const { blobSha256, content: inlineContent, ...meta } = row
+    if (blobSha256) {
+      const external = this.blobs?.get(blobSha256)
+      if (external) return { ...meta, content: external }
+      if (inlineContent.byteLength > 0) return { ...meta, content: inlineContent }
+      return undefined
+    }
+    return { ...meta, content: inlineContent }
   }
 
   saveReportArtifact(artifact: ReportArtifact, content: Uint8Array): void {
-    this.db.prepare(`INSERT INTO report_artifact (id, kind, period_key, version, fingerprint, file_name, content, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(artifact.id, artifact.kind, artifact.periodKey, artifact.version, artifact.fingerprint,
-      artifact.fileName, content, artifact.createdAt)
+    if (this.blobs) {
+      const stored = this.blobs.put(content)
+      this.db.prepare(`INSERT INTO report_artifact (id, kind, period_key, version, fingerprint, file_name, content, blob_sha256, blob_size, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+        artifact.id, artifact.kind, artifact.periodKey, artifact.version, artifact.fingerprint,
+        artifact.fileName, EMPTY_BLOB, stored.sha256, stored.size, artifact.createdAt,
+      )
+      return
+    }
+    this.db.prepare(`INSERT INTO report_artifact (id, kind, period_key, version, fingerprint, file_name, content, blob_sha256, blob_size, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`).run(
+      artifact.id, artifact.kind, artifact.periodKey, artifact.version, artifact.fingerprint,
+      artifact.fileName, content, content.byteLength, artifact.createdAt,
+    )
   }
 
   createCompany(company: Company): void {
@@ -585,17 +345,113 @@ export class BookStore {
   }
 
   hasWorkMaterialOriginal(id: number): boolean {
-    return this.db.prepare('SELECT 1 FROM work_material_original WHERE material_id = ?').get(id) !== undefined
+    const row = this.db.prepare('SELECT blob_sha256 AS blobSha256, length(content) AS inlineSize FROM work_material_original WHERE material_id = ?')
+      .get(id) as { blobSha256: string | null; inlineSize: number } | undefined
+    if (!row) return false
+    if (row.blobSha256) return Boolean(this.blobs?.has(row.blobSha256)) || row.inlineSize > 0
+    return true
   }
 
   workMaterialOriginal(id: number): Uint8Array | undefined {
-    const row = this.db.prepare('SELECT content FROM work_material_original WHERE material_id = ?')
-      .get(id) as { content: Uint8Array } | undefined
-    return row?.content
+    const row = this.db.prepare('SELECT content, blob_sha256 AS blobSha256 FROM work_material_original WHERE material_id = ?')
+      .get(id) as { content: Uint8Array; blobSha256: string | null } | undefined
+    if (!row) return undefined
+    if (row.blobSha256) {
+      const external = this.blobs?.get(row.blobSha256)
+      if (external) return external
+      return row.content.byteLength > 0 ? row.content : undefined
+    }
+    return row.content
   }
 
   saveWorkMaterialOriginal(id: number, content: Uint8Array): void {
-    this.db.prepare('INSERT OR IGNORE INTO work_material_original (material_id, content) VALUES (?, ?)').run(id, content)
+    if (this.blobs) {
+      const stored = this.blobs.put(content)
+      this.db.prepare(
+        'INSERT OR IGNORE INTO work_material_original (material_id, content, blob_sha256, blob_size) VALUES (?, ?, ?, ?)',
+      ).run(id, EMPTY_BLOB, stored.sha256, stored.size)
+      return
+    }
+    this.db.prepare(
+      'INSERT OR IGNORE INTO work_material_original (material_id, content, blob_sha256, blob_size) VALUES (?, ?, NULL, ?)',
+    ).run(id, content, content.byteLength)
+  }
+
+  /** 返回当前账本引用的全部外置原件/报表哈希集合，供完整性检查与备份校验使用。 */
+  referencedBlobHashes(): Set<string> {
+    const hashes = new Set<string>()
+    for (const sql of [
+      'SELECT blob_sha256 AS hash FROM work_material_original WHERE blob_sha256 IS NOT NULL',
+      'SELECT blob_sha256 AS hash FROM report_artifact WHERE blob_sha256 IS NOT NULL',
+    ]) {
+      for (const row of this.db.prepare(sql).all() as { hash: string }[]) {
+        if (row.hash) hashes.add(row.hash)
+      }
+    }
+    return hashes
+  }
+
+  /** 统计外置原件仓与历史库内 BLOB 状态，供诊断工具核验。 */
+  blobStorageSummary(): {
+    readonly blobsDir: string | null
+    readonly external: BlobVerificationSummary
+    readonly inlineCount: number
+    readonly inlineBytes: number
+  } {
+    const referenced = this.referencedBlobHashes()
+    const external: BlobVerificationSummary = this.blobs
+      ? this.blobs.verify(referenced)
+      : { referencedCount: referenced.size, presentCount: 0, totalBytes: 0, missingHashes: [...referenced] }
+    const origInline = this.db.prepare(
+      'SELECT COUNT(*) AS c, COALESCE(SUM(length(content)), 0) AS bytes FROM work_material_original WHERE blob_sha256 IS NULL AND length(content) > 0',
+    ).get() as { c: number; bytes: number }
+    const repInline = this.db.prepare(
+      'SELECT COUNT(*) AS c, COALESCE(SUM(length(content)), 0) AS bytes FROM report_artifact WHERE blob_sha256 IS NULL AND length(content) > 0',
+    ).get() as { c: number; bytes: number }
+    return {
+      blobsDir: this.blobs?.rootDir ?? null,
+      external,
+      inlineCount: Number(origInline.c) + Number(repInline.c),
+      inlineBytes: Number(origInline.bytes) + Number(repInline.bytes),
+    }
+  }
+
+  /** 将旧版账本中仍留在 SQLite 内的二进制原件与报表安全迁移至外置内容寻址仓。 */
+  migrateInlineBlobsToFiles(): { readonly migrated: number; readonly migratedBytes: number } {
+    if (!this.blobs) return { migrated: 0, migratedBytes: 0 }
+    let migrated = 0
+    let migratedBytes = 0
+    this.transaction(() => {
+      const origRows = this.db.prepare(
+        'SELECT material_id AS id, content FROM work_material_original WHERE blob_sha256 IS NULL AND length(content) > 0',
+      ).all() as { id: number; content: Uint8Array }[]
+      for (const row of origRows) {
+        const stored = this.blobs!.put(row.content)
+        this.db.prepare(
+          'UPDATE work_material_original SET content = ?, blob_sha256 = ?, blob_size = ? WHERE material_id = ?',
+        ).run(EMPTY_BLOB, stored.sha256, stored.size, row.id)
+        migrated += 1
+        migratedBytes += stored.size
+      }
+      const repRows = this.db.prepare(
+        'SELECT id, content FROM report_artifact WHERE blob_sha256 IS NULL AND length(content) > 0',
+      ).all() as { id: string; content: Uint8Array }[]
+      for (const row of repRows) {
+        const stored = this.blobs!.put(row.content)
+        this.db.prepare(
+          'UPDATE report_artifact SET content = ?, blob_sha256 = ?, blob_size = ? WHERE id = ?',
+        ).run(EMPTY_BLOB, stored.sha256, stored.size, row.id)
+        migrated += 1
+        migratedBytes += stored.size
+      }
+    })
+    return { migrated, migratedBytes }
+  }
+
+  /** 清理外置目录中不再被当前账本引用的孤立二进制文件。 */
+  pruneOrphanBlobs(): number {
+    if (!this.blobs) return 0
+    return this.blobs.pruneUnreferenced(this.referencedBlobHashes())
   }
 
   recentWorkMaterials(): WorkMaterial[] {

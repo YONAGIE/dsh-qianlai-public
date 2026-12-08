@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { backupBook, inspectBackup, restoreBook } from '../../../scripts/backup-book.mjs'
+import { BookStore } from '../src/store.js'
 
 const SCRIPT_PATH = fileURLToPath(new URL('../../../scripts/backup-book.mjs', import.meta.url))
 const tempDirs = []
@@ -190,5 +191,55 @@ describe('scripts/backup-book.mjs', () => {
     })
     expect(stdout).toContain('pnpm backup:book')
     expect(stdout).toContain('VACUUM INTO')
+  })
+
+  it('backs up, checksum-verifies, and restores external blobs alongside book.sqlite', async () => {
+    const root = makeTempDir('qianlai-backup-blobs-')
+    const sourceHome = join(root, 'source-home')
+    const targetHome = join(root, 'target-home')
+    const outDir = join(root, 'backups')
+    const dbPath = join(sourceHome, 'moneycome', 'book.sqlite')
+
+    const store = new BookStore(dbPath)
+    const mat = store.saveWorkMaterial('fp-ext-1', '外置原件发票.pdf', 'read', null)
+    const origBytes = Buffer.from('%PDF-1.7-external-blob-test-' + 'X'.repeat(2048))
+    const repBytes = Buffer.from('PK\x03\x04-external-report-test-' + 'Y'.repeat(2048))
+    store.saveWorkMaterialOriginal(mat.id, origBytes)
+    store.saveReportArtifact({
+      id: '22222222-2222-4222-8222-222222222222',
+      kind: 'financial',
+      periodKey: '2026-11',
+      version: 1,
+      fingerprint: 'fp-ext-rep',
+      fileName: '2026-11-月度财务报表-v1.xlsx',
+      createdAt: '2026-12-08T00:00:00.000Z',
+    }, repBytes)
+    store.close()
+
+    const { backupDir, manifest } = await backupBook({ homeDir: sourceHome, outDir })
+    expect(manifest.externalBlobs.count).toBe(2)
+    expect(manifest.externalBlobs.totalBytes).toBe(origBytes.byteLength + repBytes.byteLength)
+
+    const restored = await restoreBook({ homeDir: targetHome, fromDir: backupDir })
+    expect(restored.integrityCheck).toBe('ok')
+    expect(restored.restoredBlobs).toBe(2)
+
+    const restoredStore = new BookStore(join(targetHome, 'moneycome', 'book.sqlite'))
+    try {
+      expect(Buffer.from(restoredStore.workMaterialOriginal(mat.id)).equals(origBytes)).toBe(true)
+      expect(Buffer.from(restoredStore.reportArtifact('22222222-2222-4222-8222-222222222222').content).equals(repBytes)).toBe(true)
+    } finally {
+      restoredStore.close()
+    }
+
+    // Tampering a backed-up blob must be rejected on inspect/restore
+    const firstHash = [...(await inspectBackup(backupDir)).inspection.referencedBlobHashes][0]
+    const blobFile = join(backupDir, 'blobs', firstHash.slice(0, 2), firstHash)
+    const tampered = readFileSync(blobFile)
+    tampered[0] ^= 0xff
+    writeFileSync(blobFile, tampered)
+    await expect(restoreBook({ homeDir: join(root, 'tampered-home'), fromDir: backupDir })).rejects.toThrow(
+      /BACKUP_BLOB_CHECKSUM_MISMATCH/,
+    )
   })
 })
