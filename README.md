@@ -2,19 +2,28 @@
 
 [中文](README.zh.md)
 
-A third-party small-business finance assistant plugin for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness).
+A third-party small-business bookkeeping and financial-organization plugin for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness), built for Chinese mainland small-scale VAT taxpayers under the Small Business Accounting Standard.
 
-**Source integration candidate; no npm package or Release is published by this import.** Source snapshot: `dad68cf856fae0bb2bb2ea954f6e9400a0e69098`. See the [migration ledger](docs/history/migration.md), [prior PR records](docs/history/legacy-prs.md), and [import review](docs/history/import-review.json).
+**Current status: active source-only candidate; no npm package, GitHub Release, or one-click installer is published yet.** See the [distribution, release, and ledger backup plan (Chinese)](docs/deployment-and-backup.zh.md), [release checklist](docs/releasing.md), [migration ledger](docs/history/migration.md), and [import review](docs/history/import-review.json).
 
-## Scope
+## Scope & Capabilities
 
-One local SQLite book per company. Start in an empty data directory and set up the company with Zhangjie. The plugin checks invoices, imports bank statements, records opening balances, previews and posts confirmed entries, shows balances and profit, and supports reports, closing, reversals and CSV review export. Read XLS/XLSX and paginated PDF text/page images directly. An authenticated WeChat QR panel supports refresh and live status. Business events, material references and unverified notes support continuation across sessions sharing one local book; separate computers or DSH homes do not synchronize. First binding attempts a resumable welcome with three bundled portraits. Live model and real-account delivery limits are recorded in [validation notes](docs/validation/open-issues-2026-11-01.md). See [package documentation](packages/dsh-qianlai/README.md). This does not replace an accountant or execute tax filing/payments. Model conversations and attachments use the configured external model/channel services.
+- **One local SQLite book per company & guided onboarding**: Start in an empty data directory and complete company setup with Zhangjie. Electronic license, tax registration, and bank PDFs extract deterministically from the PDF text layer at zero LLM cost; official QR tax-portal lookup currently supports Beijing and Zhejiang (excluding Ningbo). Supports opening balances, formal historical-period backfill, and profile maintenance.
+- **Zhangjie Workbench & focused UI**: After onboarding, the right-hand pane switches smoothly to the minimal **Zhangjie Workbench** (status hero card + 5 drill-down sub-pages: progress, funds & bank accounts, reports & tax outcomes, material archive, and company profile), paired with a header period pill, a composer-aligned next-step action bar in `conversation.input.dock`, and collapsed batch-triage receipt cards. Confirming monthly XLSX report generation refreshes the workbench immediately without reloading.
+- **Multi-format parsing, 12-type triage & local offline OCR**: Reads CSV/TSV/TXT, XLS/XLSX, PDF (text, scanned, and mixed pages), PNG/JPEG/WebP, plus **zero-dependency native `.xml` / `.ofd` Chinese e-invoice parsing** and coordinate-level PDF structured extraction (invoices, bank statements, trial balances, social-insurance proofs). Includes deterministic 12-type batch triage and a zero-bloat local offline OCR cascade (optional isolated PaddleOCR/RapidOCR ONNX → OS-native Windows WinRT / macOS Apple Vision cached compiled helper → optional Tesseract) so text-only models can read scanned documents.
+- **Deterministic accounting, reconciliation & ledgers**: Powered by `@moneycome/fintax-core` (`bigint` integer cents, fail-closed rule matching) and a bundled small-scale accounting pack. Supports entry previews and confirmed posting, bank statement reconciliation isolated by bank & tail, split/personal receipts, a **personal advance outstanding balance ledger** (with anti-overpayment checks), monthly payroll with batch bank-outflow splitting and out-of-order statement rematching, social insurance / housing fund checks (supporting explicit zero housing fund), and tax reminders with filing-receipt acknowledgement.
+- **Month-end checks, closing & exports**: Non-short-circuiting closing checks, period locking, voids/reversals, versioned **monthly financial report & ledger detail XLSX** downloads with staleness detection, and standalone **accountant review packs** (CSV + guide).
+- **WeChat (iLink) channel & safe local backups**: On-demand QR binding, retry outbox, 5-minute owner confirmation codes, shared local-book continuation across sessions, and a built-in WAL-safe SQLite backup/restore CLI (`pnpm backup:book` / `pnpm restore:book`).
+
+The Zhangjie preset registers **36** `moneycome_*` tools; see [package documentation](packages/dsh-qianlai/README.md) for the full tool inventory and limitations. This plugin **does not replace a licensed accountant, verify invoice authenticity with tax authorities, file taxes, or execute payments**. Conversations and uploads pass through the configured model/channel services while the ledger stays local.
 
 ## Build and validate
 
-Use Node 22.x >=22.19 or Node >=24, and the declared pnpm 12.3.4.
+Tested on **Windows, macOS (Apple Silicon `arm64` and Intel `x64`), and Linux**. Requires Node `22.19+` (22.x) or Node `>=24`, and the declared `pnpm 12.3.4`.
 
 ```sh
+git clone https://github.com/qianlai-ai/dsh-qianlai.git
+cd dsh-qianlai
 pnpm install --frozen-lockfile
 pnpm build
 pnpm typecheck
@@ -23,36 +32,49 @@ pnpm test
 node packages/dsh-qianlai/e2e/q008/run.mjs --validate
 ```
 
-After building, install the absolute path of `packages/dsh-qianlai` through the DSH desktop plugin page or `dsh plugin --profile web add /absolute/path/to/packages/dsh-qianlai`. Do not install the workspace root. Use an isolated DSH_HOME. Workspace dependency distribution/npm installation is a separate release milestone.
+After building, install the absolute path of `packages/dsh-qianlai` (not the repository root) through the DSH desktop plugin page or:
 
-In a Zhangjie conversation in DSH Desktop, use the chat composer's file picker or drop PDFs directly into the composer. You can send several PDFs in one message, up to 8 MB each. With Full access, the tool can read PDFs referenced in that turn outside the workspace. With workspace-write permissions, DSH asks before reading each external PDF.
+```sh
+dsh plugin --profile web add /absolute/path/to/dsh-qianlai/packages/dsh-qianlai
+```
 
-For local package inspection, `pnpm pack:all` builds both packages and uses pnpm's native recursive pack to write `moneycome-fintax-core-0.1.0.tgz` and `dsh-qianlai-0.1.0.tgz` to the root `dist/` directory. The plugin archive declares the matching core version; a local archive consumer must resolve it to the supplied core archive (for example using a package-manager override). This command does not publish either package or establish registry-install availability.
+Use an isolated `DSH_HOME` when testing. No npm package is published yet, so unverified `npm install` commands are intentionally omitted; see [deployment-and-backup.zh.md](docs/deployment-and-backup.zh.md) and [releasing.md](docs/releasing.md) for the release and installer roadmap.
 
-Then run `pnpm test:packages` to install those archives in a fresh temporary consumer with the core override, keeping pnpm's default supply-chain protection. It checks tool loading, Chinese XLS/XLSX and CSV reads, the WeChat export, and bundled SheetJS/license byte identity. It may fetch registry metadata/dependencies, disables install lifecycle scripts, uses no model or real account, and cleans its consumer directory. SheetJS CE remains the existing official 0.20.3 build, bundled at compile time instead of an exotic runtime URL dependency.
+In DSH Desktop Zhangjie sessions, pick or drag multiple PDFs, images, spreadsheets, XML, or OFD files directly into the composer (up to 8 MB each). With Full access, referenced PDFs outside the workspace are read directly; with workspace-write permissions, DSH prompts before each external PDF.
 
-WeChat retries failed batches using stable message/request identities. Unacknowledged reply fragments are retained privately in `moneycome/wechat.json` and retried after reconnect/restart; acknowledged fragments are removed. This file contains credentials and pending business replies: never attach it publicly. Delivery still depends on the remote service's client-ID handling, and replies lost before persistence cannot be recovered; do not rerun business actions merely to resend a reply.
+### Local archive pack & consumer install verification
 
-Opening “连接微信” requests a QR when needed, preserving an existing login. First binding and older bindings with unfinished onboarding attempt the welcome and three bundled images, resuming after an inbound message if the backend requires a context token. Completed greetings are not repeated. Explicit connection from a Zhangjie conversation also binds that source conversation for one Agent-generated business-continuation message, including plans not yet written to the journal. Only bounded visible messages and current local-book progress are used; unrelated presets, system prompts and reasoning are excluded. Introduction turns cannot mutate the ledger or reset login, and do not replace later owner approval. Background status polling does not generate introductions. No send-result display is added; separate homes/computers still do not synchronize.
+```sh
+pnpm pack:all
+pnpm test:packages
+```
 
-WeChat media reception is limited to 20 MB per item; oversized media requires compression or splitting. Document parsing retains its existing 8 MB limit. Receiving a file does not mean it has been parsed or posted.
+`pnpm pack:all` builds both packages and packs `moneycome-fintax-core-0.1.0.tgz` and `dsh-qianlai-0.1.0.tgz` into `dist/`. `pnpm test:packages` installs both archives into a clean temporary consumer with a core override (keeping pnpm supply-chain protections and `--ignore-scripts`), verifying all **36 tools**, Chinese XLS/XLSX/CSV reads, the WeChat export, and bundled SheetJS CE 0.20.3 / license byte identity.
 
-Opening a book, replacing opening balances, posting, voiding, reversing and closing follow the current DSH session permissions on desktop and web. Full access executes after business confirmation in chat. Workspace-write requests one-time DSH approval. Queries and posting previews are available in either mode. WeChat uses a five-minute confirmation code for the bound owner. Cancellation, expiry and restart invalidate the code. Ledger changes during approval require fresh review. Retrying the same host call returns its original receipt.
+### Safe local ledger backup and restore
 
-List paid live scenarios with `node packages/dsh-qianlai/e2e/run.mjs --list`; supply only your `DEEPSEEK_API_KEY` environment variable for live runs. On Windows, `DSH_ENTRY` selects the installed DSH `lib/bin.js` using the current Node (override it with `DSH_BIN`), and `ZSTD_BIN` can select zstd; stdin log decoding supports Unicode paths. Explicit `E2E_APPROVAL_MODE=allow` with `native-approval-flow`, or `reject` with `native-approval-rejection`, loads a synthetic answerer only in a fresh test home. Other financial scenarios can use those explicit modes too. Without a mode, normal host approval may wait for interaction. Choose a fresh `E2E_OUT`; existing scenario data is refused. Test answerers are absent from production configuration and do not replace real-user acceptance.
+Ledger data lives under `$DSH_HOME/moneycome/` (`~/.dsh/moneycome/` by default): `book.sqlite` (WAL mode, self-contained with vouchers, archived original materials, and versioned XLSX reports), optional `exports/` CSV packs, and private `wechat.json` (credentials — never share publicly). Use the built-in WAL-safe backup script (`VACUUM INTO` + `PRAGMA integrity_check` + SHA-256 manifest, excluding `wechat.json` by default; pass `--include-exports` to copy `exports/` too):
 
-Run `node packages/dsh-qianlai/e2e/run.mjs wechat-qr-` for dedicated QR-capability regression: real DSH/model, explicitly isolated synthetic iLink, ordinary QR requests, obsolete-capability claims and already-connected controls. `E2E_REPEAT=3` repeats each scenario; `E2E_PORT=0` allocates free ports. Use a fresh `E2E_OUT`. This does not rewrite old conversations or verify real-account scanning.
+```sh
+pnpm backup:book -- --out ./backups
+pnpm restore:book -- --from ./backups/book-backup-YYYYMMDD-HHMMSS --force
+```
 
-After building, `node packages/dsh-qianlai/e2e/check-wechat-approval.mjs` uses `DEEPSEEK_API_KEY`, `DSH_ENTRY` and a separate temporary home to exercise preview, native approval, owner nonce, one posting and reply with real DSH/model and synthetic iLink only. It does not load an automatic approval answerer or use a real WeChat account, and cleans its home. Real scanning and server delivery still require separate acceptance.
+## WeChat & live-model verification
 
-`node packages/dsh-qianlai/e2e/check-wechat-onboarding.mjs` uses the same key/CLI variables plus `ZSTD_BIN`, real DSH/model and synthetic iLink to test welcomes/images, source-conversation handoff, unchanged ledger and restart deduplication, both with and without a simulated inbound-context requirement. `E2E_REPEAT=2` repeats each path; `E2E_OUT` saves synthetic results. Review the emitted desktop discussion and WeChat reply for factual status and an actual continuation invitation; keyword checks are not semantic acceptance. This does not establish Tencent's context-free first-send policy or replace real-account acceptance.
+Opening **连接微信** requests a QR on demand while preserving an existing login. First binding attempts a resumable welcome with three bundled portraits, and explicit connection from a Zhangjie session can generate one read-only continuation summary. Unacknowledged fragments are persisted privately in `moneycome/wechat.json` for reconnect/restart retries. WeChat media reception caps at 20 MB per item (document parsing stays at 8 MB).
 
-## Tests and contribution
+Book mutations follow DSH session permissions on desktop/web (Full access posts after chat confirmation; workspace-write requests one-time approval) and 5-minute owner confirmation codes on WeChat, with ledger-change guards and idempotent receipts.
 
-The [business regression plan and results (Chinese)](docs/validation/business-regression.zh.md) include a runnable synthetic accounting flow, independent expected totals, channel scenarios and outstanding live acceptance.
+- List paid live scenarios: `node packages/dsh-qianlai/e2e/run.mjs --list` (set only `DEEPSEEK_API_KEY`; on Windows also optional `DSH_ENTRY`, `DSH_BIN`, `ZSTD_BIN`).
+- Synthetic iLink QR regression: `node packages/dsh-qianlai/e2e/run.mjs wechat-qr-`.
+- Unattended approval tests: `E2E_APPROVAL_MODE=allow` (`native-approval-flow`) or `reject` (`native-approval-rejection`) with a fresh `E2E_OUT`.
+- Native WeChat approval & onboarding checks: `node packages/dsh-qianlai/e2e/check-wechat-approval.mjs` and `node packages/dsh-qianlai/e2e/check-wechat-onboarding.mjs` (synthetic iLink only; does not replace real-account verification).
+- [Q-008 reproduction kit](packages/dsh-qianlai/e2e/q008/README.md): offline validation needs no key.
 
-The [Q-008 reproduction kit](packages/dsh-qianlai/e2e/q008/README.md) includes fixed synthetic prompts, three frozen personas and selected visible replies. Offline validation needs no key. Paid live-model runs are explicit and use only the tester's DEEPSEEK_API_KEY environment variable. Never submit credentials, private conversations or real financial records.
+## Validation boundaries, collaboration & license
 
-Follow [CONTRIBUTING](CONTRIBUTING.md), the [issue guide](docs/issue-reporting.md), and the existing PR template. Hosted CI is intentionally not enabled under the current maintenance rules; the historical workflow is archived as a non-workflow file. Historical checks and this import's local results are distinguished.
-
-Code uses [Apache-2.0](LICENSE). Zhangjie artwork remains separately restricted to display inside this plugin; retain [NOTICE](NOTICE) and [asset notices](packages/dsh-qianlai/assets/zhangjie/NOTICE.md). Community-maintained, not an official DeepSeek product. See [maintainers](MAINTAINERS.md), [support](SUPPORT.md), [roadmap](ROADMAP.md) and [security reporting](SECURITY.md).
+- See [business regression plan & results (Chinese)](docs/validation/business-regression.zh.md), [validation notes](docs/validation/open-issues-2026-11-01.md), [roadmap](ROADMAP.md), and [releasing](docs/releasing.md).
+- Cross-platform checks cover Windows and macOS (Apple Silicon & Intel, Node 22.19 & 24, 830+ tests, macOS Apple Vision offline Chinese OCR, 36-tool package install, and real DSH host install/restart). Remaining unverified boundaries are stated honestly: licensed accountant sign-off on the accounting pack, real WeChat/tax-portal account acceptance, and high-volume paid live-model regression.
+- Follow [CONTRIBUTING](CONTRIBUTING.md), the [issue guide](docs/issue-reporting.md), and [maintaining](docs/maintaining.md). Hosted CI is intentionally not retained on `main`.
+- Code uses [Apache-2.0](LICENSE). Zhangjie artwork remains restricted to display inside this plugin; retain [NOTICE](NOTICE) and [asset notices](packages/dsh-qianlai/assets/zhangjie/NOTICE.md). Community-maintained, not an official DeepSeek product. See [maintainers](MAINTAINERS.md), [support](SUPPORT.md), and [security reporting](SECURITY.md).

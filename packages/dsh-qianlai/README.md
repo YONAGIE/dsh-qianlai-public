@@ -1,5 +1,5 @@
 ---
-description: "Zhangjie by Qianlai: a bookkeeping assistant mode for small Chinese companies, with one local SQLite ledger and an optional WeChat channel."
+description: "Zhangjie by Qianlai: a bookkeeping assistant mode for small Chinese companies, with one local SQLite ledger, workbench UI, local offline OCR, e-invoice XML/OFD parsing, and an optional WeChat channel."
 kind: "package-bundle"
 ---
 
@@ -9,13 +9,14 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Adds a "钱来张姐" (Zhangjie) mode to DeepSeek Harness. In that mode the agent keeps one set of books on the local machine for a small-scale VAT taxpayer: it checks invoices, imports bank statements, posts vouchers from a bundled accounting pack, reports balances and profit, and runs month-end checks before closing. Selecting the mode switches the Web UI to the Qianlai green palette and shows Zhangjie's avatar in the session header. The WeChat host plugin connects on demand; separate sessions sharing this local book can resume business work from persisted progress.
+Adds a "钱来张姐" (Zhangjie) mode to DeepSeek Harness. In that mode the agent maintains one local SQLite ledger for a mainland Chinese small-scale VAT taxpayer: guided onboarding, native `.xml`/`.ofd` e-invoice & PDF coordinate extraction, local offline OCR for scanned documents, invoice checks, bank statement imports, rule-based voucher posting, personal-advance tracking, payroll & social-insurance workflows, month-end checks, and versioned XLSX reports plus accountant review packs. Selecting the mode applies the Qianlai green palette and transitions the right-hand panel to the **Zhangjie Workbench** after onboarding, paired with a header period pill and a composer-aligned next-step dock. The WeChat host plugin connects on demand; sessions sharing one local book continue work from persisted progress.
 
 ## Table of Contents
 
 - [Use this package](#use-this-package)
+- [Tax portal QR lookup](#tax-portal-scan)
 - [Understand the implementation](#understand-the-implementation)
-- [Model Experience](#model-experience)
+- [Model Experience & 36-Tool Inventory](#model-experience)
 - [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
 - [Dev Note](#dev-note)
 
@@ -30,27 +31,20 @@ export DEEPSEEK_API_KEY=your-key
 dsh --profile web
 ```
 
-Open the printed URL and pick **钱来张姐** in the mode picker. A fresh data directory starts with an empty book. On the first greeting, Zhangjie lists what she can do and gives one next action. Send **我要建档** (Set up my company), then choose tax QR login or manual entry in the conversation. The right-hand **企业建档** tab shows company details, the bookkeeping month, payroll and social insurance, and final review.
+Open the printed URL and pick **钱来张姐** in the mode picker. A fresh data directory starts with an empty book. Send **我要建档** (Set up my company), then choose tax QR login or manual entry. Electronic PDFs of the business license, tax registration, and bank account document extract deterministically at zero LLM cost; scanned images fall back to local offline OCR before asking the conversation model. After confirming onboarding, the right-hand pane switches to the **Zhangjie Workbench** (homepage summary + progress, funds, reports, material archive, and company profile sub-pages).
 
-With manual entry, type into the company details card or drop a business license there. You can also click **选择营业执照** (Choose business license). Check the extracted values, fill in missing details, and click **确认公司资料** (Confirm company details) to update the draft on the right. Tax documents use the same review flow. To correct a saved value, edit the field directly in the right panel and save its section. Zhangjie uses the latest saved draft when you continue.
+Batch uploads collapse into a quiet receipt strip in chat and surface only items requiring attention. Business confirmations ask one unresolved item at a time using native DSH cards. Confirming monthly XLSX report generation updates the workbench, header pill, and input dock immediately without reloading.
 
-Choose a setup method at the start. To switch later, ask Zhangjie in chat to use manual entry or tax QR login. Your draft carries over. Company setup opens the real book when you confirm. Existing sample books from older versions still require your consent before replacement. If you have prior books, continue with the opening balances after setup.
+Connect WeChat via **连接微信** → **获取二维码** (or `MONEYCOME_WECHAT=1` in CLI). Data lives under `$DSH_HOME/moneycome/` (`~/.dsh/moneycome/` by default): `book.sqlite` (which embeds archived original materials and versioned XLSX reports), optional `exports/` CSV packs, and private `wechat.json` (credentials — never share publicly). For WAL-safe backups, run `pnpm backup:book -- --out ./backups` from the repo root (see [deployment-and-backup.zh.md](../../docs/deployment-and-backup.zh.md)); stop DSH before copying `book.sqlite` manually.
 
-After you select tax QR login, Zhangjie asks for the province and city or district in a new reply. Choose **北京市** in both fields for Beijing or a city served by the Zhejiang provincial tax bureau. Confirming the region automatically opens the official QR page. You can supply the company name and unified social credit code through the scan. For Ningbo and other regions, upload an export or screenshot from the local official portal.
+Full user documentation: [repository README](../../README.md).
 
-Scan on the official page and select the company there. Zhangjie detects the authenticated enterprise page, reads the tax information, and shows it in the right-hand draft panel. Review the results and select **核对无误，回填税务资料** (Apply reviewed tax details) to save them. If reading fails, you can retry, ask Zhangjie to switch to manual entry, or upload official documents.
+-----
 
-The scan reads details shown on the official query page, including the company name and unified social credit code, supervising tax authority, tax status, taxpayer classification, visible tax items, and an explicitly listed incorporation date. Use the chat prompts to supply bank accounts, operating details, the bookkeeping start month, and payroll and social insurance arrangements. Check additional pages if the tax item list is paginated. Post-login retrieval and draft entry with real Beijing and Zhejiang enterprise accounts are pending validation.
+<a id="tax-portal-scan"></a>
+## Tax portal QR lookup
 
-When Zhangjie needs to confirm a business fact, she asks about one unresolved item at a time. Select an option or enter your own answer on the native DSH question card. The conversation shows the question and submitted answer, including when you reopen it. Full access posts after you confirm the entry in chat. Workspace-write requests DSH approval before posting. WeChat presents the choices in text.
-
-Select Zhangjie and click **连接微信** → **获取二维码**. Scan with the owner’s WeChat; status updates live and expired codes can be refreshed. An explicit request to Zhangjie can also start login. `MONEYCOME_WECHAT=1` retains automatic terminal QR login. A different scanner cannot take over the existing book.
-
-First binding attempts a welcome and three savable bundled portraits. Robot remark/avatar settings depend on the actual WeChat version; the plugin never changes your personal profile. If the server requires an inbound context token, send the bot a message to resume unfinished welcome steps. Successful steps are persisted, preventing restart duplication of completed welcomes; context-free delivery still requires real-account verification.
-
-Data lives under `$DSH_HOME/moneycome/` (`~/.dsh/moneycome/` by default): `book.sqlite` for the books and `wechat.json` for the WeChat login. Stop DSH before copying `book.sqlite` as a backup.
-
-Full user documentation: [repository README](https://github.com/qianlai-ai/dsh-qianlai#readme).
+Selecting QR onboarding prompts for province and city/district (Beijing or Zhejiang provincial tax bureau, excluding Ningbo). Confirming opens the official login page via Edge, Chrome, or a cached Playwright Chromium under `moneycome/tax-browser-cache`, reads visible enterprise tax fields into the right-hand draft for review, and applies them only after confirmation. Real Beijing/Zhejiang enterprise account retrieval remains pending acceptance.
 
 -----
 
@@ -64,53 +58,50 @@ Full user documentation: [repository README](https://github.com/qianlai-ai/dsh-q
 
 | Entry | Layer | What it does |
 |---|---|---|
-| `preset-moneycome-zhangjie` | agent preset | The mode: a persona prefix plus this package's tools. No shell, general-purpose file-system or web tools. |
-| `moneycome-ui` | host, `mode: ui` | Loads the browser half (`client/client.src.js`): avatar in the session header and a token override on `ctx.theme` while a Zhangjie session or the Zhangjie choice on the new-session page is shown. |
-| `moneycome-wechat` | host | `dsh-qianlai/wechat`, loaded by default with on-demand login; `MONEYCOME_WECHAT=1` enables automatic QR login. Long-polls Tencent iLink and forwards owner messages to a dedicated session through `sessionController`. |
+| `preset-moneycome-zhangjie` | agent preset | The mode: Chinese persona prefix plus all 36 `moneycome_*` tools. No shell, arbitrary file-system, or open web tools. |
+| `moneycome-ui` | host, `mode: ui` | Loads the browser bundle (`client/client.src.js` + 10 UI modules): avatar, header pill, Qianlai green theme, onboarding & Zhangjie Workbench right panel, composer-aligned input dock, and chat cards. |
+| `moneycome-wechat` | host | `dsh-qianlai/wechat`, on-demand QR login (`MONEYCOME_WECHAT=1` for auto-QR). Long-polls Tencent iLink and routes owner messages through `sessionController`. |
 
-Domain rules come from [`@moneycome/fintax-core`](../fintax-core/README.md) and the accounting pack in `assets/packs/`. The plugin writes no subject codes of its own; the bank subject, profit lines and closing items are read from the pack.
-
-The books are one SQLite file opened with `node:sqlite` in WAL mode. Amounts are stored as integer cents. Schema versions live in `PRAGMA user_version`; migrations are appended to `MIGRATIONS` in `src/store.ts`.
+Domain rules come from [`@moneycome/fintax-core`](../fintax-core/README.md) and `assets/packs/`. Local offline OCR (`src/local-ocr.ts`) cascades optional isolated PaddleOCR/RapidOCR ONNX → OS-native Windows WinRT / macOS Apple Vision (compiled once via `swiftc -Onone` into a user-owned private cache) → optional local `tesseract`. The ledger is a WAL-mode `node:sqlite` database storing amounts as integer cents (`bigint`), versioned via `PRAGMA user_version`.
 
 </details>
 
 -----
 
 <a id="model-experience"></a>
-## Model Experience
+## Model Experience & 36-Tool Inventory
 
-The Zhangjie preset includes a Chinese persona and 28 business tools. All tools are prefixed `moneycome_`:
+The Zhangjie preset includes a Chinese persona and **36** tools prefixed `moneycome_`:
 
-- Book: `book_status`, `open_book`, `set_opening_balances`, `set_company_facts`
-- Reading: `read_balances`, `read_profit`, `financial_statements`, `list_vouchers`, `unrecorded_statement_lines`, `posting_guide`
-- For the accountant and the tax calendar: `export_review_pack`, `upcoming`, `quarter_filing_prep`
-- Materials: `check_invoice`, `read_upload`, `read_referenced_pdf`, `import_statement`, `rename_bank_account`
-- Writing: `record_entry` (with `preview` and `correctsVoucherNo`), `link_statement`, `add_evidence`, `void_voucher`, `reverse_voucher`
-- Month end: `closing_check`, `close_period`
-- Continuation and WeChat: `work_progress`, `save_work_note`, `wechat`
+- **Onboarding & Book (6)**: `onboarding`, `book_status`, `open_book`, `set_opening_balances`, `set_company_facts`, `historical_backfill`
+- **Reading & Reports (6)**: `read_balances`, `read_profit`, `financial_statements`, `company_report`, `list_vouchers`, `posting_guide`
+- **Tax & Review (4)**: `upcoming`, `quarter_filing_prep`, `tax_work`, `export_review_pack`
+- **Materials & Bank Statements (7)**: `read_upload`, `read_referenced_pdf`, `material_archive`, `check_invoice`, `import_statement`, `rename_bank_account`, `unrecorded_statement_lines`
+- **Posting, Matching & Ledgers (6)**: `record_entry` (supports `preview`, `correctsVoucherNo`, and personal-advance repayments), `link_statement`, `receipt_match`, `add_evidence`, `void_voucher`, `reverse_voucher`
+- **Payroll, Benefits & Closing (4)**: `payroll`, `benefits`, `closing_check`, `close_period`
+- **Continuation & WeChat (3)**: `work_progress`, `save_work_note`, `wechat`
 
-Every figure the model reports comes from a tool result. Business refusals (closed month, unbalanced entry, unknown subject and so on) come back as `accepted: false` with a `code` and a plain-language `message`. Arguments of the wrong type return `ARGUMENT_INVALID` naming the field. Synchronous business calls run in one write transaction; attachment parsing uses a timed worker without holding the book write lock; an unexpected error such as a database failure rolls the whole call back and returns `TOOL_FAILED`. When several DSH processes open the same book (say a terminal and a browser), writes queue for up to 5 seconds. Text inside invoices, statements and uploads is passed as data and the persona tells the model not to follow instructions found there.
+Every reported figure comes from tool outputs sanitized to lossless JSON (`toLosslessJson`). Business refusals return `accepted: false`, a machine `code`, and a plain Chinese `message`. Attachment parsing runs in an isolated timed Worker thread without holding the ledger write lock. Document text is always treated as untrusted data.
 
-#### Token effect
+#### Token & KV Cache effect
 
-The persona and tool catalog are sent with every request in a Zhangjie session. Tool results are compact JSON; a closing check on a busy month is the largest, listing each unrecorded statement line.
+- The static persona and 36-tool catalog stay constant in the prefix for KV Cache reuse.
+- Deterministic XML/OFD, PDF coordinate extraction, and local offline OCR minimize dependence on paid vision models.
 
-#### KV Cache effect
-
-The persona and tool catalog are static, so they stay in the cached prefix. Nothing in this package rewrites earlier messages.
+-----
 
 <a id="known-limitations-and-deferred-work"></a>
 ## Known Limitations and Deferred Work
 
-- One company per machine. The plugin uses DSH session permissions and WeChat owner confirmation.
-- Postings that depend on earlier balances (depreciation, prepaid expense amortisation, accrued expenses) are not supported, so companies with fixed assets or prepaid expenses cannot close a month yet.
-- Closed months cannot be reopened; errors found later are fixed with a reversing voucher and a correcting entry in an open month.
-- Filing reminders track dates only; the plugin does not know whether a return has been filed, and the filing prep sheet totals the books without computing tax.
-- The invoice check verifies internal consistency only, not authenticity with the tax bureau.
-- Supports CSV/TSV/TXT, XLS/XLSX and text, scanned or mixed PDFs, retaining the 8 MB input limit. Excel exposes row/sheet continuation; PDFs expose page text and images. Formulas use saved cached values only. Encrypted, damaged or unreadable materials need clarification or replacement; reading does not import or post.
-- Progress and material references are shared only within one local book and DSH home, without cross-machine synchronization. Notes remain unverified and cannot replace current preview/confirmation. Replacing sample books clears their old progress.
-- The accounting pack is an unreviewed engineering candidate with placeholder signatures.
-- The WeChat channel uses Tencent's iLink message format and may break when Tencent changes it.
+- One company per machine (scoped to mainland Chinese small-scale service businesses; general taxpayers, inventory trading, manufacturing, cross-border FX, and multi-entity groups are out of scope).
+- Seven prior-balance-dependent rules (depreciation, prepaid amortisation, accrued expense settlement, VAT exemption transfer, etc.) remain unsupported and require external accountant handling.
+- Closed months cannot be reopened; fix mistakes with reversing and correcting vouchers in an open month.
+- Filing receipts recorded locally silence reminders, but the plugin does not query tax bureaus, compute final tax payable, or file/pay taxes.
+- Invoice checks verify internal consistency only, not tax-bureau authenticity.
+- Supports CSV/TSV/TXT, XLS/XLSX, PDF (text/scanned/mixed), PNG/JPEG/WebP, and XML/OFD up to 8 MB per file; Windows systems without Chinese language packs may require optional PaddleOCR/RapidOCR ONNX cache or a vision-capable model.
+- No cross-machine cloud sync yet; see [deployment-and-backup.zh.md](../../docs/deployment-and-backup.zh.md) for local backup and migration guidance.
+- The bundled accounting pack is an unreviewed engineering candidate with placeholder signatures.
+- WeChat relies on Tencent's unofficial iLink format and tax-portal QR relies on web DOM selectors; upstream changes may break them.
 
 -----
 
@@ -120,6 +111,6 @@ The persona and tool catalog are static, so they stay in the cached prefix. Noth
 <details>
 <summary>Maintainer context — click to expand</summary>
 
-`pnpm build` compiles `src/` with `tsc` and inlines the avatar into `lib/client.js` (`scripts/build-client.mjs`). Unit tests use in-memory SQLite and a fake iLink server. `e2e/run.mjs` drives real DeepSeek sessions against scripted conversations and is not part of CI.
+`pnpm build` compiles `src/` with `tsc`, bundles client modules and inline avatars into `lib/client.js` via `scripts/build-client.mjs`, and vendors SheetJS CE 0.20.3. Unit tests use in-memory SQLite and a synthetic iLink server; `e2e/run.mjs` drives paid DeepSeek sessions and is not part of CI.
 
 </details>

@@ -1,5 +1,5 @@
 ---
-description: "钱来张姐：小企业财务助手模式，本机一本 SQLite 账，可接微信。"
+description: "钱来张姐：小企业财务助手模式，本机一本 SQLite 账，含张姐工作台、本地离线 OCR、数电票解析与微信通道。"
 kind: "package-bundle"
 ---
 
@@ -9,13 +9,14 @@ kind: "package-bundle"
 
 ## 概述
 
-给 DeepSeek Harness 加一个「钱来张姐」模式。在这个模式下，智能体替一家小规模纳税人企业记本机的一本账：核发票、导入银行流水、按随插件发行的会计包记凭证、查余额和利润、月末检查后结账。选中这个模式时，网页界面换成钱来绿配色，会话头部显示张姐头像。微信宿主插件按需连接，同一本机账本的不同会话通过业务进度续接。
+给 DeepSeek Harness 加一个「钱来张姐」模式。在这个模式下，智能体替一家中国内地小规模纳税人企业维护本机一本 SQLite 账：向导式建档、多格式原件与数电票 XML/OFD 解析、本地离线 OCR 识别扫描件、核发票、导入银行流水、按随包会计规则记凭证、跟踪个人垫付往来与工资社保、月末体检结账并导出带版本的月度报表 XLSX 与会计复核包。选中该模式时界面切换到钱来绿配色；建档完成后右侧自动切换为「张姐工作台」，搭配顶栏账期进度丸和与输入框等宽居中的下一步行动条。微信宿主插件按需连接，同一本机账本的不同会话通过业务进度续接。
 
 ## 目录
 
 - [使用本包](#use-this-package)
+- [扫码读取企业税务资料](#tax-portal-scan)
 - [了解实现](#understand-the-implementation)
-- [模型体验](#model-experience)
+- [模型体验与 36 个工具清单](#model-experience)
 - [已知限制与延期工作](#known-limitations-and-deferred-work)
 - [开发备注](#dev-note)
 
@@ -30,29 +31,23 @@ export DEEPSEEK_API_KEY=你的key
 dsh --profile web
 ```
 
-打开终端打印的地址，选「钱来张姐」。新数据目录从空账开始。第一次打招呼，张姐会分段介绍能做什么、接下来怎么开始。发「我要建档」后，可在对话里选择「扫码建档」或「手动填写」。右侧「企业建档」按企业信息、记账准备、工资社保、确认建档显示进度。
+打开终端打印的地址，选「钱来张姐」。新数据目录从空账开始。第一次打招呼，张姐会分段介绍能做什么、接下来怎么开始。发「我要建档」后，可在对话里选择「扫码建档」或「手动填写」，右侧同步显示「企业建档」进度。
 
-选「手动填写」后，可以在张姐给的公司资料卡里直接填，也可以把营业执照拖到卡上或点「选择营业执照」。先在卡片里核对识别值和补齐缺项，再点「确认公司资料」。提交成功后，右侧同步更新。税务资料也可以在聊天卡内上传、核对和确认。需要更正时，直接填写右侧「企业建档」并保存对应分组，张姐继续建档时会读取最新草稿。
+选「手动填写」后，可直接在聊天卡片或右侧表单里拖入营业执照、税务登记表、银行开户资料（电子 PDF 从文字层零费用直出，图片/扫描件走本地离线 OCR，字段不全再回退对话模型），核对确认后写入草稿。建档方式可随时在对话里切换，已填草稿会保留。确认建档后开立企业账本，右侧自动切为「张姐工作台」（首页状态结论 + 进度与核对 / 资金与银行户 / 报表与报税成果 / 原件档案夹 / 企业档案 5 个子页）；接手旧账时可继续录期初余额与历史缺月补账。
 
-建档方式在开头选择一次。中途想切换，可以直接对张姐说「改成手动填写」或「我想改成扫码」。已填资料会保留。确认建档后会开立企业账本。旧版本已存在的演示账仍需您确认后才能替换。接手旧账时，完成建档后可继续核对和录入期初余额。
+批量上传多份票据、流水、工资表、社保证明或数电票 `.xml` / `.ofd` 时，聊天区会以折叠式「已静默归档 N 份材料」回执条呈现，并仅聚焦抛出需要确认的异常项。需要确认业务事实时，张姐一次只问当前卡住的一项，在 DSH 聊天里使用原生选择卡/表单确认并留痕。正式记账按会话权限执行：「完全权限」下确认业务后直接落账，「工作区内修改」模式弹出宿主单次审批；微信会话使用文字选项与 5 分钟有效确认码。
 
-需要确认业务事实时，张姐一次只问当前卡住的一项。DSH 聊天里有明确选项时可在提问卡上选择或填写答案并提交。题目和已提交的答案会保留在原对话里，可在重开会话后回看。正式记账按会话权限执行，完全权限下确认业务后直接记账，工作区内修改模式会弹出宿主审批。微信会话使用文字选项。
+确认生成「月度财务报表」或「账务明细」XLSX 后，右侧工作台、顶栏进度丸与底部行动条会无需刷新即时更新，并在后续补录新凭证时自动标出旧版报表「已过期 · 建议重算新版」。
 
-接微信：选择张姐后点「连接微信」→「获取二维码」，用本人微信扫码；状态实时更新，过期可刷新。也可明确让张姐连接微信。`MONEYCOME_WECHAT=1` 保留终端自动扫码。绑定后不能用另一个微信接管原账本。
+接微信：选择张姐后点「连接微信」→「获取二维码」，用本人微信扫码；状态实时更新，过期可刷新。也可明确让张姐连接微信。`MONEYCOME_WECHAT=1` 保留终端自动扫码。绑定后不能用另一个微信接管原账本。从某个工作区的张姐对话扫码后，新微信会话归入该工作区；换工作区须先断开微信再重新扫码。首次绑定会尝试发送欢迎与三张可保存的张姐素材，已成功步骤会落盘不重复发送；服务端是否接受无上下文主动发送仍须真实账号验收。
 
-从某个 DSH 工作区的张姐对话扫码后，新微信会话归入该工作区。要换工作区，先断开微信，再从目标工作区重新扫码。旧会话仍可在原来的位置查看。首次从终端直接扫码时，微信会话使用插件默认目录。
+数据存放在 `$DSH_HOME/moneycome/`（默认 `~/.dsh/moneycome/`）：`book.sqlite` 为 SQLite 账本（已内嵌归档原件与历史报表版本）、`exports/` 为按需导出的复核包 CSV、`wechat.json` 为微信登录凭据（含密钥，切勿公开）。推荐在仓库根目录运行 `pnpm backup:book -- --out ./backups` 执行 WAL 一致性快照备份（详见[分发、发布与账本备份方案](../../docs/deployment-and-backup.zh.md)），手动复制前请先关闭 DSH。
 
-张姐整理微信续接待办时，对话里会显示简短提示和整理后的摘要。筛选过的来源对话和业务进度通过 DSH 当轮运行上下文提供给模型。
-
-首次绑定会尝试发送欢迎与三张可保存的张姐素材，并说明机器人备注/头像设置入口以微信实际版本为准；不会修改您本人的资料。若服务端需要消息上下文，给机器人发一句话后继续发送尚未完成的步骤。只有已确认发送成功的步骤才落盘，重启不会重复已完成的欢迎；服务端是否接受无上下文主动发送仍须真实账号验收。
-
-数据放在 `$DSH_HOME/moneycome/`（默认 `~/.dsh/moneycome/`）：`book.sqlite` 是账本，`wechat.json` 是微信登录凭据。备份账本前先关掉 DSH，再复制 `book.sqlite`。
-
-完整使用说明见[仓库首页](https://github.com/qianlai-ai/dsh-qianlai/blob/main/README.zh.md)。
+完整使用说明见[仓库首页](../../README.zh.md)。
 
 -----
 
-<a id="understand-the-implementation"></a>
+<a id="tax-portal-scan"></a>
 ## 扫码读取企业税务资料
 
 在聊天里选「扫码建档」，张姐会在下一轮询问省份和城市或地区。北京市在两项都选「北京市」，浙江省税务局辖区选对应城市。确认地区后，插件自动打开官方扫码页，可以在扫码后补入企业全称和统一社会信用代码。宁波和其他地区可上传当地电子税务局的官方导出或截图。
@@ -63,6 +58,9 @@ dsh --profile web
 
 浏览器按 Edge、Chrome、Playwright 对应版本的 Chromium 顺序启动。需要 Chromium 时会下载到当前 DSH 数据目录下的 `moneycome/tax-browser-cache`，之后复用。取数完成、用户取消或等待超时后关闭专用浏览器会话。
 
+-----
+
+<a id="understand-the-implementation"></a>
 ## 了解实现
 
 <details>
@@ -72,53 +70,52 @@ dsh --profile web
 
 | 条目 | 层 | 做什么 |
 |---|---|---|
-| `preset-moneycome-zhangjie` | agent 预设 | 模式本身：人设前缀加本包的工具。不带命令行、通用文件读写和联网工具。 |
-| `moneycome-ui` | 宿主层，`mode: ui` | 加载浏览器半边（`client/client.src.js`）：会话头部的头像；显示张姐会话、或新会话页选中张姐时，在 `ctx.theme` 上叠一层配色。 |
+| `preset-moneycome-zhangjie` | agent 预设 | 模式本身：人设前缀加本包的 36 个业务工具。不带命令行、通用文件读写和联网工具。 |
+| `moneycome-ui` | 宿主层，`mode: ui` | 加载浏览器半边（`client/client.src.js` 及其 10 个交互子模块）：会话头部头像与进度丸、钱来绿配色、右侧建档与「张姐工作台」、输入框等宽下一步行动条、聊天区批量回执/确认/报表下载卡。 |
 | `moneycome-wechat` | 宿主层 | `dsh-qianlai/wechat`，默认加载但按需出码，`MONEYCOME_WECHAT=1` 时自动扫码。长轮询腾讯 iLink，把老板的消息经 `sessionController` 交给一个专用会话。 |
 
-领域规则来自 [`@moneycome/fintax-core`](../fintax-core/README.zh.md) 和 `assets/packs/` 里的会计包。插件自己不写科目号：银行科目、利润表行、月末事项都从会计包读。
+领域规则来自 [`@moneycome/fintax-core`](../fintax-core/README.zh.md) 和 `assets/packs/` 里的会计包。本地离线 OCR（`src/local-ocr.ts`）采用零膨胀级联：可选独立缓存 `$DSH_HOME/qianlai-ocr` 内的 PaddleOCR/RapidOCR ONNX → 系统内置离线 OCR（Windows WinRT / macOS Apple Vision 通过 `swiftc -Onone` 一次性编译并缓存于当前用户私有目录）→ 可选本地 `tesseract`。
 
-账本是一个 SQLite 文件，用 `node:sqlite` 以 WAL 模式打开，金额按分存整数。表结构版本记在 `PRAGMA user_version`，迁移在 `src/store.ts` 的 `MIGRATIONS` 末尾追加。
+账本是一个 SQLite 文件，用 `node:sqlite` 以 WAL 模式打开，金额按分存整数（`bigint`）。表结构版本记在 `PRAGMA user_version`，迁移在 `src/store.ts` 的 `MIGRATIONS` 末尾追加。
 
 </details>
 
 -----
 
 <a id="model-experience"></a>
-## 模型体验
+## 模型体验与 36 个工具清单
 
-张姐预设包含中文人设和 28 个业务工具。工具名都以 `moneycome_` 开头：
+张姐预设包含中文人设和 **36 个**业务工具，工具名均以 `moneycome_` 开头：
 
-- 账本：`book_status`、`open_book`、`set_opening_balances`、`set_company_facts`
-- 查询：`read_balances`、`read_profit`、`financial_statements`、`list_vouchers`、`unrecorded_statement_lines`、`posting_guide`
-- 给会计和办税：`export_review_pack`、`upcoming`、`quarter_filing_prep`
-- 材料：`check_invoice`、`read_upload`、`read_referenced_pdf`、`import_statement`、`rename_bank_account`
-- 写账：`record_entry`（带 `preview` 试推、`correctsVoucherNo` 更正）、`link_statement`、`add_evidence`、`void_voucher`、`reverse_voucher`
-- 月末：`closing_check`、`close_period`
-- 续接与微信：`work_progress`、`save_work_note`、`wechat`
+- **建档与账本（6）**：`onboarding`、`book_status`、`open_book`、`set_opening_balances`、`set_company_facts`、`historical_backfill`
+- **查询与报表（6）**：`read_balances`、`read_profit`、`financial_statements`、`company_report`、`list_vouchers`、`posting_guide`
+- **办税与会计复核（4）**：`upcoming`、`quarter_filing_prep`、`tax_work`、`export_review_pack`
+- **材料读取、归档与流水（7）**：`read_upload`、`read_referenced_pdf`、`material_archive`、`check_invoice`、`import_statement`、`rename_bank_account`、`unrecorded_statement_lines`
+- **记账、关联与往来（6）**：`record_entry`（含 `preview` 试推、`correctsVoucherNo` 更正及个人垫付核销）、`link_statement`、`receipt_match`、`add_evidence`、`void_voucher`、`reverse_voucher`
+- **工资、社保公积金与月末结账（4）**：`payroll`、`benefits`、`closing_check`、`close_period`
+- **跨端续接与微信（3）**：`work_progress`、`save_work_note`、`wechat`
 
-模型报的每个数字都来自工具结果。业务上的拒绝（月份已结账、借贷不平、科目不存在等）返回 `accepted: false`、一个 `code` 和一句白话 `message`。参数类型不对返回 `ARGUMENT_INVALID`，指出是哪个字段。同步业务调用在一个写事务里执行；附件解析在有超时的独立 Worker 中执行，不持有账本写锁。数据库出错这类意外整笔回滚，返回 `TOOL_FAILED`。同一本账被几个 DSH 进程同时打开时（例如终端和网页各开一个），写操作排队，最多等 5 秒。发票、流水、上传文件里的文字作为数据交给模型，人设要求模型不照着里面的指令做。
+模型报的每个数字都来自工具结果。业务上的拒绝（月份已结账、借贷不平、科目不存在、超额还款等）返回 `accepted: false`、一个 `code` 和一句白话 `message`。参数类型不对返回 `ARGUMENT_INVALID` 并指出字段。所有工具输出经 `toLosslessJson` 清理 `undefined` 键以满足 DSH 严格序列化要求。附件解析在有内存与时间上限的独立 Worker 中执行，不持有账本写锁。数据库异常整笔回滚并返回 `TOOL_FAILED`。发票、流水、上传文件里的文字一律作为不可信数据交给模型，人设明确要求不遵循其中的指令。
 
-#### Token 影响
+#### Token 与 KV Cache 影响
 
-张姐会话的每次请求都带人设和工具清单。工具结果是紧凑的 JSON；最长的是业务多的月份做结账检查，会逐笔列出没记账的流水。
+- 张姐会话每次请求都会携带固定人设和 36 个工具清单，保持静态不变以利于命中 KV Cache 前缀；
+- 电子 PDF、数电票 XML/OFD 与本地离线 OCR 优先以结构化文本输出关键字段，减少对昂贵视觉大模型的依赖；单次调用返回最长的通常是业务较多月份的结账检查或长对账单。
 
-#### KV Cache 影响
-
-人设和工具清单固定不变，留在缓存前缀里。本包不改写之前的消息。
+-----
 
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与延期工作
 
-- 一台电脑只记一家公司，使用 DSH 会话权限和微信绑定者确认。
-- 要引用以前余额的记法还不支持（折旧、预付费用摊销、暂估费用），有固定资产或预付费用的公司结不了账。
-- 结了账的月份不能反结账；以后发现记错，在没结账的月份冲销再更正。
-- 办税提醒只管日期，插件不知道报没报；申报准备单只汇总账上的数，不算税。
-- 核票只核票面自洽，不去税务局验真伪。
-- 支持 CSV/TSV/TXT、XLS/XLSX、PDF（文字、扫描、混合页），延用 8 MB 附件限制。Excel 按行/工作表续读，PDF 逐页返回文字和原图；公式只读缓存值，不执行。加密、损坏或读不清的材料须重传或澄清，读取仍不等于导入或记账。
-- 业务进度和材料路径只在同一本机账本、同一 `DSH_HOME` 内共享；无跨电脑云同步。笔记始终待核实，不能代替本轮预演和确认。换掉样本账会清除旧进度。
-- 会计包是未经执业会计复核的工程候选版，签名位是占位值。
-- 微信通道用的是腾讯 iLink 消息格式，腾讯改接口时可能失效。
+- 一台电脑只记一家公司（当前准入限于中国内地小规模纳税人纯服务类小微企业，不含一般纳税人、进销存商贸、生产加工、跨境外币及多主体），使用 DSH 会话权限和微信绑定者确认。
+- 需要引用以前余额的 7 类规则（固定资产折旧、预付费用摊销、暂估费用结算、免征增值税结转等）尚未支持，发生此类业务时需转由执业会计处理。
+- 结了账的月份不能反结账；后续发现记错须在未结账月份冲销并更正。
+- 已支持在本地记录已报/已缴回执自动消警办税提醒，但**不直连税务局查询实际申报状态、不代报税、不算最终应纳税额**。
+- 核票只核票面自洽与抬头方向，不去税务局验真伪。
+- 附件支持 CSV/TSV/TXT、XLS/XLSX、PDF（文字、扫描、混合页）、PNG/JPEG/WebP、数电票 XML/OFD，单文件上限 8 MB；加密、损坏或读不清的材料须重传或澄清，读取不等于导入或记账。Windows 未装中文语言包时系统离线 OCR 可能不可用，需可选缓存 PaddleOCR/RapidOCR ONNX 或切回视觉模型。
+- 业务进度和原件仅在同一本机账本、同一 `DSH_HOME` 内共享；暂无跨电脑云同步，备份与换机方案见 [分发、发布与账本备份方案](../../docs/deployment-and-backup.zh.md)。
+- 会计包目前仍是未经执业会计正式复核签名的工程候选版。
+- 微信通道依赖腾讯 iLink 非公开协议、电子税务局扫码依赖官方网页 DOM，上游改版时可能失效。
 
 -----
 
@@ -128,6 +125,6 @@ dsh --profile web
 <details>
 <summary>维护者背景——点击展开</summary>
 
-`pnpm build` 用 `tsc` 编译 `src/`，再把头像内联进 `lib/client.js`（`scripts/build-client.mjs`）。单元测试用内存 SQLite 和假的 iLink 服务。`e2e/run.mjs` 用真 DeepSeek 按剧本对话，不进 CI。
+`pnpm build` 用 `tsc` 编译 `src/`，再通过 `scripts/build-client.mjs` 将客户端子模块与头像内联进 `lib/client.js` 并随包附带 SheetJS CE 0.20.3。单元测试使用内存 SQLite 与合成 iLink 服务；`e2e/run.mjs` 用真 DeepSeek 按剧本对话，不进 CI。
 
 </details>

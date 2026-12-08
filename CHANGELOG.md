@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Sync root and package bilingual READMEs (`README.zh.md`, `README.md`, `packages/dsh-qianlai/README.zh.md`, `packages/dsh-qianlai/README.md`), `ROADMAP.md`, and `docs/releasing.md` to the current 36-tool baseline (Zhangjie Workbench, composer-aligned input dock, 12-type document triage, native XML/OFD & PDF coordinate extractors, local offline OCR including macOS Apple Vision, personal advances ledger, and honest validation boundaries).
+
+- Add a 3-stage distribution, npm Release, one-click installer, and ledger backup plan (`docs/deployment-and-backup.zh.md`) along with a zero-dependency WAL-safe SQLite ledger backup & restore CLI (`scripts/backup-book.mjs`, wired as `pnpm backup:book` / `pnpm restore:book` using `VACUUM INTO`, `PRAGMA integrity_check`, SHA-256 manifests, automatic pre-restore safety snapshots, and strict exclusion of private `wechat.json` credentials).
+
 - Align the `conversation.input.dock` Zhangjie action bar width and horizontal centering with DSH's native chat composer card (`--dsh-composer-card-max-width` and `--dsh-composer-side-clearance`, removing redundant bottom margin on top of `--dsh-composer-stack-gap`).
 
 - Optimize macOS Apple Vision offline OCR (`local-ocr.ts`): switch from `AppKit`/`NSImage` to lightweight `ImageIO`, compile and cache a user-owned native helper binary once via `swiftc -Onone` with a cross-process atomic compile lock (eliminating Intel Mac 10s cold-start timeouts and multi-process Swift compiler contention, with 25s cold fallback if `swiftc` is unavailable), normalize Vision coordinates to top-down `(y, x)` reading order, and filter `--input-type` from `Worker` `execArgv` in `uploads.ts`.
