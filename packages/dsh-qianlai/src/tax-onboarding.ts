@@ -1,13 +1,46 @@
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
-import type { Browser, Page } from 'playwright-core'
+import type { Browser, CDPSession, Page } from 'playwright-core'
 
+import { createDiagnosticLogger } from './diagnostics.js'
 import { openTaxBrowser } from './tax-browser.js'
-import { openTaxPortalLogin, readTaxProfile, TaxPortalError, waitForTaxPortalLogin, type TaxProfile } from './tax-portal.js'
+import {
+  bindTaxPortalHooks,
+  isOfficialTaxUrl,
+  openTaxPortalLogin,
+  readTaxProfile,
+  TaxPortalError,
+  waitForTaxPortalLogin,
+  type TaxProfile,
+  type TaxSandboxActivity,
+  type TaxSandboxCursor,
+} from './tax-portal.js'
 import { isTaxRegion, taxPortalFor, type TaxPortal } from './tax-portals.js'
 import type { RpcConnection } from './wechat/control.js'
 
 type Phase = 'opening' | 'waiting' | 'reading' | 'ready' | 'submitting' | 'submitted' | 'failed'
+export type TaxSandboxMode = 'embedded' | 'window'
+
+interface TaxSandboxStep {
+  readonly status: 'done' | 'active' | 'warn'
+  readonly text: string
+}
+
+interface TaxSandboxState {
+  mode: TaxSandboxMode
+  viewportWidth: number
+  viewportHeight: number
+  frameDataUrl?: string
+  frameSeq: number
+  lastFrameAt: number
+  pageUrl?: string
+  activity?: string
+  cursor?: TaxSandboxCursor
+  cursorUntil?: number
+  steps: TaxSandboxStep[]
+}
+
 interface Flow {
   id: string
   target: TaxOnboardingTarget
@@ -17,12 +50,25 @@ interface Flow {
   checked?: true
   expiry?: NodeJS.Timeout
   monitor?: NodeJS.Timeout
+  fallbackFrameTimer?: NodeJS.Timeout
   browser?: Browser
   page?: Page
+  livePage?: Page
+  cdp?: CDPSession
   watchingLogin?: true
   retryRead?: true
   profile?: TaxProfile
   message?: string
+  sandbox: TaxSandboxState
+}
+
+const SANDBOX_WIDTH = 1360
+const SANDBOX_HEIGHT = 900
+
+function safePortalUrl(url: string | undefined): string | undefined {
+  if (!url || url === 'about:blank') return undefined
+  const parsed = URL.parse(url)
+  return parsed ? `${parsed.origin}${parsed.pathname}` : undefined
 }
 
 export interface TaxOnboardingTarget {
@@ -48,11 +94,120 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 export function registerTaxOnboarding(connection: RpcConnection, dshHome: string, access: TaxDraftAccess) {
   let current: Flow | undefined
+  const moneycomeDir = join(dshHome, 'moneycome')
+  const diag = createDiagnosticLogger(join(moneycomeDir, 'book.sqlite'))
+  function recordDiag(name: string, ok: boolean, startedAt: number, code?: string) {
+    if (!existsSync(moneycomeDir)) return
+    diag.record({ kind: 'tool', name, ok, ...(code ? { code } : {}), durationMs: Date.now() - startedAt, txMode: 'async', channel: 'desktop' })
+  }
+
+  function pushSandboxActivity(flow: Flow, event: TaxSandboxActivity) {
+    const sb = flow.sandbox
+    sb.activity = event.detail
+    if (event.cursor) {
+      sb.cursor = event.cursor
+      sb.cursorUntil = Date.now() + 2600
+    } else if (event.status === 'done') {
+      delete sb.cursor
+      delete sb.cursorUntil
+    }
+    const nextStatus = event.status ?? 'active'
+    const steps = sb.steps.map(item => item.status === 'active' ? { ...item, status: 'done' as const } : item)
+    const last = steps[steps.length - 1]
+    if (last && last.text === event.detail) {
+      steps[steps.length - 1] = { status: nextStatus, text: event.detail }
+    } else {
+      steps.push({ status: nextStatus, text: event.detail })
+    }
+    sb.steps = steps.slice(-6)
+  }
+
+  function detachScreencast(flow: Flow) {
+    clearInterval(flow.fallbackFrameTimer)
+    delete flow.fallbackFrameTimer
+    const cdp = flow.cdp
+    delete flow.cdp
+    if (cdp) {
+      void cdp.send('Page.stopScreencast').catch(() => {})
+      void cdp.detach().catch(() => {})
+    }
+  }
+
+  function storeFrame(flow: Flow, base64Jpeg: string, page?: Page) {
+    if (flow.abort.signal.aborted) return
+    flow.sandbox.frameDataUrl = `data:image/jpeg;base64,${base64Jpeg}`
+    flow.sandbox.frameSeq += 1
+    flow.sandbox.lastFrameAt = Date.now()
+    const rawUrl = page && typeof page.url === 'function' ? page.url() : undefined
+    const safeUrl = safePortalUrl(rawUrl)
+    if (safeUrl) flow.sandbox.pageUrl = safeUrl
+  }
+
+  function attachLivePage(flow: Flow, page: Page) {
+    if (flow.abort.signal.aborted || flow.livePage === page) return
+    flow.livePage = page
+    const rawUrl = typeof page.url === 'function' ? page.url() : undefined
+    const safeUrl = safePortalUrl(rawUrl)
+    if (safeUrl) flow.sandbox.pageUrl = safeUrl
+    if (flow.sandbox.mode !== 'embedded') return
+    detachScreencast(flow)
+
+    const ctx = typeof page.context === 'function' ? page.context() : undefined
+    if (ctx && typeof ctx.newCDPSession === 'function') {
+      void ctx.newCDPSession(page).then(async cdp => {
+        if (flow.abort.signal.aborted || flow.livePage !== page) {
+          void cdp.detach().catch(() => {})
+          return
+        }
+        flow.cdp = cdp
+        cdp.on('Page.screencastFrame', (payload: { data: string; sessionId: number }) => {
+          void cdp.send('Page.screencastFrameAck', { sessionId: payload.sessionId }).catch(() => {})
+          if (flow.livePage === page && !flow.abort.signal.aborted) {
+            storeFrame(flow, payload.data, page)
+          }
+        })
+        await cdp.send('Page.startScreencast', {
+          format: 'jpeg',
+          quality: 80,
+          maxWidth: 1080,
+          maxHeight: 715,
+          everyNthFrame: 1,
+        }).catch(() => {})
+      }).catch(() => {})
+    }
+
+    if (typeof page.on === 'function') {
+      page.on('close', () => {
+        if (flow.livePage !== page || flow.abort.signal.aborted) return
+        const remaining = ctx && typeof ctx.pages === 'function' ? ctx.pages().filter(item => !item.isClosed()) : []
+        const fallback = remaining.at(-1)
+        if (fallback) attachLivePage(flow, fallback)
+      })
+    }
+
+    if (typeof page.screenshot === 'function') {
+      let capturing = false
+      flow.fallbackFrameTimer = setInterval(() => {
+        if (capturing || flow.abort.signal.aborted || flow.livePage !== page) return
+        if (typeof page.isClosed === 'function' && page.isClosed()) return
+        if (Date.now() - flow.sandbox.lastFrameAt < 1800) return
+        capturing = true
+        void page.screenshot({ type: 'jpeg', quality: 78 }).then(buf => {
+          if (flow.livePage === page && !flow.abort.signal.aborted) {
+            storeFrame(flow, buf.toString('base64'), page)
+          }
+        }).catch(() => {}).finally(() => { capturing = false })
+      }, 1500)
+      flow.fallbackFrameTimer.unref()
+    }
+  }
 
   function closeBrowser(flow: Flow) {
+    detachScreencast(flow)
     const browser = flow.browser
     delete flow.browser
     delete flow.page
+    delete flow.livePage
     if (browser) void browser.close().catch(() => undefined)
   }
 
@@ -69,6 +224,7 @@ export function registerTaxOnboarding(connection: RpcConnection, dshHome: string
     end(flow)
     flow.phase = 'failed'
     flow.message = message
+    pushSandboxActivity(flow, { detail: message, status: 'warn' })
   }
 
   function discard(flow: Flow) {
@@ -96,23 +252,50 @@ export function registerTaxOnboarding(connection: RpcConnection, dshHome: string
   }
 
   async function open(flow: Flow) {
+    const startedAt = Date.now()
     try {
-      const browser = await openTaxBrowser(join(dshHome, 'moneycome', 'tax-browser-cache'), flow.abort.signal)
+      pushSandboxActivity(flow, {
+        detail: flow.sandbox.mode === 'embedded' ? '正在启动隔离只读税务沙箱…' : '正在启动独立税务浏览器窗口…',
+        status: 'active',
+      })
+      bindTaxPortalHooks(flow.abort.signal, {
+        onPage: page => attachLivePage(flow, page),
+        onActivity: event => pushSandboxActivity(flow, event),
+      })
+      const browser = await openTaxBrowser(
+        join(dshHome, 'moneycome', 'tax-browser-cache'),
+        flow.abort.signal,
+        { headless: flow.sandbox.mode === 'embedded' },
+      )
       if (flow.abort.signal.aborted) { await browser.close(); return }
       flow.browser = browser
       browser.on('disconnected', () => {
         if (flow.browser !== browser) return
         fail(flow, '官方登录窗口已关闭。可重新打开，或上传官方导出或截图。')
       })
-      const context = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 1360, height: 900 }, acceptDownloads: false })
+      const context = await browser.newContext({ serviceWorkers: 'block', viewport: { width: SANDBOX_WIDTH, height: SANDBOX_HEIGHT }, acceptDownloads: false })
+      if (typeof context.on === 'function') {
+        context.on('page', nextPage => {
+          if (!flow.abort.signal.aborted) attachLivePage(flow, nextPage)
+        })
+      }
       const page = await openTaxPortalLogin(flow.site, context, flow.abort.signal)
       if (flow.abort.signal.aborted) return
       flow.page = page
+      attachLivePage(flow, page)
       flow.phase = 'waiting'
-      flow.message = waitingForLogin
+      flow.message = flow.sandbox.mode === 'embedded'
+        ? '请在右侧沙箱内扫码并选择企业。进入企业业务后，张姐会自动读取资料。'
+        : waitingForLogin
+      recordDiag('tax_onboarding_open', true, startedAt)
       void watchLogin(flow, page)
-    } catch {
+    } catch (error) {
       if (flow.abort.signal.aborted) return
+      const stage = error instanceof TaxPortalError && typeof error.cause === 'string' ? error.cause.toUpperCase() : ''
+      const code = error instanceof TaxPortalError
+        ? (stage ? `${error.code}.${stage}` : error.code)
+        : 'TAX_BROWSER_OPEN_FAILED'
+      recordDiag('tax_onboarding_open', false, startedAt, code)
       fail(flow, '未能打开官方企业扫码页面。请重试，或上传官方导出或截图。')
     }
   }
@@ -133,6 +316,7 @@ export function registerTaxOnboarding(connection: RpcConnection, dshHome: string
 
   function startRead(flow: Flow, page: Page) {
     if (current !== flow || flow.phase !== 'waiting' || flow.abort.signal.aborted) return
+    attachLivePage(flow, page)
     flow.phase = 'reading'
     delete flow.message
     delete flow.retryRead
@@ -140,6 +324,7 @@ export function registerTaxOnboarding(connection: RpcConnection, dshHome: string
   }
 
   async function read(flow: Flow, page: Page) {
+    const startedAt = Date.now()
     try {
       const signal = flow.abort.signal
       await revalidate(flow, signal)
@@ -150,9 +335,12 @@ export function registerTaxOnboarding(connection: RpcConnection, dshHome: string
       if (signal.aborted) return
       flow.profile = profile
       flow.phase = 'ready'
+      recordDiag('tax_onboarding_read', true, startedAt)
       closeBrowser(flow)
     } catch (error) {
       if (flow.abort.signal.aborted) return
+      const code = error instanceof TaxPortalError ? error.code : 'TAX_READ_FAILED'
+      recordDiag('tax_onboarding_read', false, startedAt, code)
       flow.phase = 'waiting'
       if (error instanceof TaxPortalError && error.code === 'TAX_LOGIN_PENDING') {
         flow.message = waitingForLogin
@@ -196,13 +384,39 @@ export function registerTaxOnboarding(connection: RpcConnection, dshHome: string
       const refuse = (message: string) => reply({ ok: false, error: { code: 'invalid-argument', message, details: {} } })
       const payload = envelope.payload
       if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return refuse('请选择建档操作。')
-      const { action, id, province, city, companyName, taxId, sessionId, draftId } = payload
+      const { action, id, province, city, companyName, taxId, sessionId, draftId, sandboxMode, lastFrameSeq } = payload
       if (typeof id !== 'string' || !UUID.test(id) || typeof action !== 'string'
           || typeof sessionId !== 'string' || !/^[\w-]{1,128}$/.test(sessionId)
           || typeof draftId !== 'string' || !UUID.test(draftId)
-          || !['start', 'status', 'read', 'cancel', 'submit'].includes(action) || request.signal.aborted) return refuse('请选择建档操作。')
+          || !['start', 'status', 'read', 'cancel', 'submit', 'interact'].includes(action) || request.signal.aborted) return refuse('请选择建档操作。')
+      const seenSeq = typeof lastFrameSeq === 'number' && Number.isSafeInteger(lastFrameSeq) && lastFrameSeq > 0 ? lastFrameSeq : 0
+      const serializeSandbox = (flow: Flow) => {
+        const sb = flow.sandbox
+        if (sb.cursorUntil && Date.now() > sb.cursorUntil) {
+          delete sb.cursor
+          delete sb.cursorUntil
+        }
+        const unchanged = seenSeq > 0 && seenSeq === sb.frameSeq
+        return {
+          mode: sb.mode,
+          viewportWidth: sb.viewportWidth,
+          viewportHeight: sb.viewportHeight,
+          frameSeq: sb.frameSeq,
+          ...(unchanged ? { frameUnchanged: true } : sb.frameDataUrl ? { frameDataUrl: sb.frameDataUrl } : {}),
+          ...(sb.pageUrl ? { pageUrl: sb.pageUrl } : {}),
+          ...(sb.activity ? { activity: sb.activity } : {}),
+          ...(sb.cursor ? { cursor: sb.cursor } : {}),
+          steps: sb.steps,
+        }
+      }
       const value = (flow?: Flow) => reply({ ok: true, value: flow
-        ? { phase: flow.phase, message: flow.message, profile: flow.profile, retryRead: flow.retryRead }
+        ? {
+          phase: flow.phase,
+          message: flow.message,
+          profile: flow.profile,
+          retryRead: flow.retryRead,
+          sandbox: serializeSandbox(flow),
+        }
         : { phase: 'idle' } })
       const findOwnFlow = () => current && current.id === id && current.target.sessionId === sessionId && current.target.draftId === draftId
         ? current
@@ -218,19 +432,32 @@ export function registerTaxOnboarding(connection: RpcConnection, dshHome: string
         if (typeof name !== 'string' || name.length > 200 || /[\p{Cc}\p{Cf}]/u.test(name)
             || typeof code !== 'string' || (code && !/^[0-9A-Z]{18}$/.test(code)))
           return refuse('请核对已填写的企业全称和 18 位统一社会信用代码。')
+        const requestedMode: TaxSandboxMode = sandboxMode === 'window' ? 'window' : 'embedded'
         const target = { sessionId, draftId, province, city, companyName: name.trim(), taxId: code }
         if (current?.checked) stopIfObsolete(current)
         if (current && !['failed', 'submitted'].includes(current.phase)) {
           const own = findOwnFlow()
-          if (!own || own.target.companyName !== target.companyName || own.target.taxId !== target.taxId
-              || own.target.province !== province || own.target.city !== city)
+          const sameTarget = own && own.target.companyName === target.companyName && own.target.taxId === target.taxId
+            && own.target.province === province && own.target.city === city
+          if (!own || !sameTarget)
             return refuse('另一个建档窗口正在使用税务浏览器，请先完成或关闭它。')
-          try { return value(await revalidate(own, request.signal)) }
-          catch { return refuse('暂时无法核对当前建档。请刷新后重试。') }
+          if (own.sandbox.mode === requestedMode) {
+            try { return value(await revalidate(own, request.signal)) }
+            catch { return refuse('暂时无法核对当前建档。请刷新后重试。') }
+          }
+          discard(own)
         }
         if (current) discard(current)
         const flow: Flow = {
           id, target, site, phase: 'opening', abort: new AbortController(),
+          sandbox: {
+            mode: requestedMode,
+            viewportWidth: SANDBOX_WIDTH,
+            viewportHeight: SANDBOX_HEIGHT,
+            frameSeq: 0,
+            lastFrameAt: 0,
+            steps: [],
+          },
         }
         current = flow
         flow.expiry = setTimeout(() => {
@@ -283,7 +510,35 @@ export function registerTaxOnboarding(connection: RpcConnection, dshHome: string
         if (current !== flow || flow.abort.signal.aborted || request.signal.aborted) return value()
         return refuse('暂时无法核对当前建档。请刷新后重试。')
       }
-      if (action === 'read' && flow.page) startRead(flow, flow.page)
+      if (action === 'interact') {
+        const targetPage = flow.livePage ?? flow.page
+        const kind = payload.kind
+        if (targetPage && ['opening', 'waiting'].includes(flow.phase)
+            && !(typeof targetPage.isClosed === 'function' && targetPage.isClosed())
+            && typeof targetPage.url === 'function' && isOfficialTaxUrl(flow.site, targetPage.url(), true)) {
+          if (kind === 'click' && typeof payload.x === 'number' && typeof payload.y === 'number'
+              && Number.isFinite(payload.x) && Number.isFinite(payload.y)
+              && payload.x >= 0 && payload.x <= 1 && payload.y >= 0 && payload.y <= 1) {
+            const px = Math.round(payload.x * SANDBOX_WIDTH)
+            const py = Math.round(payload.y * SANDBOX_HEIGHT)
+            flow.sandbox.cursor = { x: px, y: py, label: '手动点击' }
+            flow.sandbox.cursorUntil = Date.now() + 1400
+            await targetPage.mouse.click(px, py).catch(() => {})
+          } else if (kind === 'wheel' && typeof payload.deltaY === 'number' && Number.isFinite(payload.deltaY)) {
+            const dy = Math.max(-1200, Math.min(1200, Math.round(payload.deltaY)))
+            await targetPage.mouse.wheel(0, dy).catch(() => {})
+          } else if (kind === 'refresh' && typeof targetPage.reload === 'function') {
+            pushSandboxActivity(flow, { detail: '正在刷新当前官方页面…', status: 'active' })
+            await targetPage.reload({ waitUntil: 'domcontentloaded', timeout: 25_000 }).catch(() => {})
+          }
+          if (typeof targetPage.screenshot === 'function') {
+            const buf = await targetPage.screenshot({ type: 'jpeg', quality: 80 }).catch(() => undefined)
+            if (buf) storeFrame(flow, buf.toString('base64'), targetPage)
+          }
+        }
+        return value(flow)
+      }
+      if (action === 'read' && (flow.livePage ?? flow.page)) startRead(flow, (flow.livePage ?? flow.page)!)
       if (action === 'submit' && flow.phase === 'ready' && flow.profile) {
         flow.phase = 'submitting'
         delete flow.message
