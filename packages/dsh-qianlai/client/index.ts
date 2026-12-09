@@ -26,6 +26,7 @@ import { registerPayrollForm } from './payroll-work.js'
 import { createQianlaiSelect } from './qianlai-select.js'
 import { registerCompanyReportChat } from './report-chat.js'
 import type { ClientContext, ClientInjectScope, OnboardingView, WorkbenchClientState } from './rpc-contracts.js'
+import { TaxSandboxPanel, type TaxSandboxHostState } from './tax-sandbox.js'
 import { createWorkbenchClient, registerWorkbenchDock } from './workbench-dock.js'
 import { createWorkbenchPanelComponents, workbenchTabLabel } from './workbench-panel.js'
 const PRESET = 'moneycome-zhangjie'
@@ -188,6 +189,7 @@ const ONBOARDING_TAB = 'moneycome-onboarding'
 let sidebarRight: ClientInjectScope['sidebarRight']
 const onboardingListeners = new Set<(sessionId: string, payload: { view?: OnboardingView }) => void>()
 const onboardingTaxPreviews = new Map<string, { profile: unknown; draftId?: string }>()
+const onboardingTaxSandboxes = new Map<string, TaxSandboxHostState>()
 const steps = ['企业信息', '记账准备', '工资社保', '确认建档']
 const taxpayerTypes = { 'small-scale': '小规模纳税人', general: '一般纳税人', unknown: '待核实' }
 const businessTypes = { goods: '买卖商品或有库存', production: '生产或加工', 'cross-border': '有境外往来或外币收付款', 'multiple-entities': '有多个经营主体', none: '以上都没有' }
@@ -218,6 +220,10 @@ function refreshOnboarding(sessionId, view) {
   if (preview && (view.completed || view.mode === 'manual' || (preview.draftId && preview.draftId !== view.draftId))) {
     onboardingTaxPreviews.delete(sessionId)
   }
+  const sandbox = onboardingTaxSandboxes.get(sessionId)
+  if (sandbox && (view.completed || view.mode === 'manual' || (sandbox.draftId && sandbox.draftId !== view.draftId))) {
+    onboardingTaxSandboxes.delete(sessionId)
+  }
   for (const update of onboardingListeners) update(sessionId, { view })
   if (view.completed) void workbenchClient?.refresh(sessionId)
 }
@@ -230,6 +236,16 @@ function subscribeOnboarding(listener) {
 function previewOnboardingTax(sessionId, profile, draftId) {
   if (profile) onboardingTaxPreviews.set(sessionId, { profile, draftId })
   else onboardingTaxPreviews.delete(sessionId)
+  for (const update of onboardingListeners) update(sessionId, {})
+}
+
+function updateOnboardingTaxSandbox(sessionId: string, next: TaxSandboxHostState | null) {
+  const hadLive = Boolean(onboardingTaxSandboxes.get(sessionId))
+  if (next) onboardingTaxSandboxes.set(sessionId, next)
+  else onboardingTaxSandboxes.delete(sessionId)
+  if (next && !hadLive && ['opening', 'waiting', 'reading'].includes(next.phase)) {
+    openOnboarding(sessionId)
+  }
   for (const update of onboardingListeners) update(sessionId, {})
 }
 
@@ -783,6 +799,7 @@ function OnboardingReadout({ sessionId, view, profile }) {
 function CompanyOnboardingReadout({ sessionId }) {
   const [view, setView] = useState<(OnboardingView & { handoffWarning?: string }) | null>(null)
   const [preview, setPreview] = useState(() => onboardingTaxPreviews.get(sessionId))
+  const [sandboxState, setSandboxState] = useState<TaxSandboxHostState | undefined>(() => onboardingTaxSandboxes.get(sessionId))
   const [message, setMessage] = useState('')
   const [continuing, setContinuing] = useState(false)
   useEffect(() => {
@@ -791,6 +808,7 @@ function CompanyOnboardingReadout({ sessionId }) {
     const sync = (source: string, { view: draft }: { view?: OnboardingView & { handoffWarning?: string } }) => {
       if (source !== sessionId) return
       setPreview(onboardingTaxPreviews.get(sessionId))
+      setSandboxState(onboardingTaxSandboxes.get(sessionId))
       if (!draft) return
       changed = true
       setView(previous =>
@@ -807,6 +825,8 @@ function CompanyOnboardingReadout({ sessionId }) {
     }
   }, [sessionId])
   const profile = !preview?.draftId || preview.draftId === view?.draftId ? preview?.profile : undefined
+  const activeSandbox = sandboxState && !view?.completed && (!sandboxState.draftId || !view?.draftId || sandboxState.draftId === view.draftId)
+    ? sandboxState : undefined
   const continueOnboarding = async () => {
     if (continuing) return
     setContinuing(true)
@@ -831,6 +851,7 @@ function CompanyOnboardingReadout({ sessionId }) {
       }),
     ] }),
     view?.handoffWarning ? jsx('p', { children: view.handoffWarning }) : null,
+    activeSandbox ? jsx(TaxSandboxPanel, { state: activeSandbox }) : null,
     view ? jsx(OnboardingReadout, { sessionId, view, profile }) : null,
     view && !view.completed ? jsx('div', {
       style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'flex-end', gap: 10, paddingTop: 4 },
@@ -1110,7 +1131,7 @@ export function apply(ctx: ClientContext) {
   )
   ctx.inject(['sidebarRight', 'sidebarRightTabs'], scope => {
     sidebarRight = scope.sidebarRight
-    scope.effect(() => () => { sidebarRight = undefined; onboardingTaxPreviews.clear() }, 'dsh-qianlai: onboarding sidebar')
+    scope.effect(() => () => { sidebarRight = undefined; onboardingTaxPreviews.clear(); onboardingTaxSandboxes.clear() }, 'dsh-qianlai: onboarding sidebar')
     scope.effect(() => scope.sidebarRightTabs?.register({
       id: ONBOARDING_TAB, kind: ONBOARDING_TAB, title: () => '企业建档', keepMounted: true,
     }), 'dsh-qianlai: onboarding tab type')
@@ -1124,7 +1145,8 @@ export function apply(ctx: ClientContext) {
   const onboardingClient = {
     jsx, useEffect, useRef, useState, usePreset, useCurrentOnboardingReply, OnboardingDateInput, QianlaiSelect,
     openOnboarding, refreshOnboarding, onboardingRequest,
-    sendOnboardingReply, pickOnboardingAttachment, subscribeOnboarding, previewOnboardingTax, readOnboardingFile, taxRequest,
+    sendOnboardingReply, pickOnboardingAttachment, subscribeOnboarding, previewOnboardingTax, updateOnboardingTaxSandbox,
+    readOnboardingFile, taxRequest,
     taxRegionCities: TAX_REGION_CITIES, taxScanCities: TAX_SCAN_CITIES,
   }
   window.__QIANLAI_TEST_HOOK__?.onOnboardingClient?.(onboardingClient)

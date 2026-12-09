@@ -87,6 +87,37 @@ describe('北京电子税务局', () => {
     }
   })
 
+  it('新版 /loginb/ 登录后未直接显示退出登录按钮时，凭企业业务首页菜单也能识别登录成功', async () => {
+    let loggedIn = false
+    const browserContext = { pages: () => [portal] }
+    const frame = {
+      evaluate: vi.fn(async () => undefined),
+      url: () => loggedIn ? beijing.homeOrigin + '/loginb/' : beijing.homeOrigin + '/',
+      getByText: (text: RegExp) => ({
+        filter: () => ({
+          count: async () => (loggedIn ? ['首页', '我要办税', '我要查询', '我的待办', '我的提醒'] : ['首页', '我要查询', '登录'])
+            .filter(value => text.test(value)).length,
+        }),
+      }),
+    }
+    const portal = {
+      url: () => frame.url(),
+      frames: () => [frame],
+      isClosed: () => false,
+      context: () => browserContext,
+    } as unknown as Page
+    const stop = new AbortController()
+    const result = waitForTaxPortalLogin(beijing, portal, stop.signal)
+    try {
+      await vi.waitFor(() => expect(frame.evaluate).toHaveBeenCalledTimes(1))
+      loggedIn = true
+      await expect(result).resolves.toBe(portal)
+    } finally {
+      stop.abort()
+      await result.catch(() => {})
+    }
+  })
+
   it('菜单依次加载或查询另开标签页时仍只打开已知的只读查询', async () => {
     const selections: string[] = []
     const route = ['我要查询', '一户式查询', '纳税人信息查询']

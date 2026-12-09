@@ -63,13 +63,19 @@ async function ensureChromium(cacheDir: string, env: NodeJS.ProcessEnv, signal: 
   }
 }
 
+export interface TaxBrowserOptions {
+  readonly headless?: boolean
+}
+
 function launch(chromium: BrowserType, options: LaunchOptions, signal: AbortSignal): Promise<Browser> {
   signal.throwIfAborted()
   return new Promise((resolve, reject) => {
     const abort = () => reject(signal.reason)
     signal.addEventListener('abort', abort, { once: true })
     void chromium.launch({
-      ...options, headless: false, chromiumSandbox: true,
+      headless: false,
+      ...options,
+      chromiumSandbox: true,
       args: ['--window-size=1360,900'], timeout: LAUNCH_TIMEOUT,
     })
       .then(browser => {
@@ -80,12 +86,13 @@ function launch(chromium: BrowserType, options: LaunchOptions, signal: AbortSign
   })
 }
 
-export async function openTaxBrowser(cacheDir: string, signal: AbortSignal): Promise<Browser> {
+export async function openTaxBrowser(cacheDir: string, signal: AbortSignal, options?: TaxBrowserOptions): Promise<Browser> {
   signal.throwIfAborted()
   const { chromium } = await import('playwright-core')
   const env = desktopEnvironment()
+  const headless = options?.headless ?? false
   for (const channel of ['msedge', 'chrome']) {
-    try { return await launch(chromium, { channel, env }, signal) }
+    try { return await launch(chromium, { channel, env, headless }, signal) }
     catch { signal.throwIfAborted() }
   }
 
@@ -95,7 +102,7 @@ export async function openTaxBrowser(cacheDir: string, signal: AbortSignal): Pro
     signal.throwIfAborted()
     throw new Error('下载用于税务建档的 Chromium 失败。请检查网络和 DSH 数据目录权限后重试。')
   }
-  try { return await launch(chromium, { executablePath, env }, signal) }
+  try { return await launch(chromium, { executablePath, env, headless }, signal) }
   catch {
     signal.throwIfAborted()
     throw new Error('无法启动税务建档浏览器。请检查运行 DSH 的电脑及浏览器所需系统组件。')

@@ -257,3 +257,77 @@ it('官方登录完成后遇到未知查询页面，只在可手动重试时提�
     expect(readTaxProfile).toHaveBeenCalledTimes(2)
   } finally { unregister() }
 })
+
+it('默认启用内嵌无头沙箱并流式回传画面，支持增量轮询、官方页交互透传与切回独立窗口', async () => {
+  let screencastListener: ((event: { data: string; sessionId: number }) => void) | undefined
+  const cdpSend = vi.fn(async () => ({}))
+  const cdpDetach = vi.fn(async () => {})
+  const mouseClick = vi.fn(async () => {})
+  const mouseWheel = vi.fn(async () => {})
+  let currentUrl = 'https://tpass.beijing.chinatax.gov.cn:8443/login'
+  const page = {
+    url: () => currentUrl,
+    isClosed: () => false,
+    on: vi.fn(),
+    context: () => context,
+    mouse: { click: mouseClick, wheel: mouseWheel },
+    reload: vi.fn(async () => {}),
+    screenshot: vi.fn(async () => Buffer.from('fallback-jpeg')),
+  }
+  const cdp = {
+    send: cdpSend,
+    detach: cdpDetach,
+    on: vi.fn((event: string, listener: (payload: { data: string; sessionId: number }) => void) => {
+      if (event === 'Page.screencastFrame') screencastListener = listener
+    }),
+  }
+  const context = {
+    newCDPSession: vi.fn(async () => cdp),
+    pages: () => [page],
+  }
+  const browser = { close: vi.fn(async () => {}), on: vi.fn(), newContext: vi.fn(async () => context) }
+  vi.mocked(openTaxBrowser).mockResolvedValue(browser as never)
+  vi.mocked(openTaxPortalLogin).mockResolvedValue(page as never)
+  const { call, unregister } = fixture({ check: () => ({ accepted: true }), apply: vi.fn() })
+  try {
+    expect(await call('start', beijing)).toMatchObject({ value: { phase: 'opening', sandbox: { mode: 'embedded' } } })
+    await vi.waitFor(async () => expect(await call('status')).toMatchObject({ value: { phase: 'waiting' } }))
+    expect(openTaxBrowser).toHaveBeenNthCalledWith(1, expect.any(String), expect.any(AbortSignal), { headless: true })
+    expect(cdpSend).toHaveBeenCalledWith('Page.startScreencast', expect.objectContaining({ format: 'jpeg' }))
+
+    screencastListener?.({ data: 'ZmFrZS1qcGVn', sessionId: 42 })
+    expect(cdpSend).toHaveBeenCalledWith('Page.screencastFrameAck', { sessionId: 42 })
+
+    const firstFrame = await call('status')
+    expect(firstFrame.value).toMatchObject({
+      phase: 'waiting',
+      sandbox: {
+        mode: 'embedded',
+        frameSeq: 1,
+        frameDataUrl: 'data:image/jpeg;base64,ZmFrZS1qcGVn',
+        pageUrl: 'https://tpass.beijing.chinatax.gov.cn:8443/login',
+      },
+    })
+
+    const unchanged = await call('status', { lastFrameSeq: 1 })
+    expect(unchanged.value).toMatchObject({
+      phase: 'waiting',
+      sandbox: { frameSeq: 1, frameUnchanged: true },
+    })
+    expect((unchanged.value as { sandbox?: { frameDataUrl?: string } }).sandbox?.frameDataUrl).toBeUndefined()
+
+    await call('interact', { kind: 'click', x: 0.5, y: 0.5 })
+    await call('interact', { kind: 'wheel', deltaY: 240 })
+    expect(mouseClick).toHaveBeenCalledWith(680, 450)
+    expect(mouseWheel).toHaveBeenCalledWith(0, 240)
+
+    currentUrl = 'https://evil.example.test/phish'
+    await call('interact', { kind: 'click', x: 0.2, y: 0.2 })
+    expect(mouseClick).toHaveBeenCalledTimes(1)
+
+    expect(await call('start', { ...beijing, sandboxMode: 'window' })).toMatchObject({
+      value: { phase: 'opening', sandbox: { mode: 'window' } },
+    })
+    await vi.waitFor(() => expect(openTaxBrowser).toHaveBeenNthCalledWith(2, expect.any(String), expect.any(AbortSignal), { headless: false }))
+  } finally { unregister() }
+})

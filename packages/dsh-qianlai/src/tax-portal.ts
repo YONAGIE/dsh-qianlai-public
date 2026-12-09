@@ -8,6 +8,11 @@ import type { TaxPortal } from './tax-portals.js'
 const QUERY_TITLES = ['纳税人信息查询', '纳税人信息']
 const QUERY_PATH = ['纳税人信息查询', '一户式查询', '我要查询']
 const TAX_TABS = ['税费种认定信息', '税（费）种认定信息', '税(费)种认定信息']
+const PORTAL_HOME_TIMEOUT = 30_000
+const PORTAL_LOGIN_BTN_TIMEOUT = 25_000
+const PORTAL_QR_READY_TIMEOUT = 45_000
+const PORTAL_QUERY_TIMEOUT = 20_000
+const PORTAL_TAX_TAB_TIMEOUT = 10_000
 const LABELS = {
   companyName: ['纳税人名称', '企业名称'],
   taxId: ['统一社会信用代码', '纳税人识别号', '统一社会信用代码/纳税人识别号'],
@@ -56,6 +61,53 @@ export interface TaxProfile extends TaxSubject {
   sourceUrl: string
 }
 
+export interface TaxSandboxBox {
+  readonly x: number
+  readonly y: number
+  readonly width: number
+  readonly height: number
+}
+
+export interface TaxSandboxCursor {
+  readonly x: number
+  readonly y: number
+  readonly label?: string
+  readonly box?: TaxSandboxBox
+}
+
+export interface TaxSandboxActivity {
+  readonly detail: string
+  readonly status?: 'done' | 'active' | 'warn'
+  readonly cursor?: TaxSandboxCursor
+}
+
+export interface TaxPortalHooks {
+  readonly onPage?: (page: Page) => void
+  readonly onActivity?: (event: TaxSandboxActivity) => void
+}
+
+const PORTAL_HOOKS = new WeakMap<AbortSignal, TaxPortalHooks>()
+
+export function bindTaxPortalHooks(signal: AbortSignal, hooks: TaxPortalHooks): void {
+  PORTAL_HOOKS.set(signal, hooks)
+}
+
+function emitActivity(signal: AbortSignal, event: TaxSandboxActivity): void {
+  PORTAL_HOOKS.get(signal)?.onActivity?.(event)
+}
+
+function emitPage(signal: AbortSignal, page: Page): void {
+  PORTAL_HOOKS.get(signal)?.onPage?.(page)
+}
+
+async function cursorForLocator(locator: unknown, label: string): Promise<TaxSandboxCursor | undefined> {
+  const target = locator as { boundingBox?: () => Promise<TaxSandboxBox | null> }
+  if (typeof target.boundingBox !== 'function') return undefined
+  const box = await target.boundingBox().catch(() => null)
+  if (!box || box.width <= 0 || box.height <= 0) return undefined
+  return { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2), label, box }
+}
+
 export class TaxPortalError extends Error {
   constructor(
     readonly code: 'TAX_LOGIN_UNAVAILABLE' | 'TAX_LOGIN_PENDING' | 'TAX_QUERY_UNRECOGNIZED' | 'TAX_IDENTITY_MISMATCH' | 'TAX_AUTHORITY_UNVERIFIED',
@@ -68,6 +120,10 @@ function officialUrl(site: TaxPortal, text: string, includeLogin: boolean) {
   if (!url || url.username || url.password ||
       !(site.portalOrigins.includes(url.origin) || (includeLogin && url.origin === site.loginOrigin))) return undefined
   return url
+}
+
+export function isOfficialTaxUrl(site: TaxPortal, text: string, includeLogin: boolean): boolean {
+  return Boolean(officialUrl(site, text, includeLogin))
 }
 
 async function waitFor<T>(read: () => Promise<T | undefined>, signal: AbortSignal, timeout: number, interval = 180) {
@@ -90,6 +146,7 @@ export async function openTaxPortalLogin(site: TaxPortal, context: BrowserContex
     await route.fallback()
   })
   context.on('page', page => {
+    emitPage(signal, page)
     // A navigation that completes outside the verified origins (such as a server redirect)
     // must never be used for credentials or data. Blank popup documents are transitional.
     page.on('framenavigated', frame => {
@@ -97,14 +154,29 @@ export async function openTaxPortalLogin(site: TaxPortal, context: BrowserContex
         void page.close().catch(() => {})
     })
   })
+  let stage: 'home' | 'origin' | 'login_btn' | 'qr_wait' = 'home'
   try {
     const page = await context.newPage()
-    await page.goto(site.homeOrigin + '/', { waitUntil: 'domcontentloaded', timeout: 15_000 })
+    emitPage(signal, page)
+    emitActivity(signal, { detail: `正在打开${site.name}电子税务局首页…`, status: 'active' })
+    await page.goto(site.homeOrigin + '/', { waitUntil: 'domcontentloaded', timeout: PORTAL_HOME_TIMEOUT })
     signal.throwIfAborted()
     if (officialUrl(site, page.url(), true)?.origin !== site.loginOrigin) {
+      stage = 'origin'
       if (!officialUrl(site, page.url(), false)) throw Error('origin')
-      await page.locator('span.loginBtn').filter({ visible: true }).click({ timeout: 6000 })
+      stage = 'login_btn'
+      emitActivity(signal, { detail: '页面加载中，等待「登录」入口出现…', status: 'active' })
+      const loginBtn = page.locator('span.loginBtn').filter({ visible: true })
+      const firstBtn = typeof loginBtn.first === 'function' ? loginBtn.first() : loginBtn
+      if (typeof firstBtn.waitFor === 'function') {
+        await firstBtn.waitFor({ state: 'visible', timeout: PORTAL_LOGIN_BTN_TIMEOUT })
+      }
+      const cursor = await cursorForLocator(firstBtn, '点击「登录」')
+      emitActivity(signal, { detail: '正在点击「登录」进入官方企业扫码页…', status: 'active', ...(cursor ? { cursor } : {}) })
+      await firstBtn.click({ timeout: PORTAL_LOGIN_BTN_TIMEOUT })
     }
+    stage = 'qr_wait'
+    emitActivity(signal, { detail: '正在加载官方企业扫码二维码…', status: 'active' })
     const ready = await waitFor(async () => {
       for (const candidate of context.pages()) {
         if (officialUrl(site, candidate.url(), true)?.origin !== site.loginOrigin) continue
@@ -116,12 +188,18 @@ export async function openTaxPortalLogin(site: TaxPortal, context: BrowserContex
         }).catch(() => false)
         if (ready && officialUrl(site, candidate.url(), true)?.origin === site.loginOrigin) return candidate
       }
-    }, signal, 12_000)
-    if (ready) return ready
+    }, signal, PORTAL_QR_READY_TIMEOUT)
+    if (ready) {
+      emitPage(signal, ready)
+      emitActivity(signal, { detail: '官方二维码已就绪，请用电子税务局 App 扫码授权', status: 'done' })
+      return ready
+    }
   } catch {
     signal.throwIfAborted()
   }
-  throw new TaxPortalError('TAX_LOGIN_UNAVAILABLE', `未打开${site.name}电子税务局的企业扫码页，请重试或上传官方资料。`)
+  const err = new TaxPortalError('TAX_LOGIN_UNAVAILABLE', `未打开${site.name}电子税务局的企业扫码页，请重试或上传官方资料。`)
+  ;(err as Error & { cause?: unknown }).cause = stage
+  throw err
 }
 
 export interface TaxPageData {
@@ -288,18 +366,23 @@ export async function waitForTaxPortalLogin(site: TaxPortal, login: Page, signal
       if (await querySurface(site, candidate, signal) && officialUrl(site, candidate.url(), false)) return candidate
       for (const frame of candidate.frames()) {
         signal.throwIfAborted()
-        if (!officialUrl(site, frame.url(), false)) continue
-        const signedIn = await frame.getByText(/^(?:身份切换|切换身份|退出登录|安全退出|退出)$/)
-          .filter({ visible: true }).count().catch(() => 0)
-        if (!signedIn) continue
+        const frameUrl = officialUrl(site, frame.url(), false)
+        if (!frameUrl) continue
         const signedOut = await frame.getByText(/^登\s*录$/).filter({ visible: true }).count().catch(() => 0)
+        if (signedOut) continue
         const query = await frame.getByText(/^(?:我要查询|一户式查询|纳税人信息查询)$/)
           .filter({ visible: true }).count().catch(() => 0)
-        if (!signedOut && query && officialUrl(site, candidate.url(), false)) return candidate
+        if (!query) continue
+        const signedIn = await frame.getByText(/^(?:身份切换|切换身份|退出登录|安全退出|退出|我要办税|我的待办|我的提醒|账户中心|场景办税)$/)
+          .filter({ visible: true }).count().catch(() => 0)
+        const loggedInPath = /^\/loginb(?:\/|$)/i.test(frameUrl.pathname)
+        if ((signedIn || loggedInPath) && officialUrl(site, candidate.url(), false)) return candidate
       }
     }
   }, signal, 15 * 60_000, 850)
   if (!ready) throw new TaxPortalError('TAX_LOGIN_PENDING', '未能确认已进入企业业务，请重新扫码并选择企业。')
+  emitPage(signal, ready)
+  emitActivity(signal, { detail: '已检测到企业登录成功，开始自动读取纳税人信息…', status: 'done' })
   return ready
 }
 
@@ -309,9 +392,14 @@ async function clickQueryLabel(site: TaxPortal, page: Page, label: string, signa
   for (const frame of page.frames()) {
     if (!officialUrl(site, frame.url(), false)) continue
     const locator = frame.getByText(label, { exact: true }).filter({ visible: true })
-    if (await locator.count().catch(() => 0) !== 1 || !officialUrl(site, frame.url(), false)) continue
+    const count = await locator.count().catch(() => 0)
+    if (count < 1 || !officialUrl(site, frame.url(), false)) continue
+    if (count > 1 && typeof locator.first !== 'function') continue
+    const target = count === 1 ? locator : locator.first()
     signal.throwIfAborted()
-    if (await locator.click({ timeout: 1500 }).then(() => true, () => false)) return true
+    const cursor = await cursorForLocator(target, `点击「${label}」`)
+    emitActivity(signal, { detail: `正在只读导航：点击「${label}」…`, status: 'active', ...(cursor ? { cursor } : {}) })
+    if (await target.click({ timeout: 3000 }).then(() => true, () => false)) return true
   }
   return false
 }
@@ -337,23 +425,34 @@ export async function readTaxProfile(site: TaxPortal, page: Page, expected: TaxS
         break
       }
     }
-  }, signal, 8000, 250)
+  }, signal, PORTAL_QUERY_TIMEOUT, 250)
   if (!query) throw unrecognized()
   const { portal, data: basic, frame } = query
+  emitPage(signal, portal)
+  emitActivity(signal, { detail: '已进入「纳税人信息查询」，正在提取企业基础信息…', status: 'active' })
   requireSubject(site, basic, expected)
-  if (recognizedTable(basic) || basic.emptyRecognitions) return parseTaxProfile(site, basic, basic, expected, new Date())
+  if (recognizedTable(basic) || basic.emptyRecognitions) {
+    emitActivity(signal, { detail: '已读取企业基础信息与税费种认定，等待核对回填', status: 'done' })
+    return parseTaxProfile(site, basic, basic, expected, new Date())
+  }
   for (const label of TAX_TABS) {
     if (!officialUrl(site, frame.url(), false)) throw unrecognized()
     signal.throwIfAborted()
     const tab = frame.getByText(label, { exact: true }).filter({ visible: true })
-    if (await tab.count() !== 1) continue
-    await tab.click({ timeout: 1800 }).catch(() => {})
+    const tabCount = await tab.count().catch(() => 0)
+    if (tabCount < 1) continue
+    const tabTarget = tabCount === 1 ? tab : (typeof tab.first === 'function' ? tab.first() : undefined)
+    if (!tabTarget) continue
+    const cursor = await cursorForLocator(tabTarget, `切换「${label}」`)
+    emitActivity(signal, { detail: `正在查看「${label}」…`, status: 'active', ...(cursor ? { cursor } : {}) })
+    await tabTarget.click({ timeout: 3000 }).catch(() => {})
     break
   }
   const tax = await waitFor(async () => {
     const observed = await capture(site, frame)
     if (observed && (recognizedTable(observed) || observed.emptyRecognitions)) return observed
-  }, signal, 4000)
+  }, signal, PORTAL_TAX_TAB_TIMEOUT)
   if (!tax || !officialUrl(site, portal.url(), false)) throw unrecognized()
+  emitActivity(signal, { detail: '已读取企业基础信息与税费种认定，等待核对回填', status: 'done' })
   return parseTaxProfile(site, basic, tax, expected, new Date())
 }
