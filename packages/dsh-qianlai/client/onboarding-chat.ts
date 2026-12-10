@@ -31,7 +31,7 @@ export function onboardingFieldError(
 export function registerOnboardingChat(ctx, {
   jsx, useEffect, useRef, useState, usePreset, useCurrentOnboardingReply, OnboardingDateInput = 'input' as unknown,
   QianlaiSelect = null as unknown,
-  openOnboarding, refreshOnboarding, onboardingRequest, sendOnboardingReply, pickOnboardingAttachment, subscribeOnboarding,
+  openOnboarding, openTaxSandbox = undefined as ((sessionId: string) => void) | undefined, refreshOnboarding, onboardingRequest, sendOnboardingReply, pickOnboardingAttachment, subscribeOnboarding,
   readOnboardingFile, taxRequest, previewOnboardingTax, updateOnboardingTaxSandbox = undefined as ((sessionId: string, state: TaxSandboxHostState | null) => void) | undefined,
   taxRegionCities = {},
 }) {
@@ -397,6 +397,8 @@ export function registerOnboardingChat(ctx, {
     const [error, setError] = useState('')
     const attempt = useRef(null)
     const lastFrame = useRef({ seq: 0, dataUrl: '' })
+    const lastConnected = useRef(false)
+    const slowPulls = useRef(0)
 
     function mergeSandboxFrame(result) {
       if (!result || typeof result !== 'object') return result
@@ -416,22 +418,70 @@ export function registerOnboardingChat(ctx, {
     function syncSandboxHost(result) {
       if (typeof updateOnboardingTaxSandbox !== 'function') return
       const phase = result?.phase
-      if (!result || !['opening', 'waiting', 'reading', 'failed'].includes(phase)) {
+      if (!result || !['opening', 'waiting', 'reading', 'ready', 'submitting', 'submitted', 'failed'].includes(phase)) {
+        lastConnected.current = false
         updateOnboardingTaxSandbox(sessionId, null)
         return
       }
+      lastConnected.current = Boolean(result.sandbox?.connected || (result.sandbox?.snapshots?.length ?? 0) > 0)
       updateOnboardingTaxSandbox(sessionId, {
+        flowId: card.id,
         draftId: card.draftId,
         phase,
         message: result.message,
         retryRead: result.retryRead,
         sandbox: result.sandbox,
         onRead: () => void requestRef.current('read'),
+        onRereadSnapshots: () => void requestRef.current('reread-snapshots'),
+        onLoadSnapshot: async (tabKey: string) => {
+          try {
+            const loaded = await taxRequest('snapshot', card.id, sessionId, card.draftId, { tabKey })
+            return loaded && typeof loaded === 'object' && typeof loaded.dataUrl === 'string' ? loaded : null
+          } catch {
+            return null
+          }
+        },
+        onTakeover: () => void sendControlAction('takeover'),
+        onHandback: () => void sendControlAction('handback'),
+        onConfirm: () => void requestRef.current('submit'),
         onCancel: () => void requestRef.current('cancel'),
         onRetryStart: () => void requestRef.current('start'),
+        onOpenForm: () => openOnboarding?.(sessionId),
         onSwitchMode: (mode: 'embedded' | 'window') => void requestRef.current('start', attempt.current, { sandboxMode: mode }),
+        onChangeQuality: (quality: 'auto' | 'ultra' | 'balanced' | 'eco') => void sendConfigure({ quality }),
         onInteract: (payload: Record<string, unknown>) => void sendInteraction(payload),
       })
+    }
+
+    async function sendControlAction(action: 'takeover' | 'handback') {
+      const current = attempt.current
+      if (!current || current.stopped) return
+      try {
+        const { id, draftId } = card
+        const raw = await taxRequest(action, id, sessionId, draftId, {})
+        if (current.stopped) return
+        const merged = mergeSandboxFrame(raw)
+        setFlow(merged)
+        syncSandboxHost(merged)
+      } catch {
+        // 控制权切换失败不中断主轮询
+      }
+    }
+
+    async function sendConfigure(payload: Record<string, unknown>) {
+      const current = attempt.current
+      if (!current || current.stopped) return
+      slowPulls.current = 0
+      try {
+        const { id, draftId } = card
+        const raw = await taxRequest('configure', id, sessionId, draftId, payload)
+        if (current.stopped) return
+        const merged = mergeSandboxFrame(raw)
+        setFlow(merged)
+        syncSandboxHost(merged)
+      } catch {
+        // 画质切换失败不中断主轮询
+      }
     }
 
     async function sendInteraction(payload: Record<string, unknown>) {
@@ -506,23 +556,64 @@ export function registerOnboardingChat(ctx, {
       void requestRef.current('initial', current)
       return () => {
         current.stopped = true
-        if (typeof updateOnboardingTaxSandbox === 'function') updateOnboardingTaxSandbox(sessionId, null)
+        // 沙箱仍保持连接（如回填后继续建档期间）时不清空右侧沙箱，交由「张姐税务沙箱」标签页继续保活
+        if (typeof updateOnboardingTaxSandbox === 'function' && !lastConnected.current) {
+          updateOnboardingTaxSandbox(sessionId, null)
+        }
       }
     }, [sessionId, card.id])
-    const phase = flow?.phase
-    const embeddedActive = flow?.sandbox?.mode === 'embedded' && ['opening', 'waiting', 'reading'].includes(phase)
+    const configureRef = useRef(sendConfigure)
     useEffect(() => {
-      if (!['opening', 'waiting', 'reading', 'submitting'].includes(phase)) return
-      const interval = embeddedActive ? 650 : 1400
-      const timer = setInterval(() => void requestRef.current('status'), interval)
-      return () => clearInterval(timer)
-    }, [sessionId, card.id, phase, embeddedActive])
+      configureRef.current = sendConfigure
+    })
+    const phase = flow?.phase
+    const embeddedConnected = flow?.sandbox?.mode === 'embedded' && Boolean(flow?.sandbox?.connected)
+    const showSandboxBanner = flow?.sandbox?.mode === 'embedded' && ['opening', 'waiting', 'reading'].includes(phase)
+    const embeddedActive = flow?.sandbox?.mode === 'embedded' && (
+      ['opening', 'waiting', 'reading'].includes(phase) || (phase === 'ready' && embeddedConnected)
+    )
+    const targetPollMs = embeddedActive
+      ? (phase === 'ready' ? Math.max(360, flow?.sandbox?.targetPollMs ?? 360) : (flow?.sandbox?.targetPollMs ?? 150))
+      : 1400
+    const qualityMode = flow?.sandbox?.quality ?? 'auto'
+    const effectiveTier = flow?.sandbox?.effectiveTier ?? 'balanced'
+    useEffect(() => {
+      if (!['opening', 'waiting', 'reading', 'submitting'].includes(phase) && !(phase === 'ready' && embeddedConnected)) return
+      let cancelled = false
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const tick = async () => {
+        if (cancelled) return
+        const t0 = Date.now()
+        await requestRef.current('status')
+        if (cancelled) return
+        const rtt = Date.now() - t0
+        if (embeddedActive && qualityMode === 'auto' && effectiveTier !== 'eco') {
+          if (rtt > 280) {
+            slowPulls.current += 1
+            if (slowPulls.current >= 4) {
+              slowPulls.current = 0
+              const nextTier = effectiveTier === 'ultra' ? 'balanced' : 'eco'
+              void configureRef.current({ quality: 'auto', tier: nextTier })
+            }
+          } else {
+            slowPulls.current = 0
+          }
+        }
+        const delay = embeddedActive ? Math.max(45, targetPollMs - Math.min(rtt, targetPollMs)) : targetPollMs
+        timer = setTimeout(() => { void tick() }, delay)
+      }
+      timer = setTimeout(() => { void tick() }, targetPollMs)
+      return () => {
+        cancelled = true
+        if (timer) clearTimeout(timer)
+      }
+    }, [sessionId, card.id, phase, embeddedConnected, embeddedActive, targetPollMs, qualityMode, effectiveTier])
 
     const status = {
       opening: '正在为您打开官方扫码沙箱…',
-      waiting: '请在右侧税务沙箱扫码并选择企业。登录后张姐会自动读取资料。',
+      waiting: '请在右侧「张姐税务沙箱」扫码并选择企业。登录后张姐会自动读取资料。',
       reading: '已登录，正在自动读取税务资料…',
-      ready: '税务资料已在右侧表单显示，请核对后回填。',
+      ready: '已从电子税务局读取并同步至右侧「企业建档」待核对，请确认后回填。',
       submitting: '正在保存税务资料…',
       submitted: '税务资料已保存。',
     }[phase]
@@ -531,19 +622,116 @@ export function registerOnboardingChat(ctx, {
       ? liveActivity
       : flow?.message || status || (!flow && !error ? '正在检查扫码进度…' : undefined)
     const active = ['opening', 'waiting', 'reading'].includes(phase)
+    const profile = phase === 'ready' ? flow?.profile : undefined
+    const profileObligations = Array.isArray(profile?.obligations)
+      ? profile.obligations.map(item => [item?.taxItem, item?.filingCycle].filter(Boolean).join('·')).filter(Boolean)
+      : []
+    const profileBanks = Array.isArray(profile?.bankAccounts)
+      ? profile.bankAccounts.map((item: { number?: string; bank?: string }) => {
+        const digits = typeof item?.number === 'string' ? item.number.replace(/\D/g, '') : ''
+        const tail = digits.length >= 4 ? `尾号 ${digits.slice(-4)}` : ''
+        return [item?.bank, tail].filter(Boolean).join(' ')
+      }).filter(Boolean)
+      : []
+    const profileSummaryRows = profile ? [
+      ['企业全称', profile.companyName],
+      ['统一社会信用代码', profile.taxId],
+      ['纳税人身份', profile.taxpayerQualification],
+      ['主管税务机关', profile.authority],
+      ['成立日期', profile.establishedOn],
+      ['企业所得税征收方式', profile.incomeMethod],
+      ['会计制度', profile.accountingSystem],
+      ...(profileBanks.length ? [['银行存款账户', profileBanks.join('、')]] : []),
+      ['税费种认定', profileObligations.length
+        ? profileObligations.slice(0, 3).join('、') + (profileObligations.length > 3 ? ` 等 ${profileObligations.length} 项` : '')
+        : '本次未读取到'],
+    ].filter(([, val]) => Boolean(val)) : []
     return [
-      embeddedActive ? jsx('p', {
+      showSandboxBanner ? jsx('div', {
         style: {
           margin: '8px 0 6px',
-          padding: '6px 10px',
-          borderRadius: 8,
+          padding: '7px 10px',
+          borderRadius: 9,
           background: V11.greenTint,
           border: `1px solid ${V11.greenBorder}`,
           color: V11.ink,
           fontSize: 12.5,
           fontWeight: 620,
+          display: 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 8,
         },
-        children: '● 右侧「企业建档」已展开实时税务沙箱，可直接扫码或观察 AI 操作',
+        children: [
+          jsx('span', { children: '● 右侧「张姐税务沙箱」标签页已展开，可扫码并实时查看 AI 操作轨迹' }),
+          openTaxSandbox ? jsx('button', {
+            type: 'button',
+            onClick: () => openTaxSandbox(sessionId),
+            style: {
+              border: `1px solid ${V11.greenBorder}`,
+              borderRadius: 7,
+              padding: '3px 9px',
+              fontSize: 12,
+              fontWeight: 650,
+              background: V11.white,
+              color: V11.ink,
+              cursor: 'pointer',
+            },
+            children: '切到沙箱 ›',
+          }) : null,
+        ],
+      }) : null,
+      profileSummaryRows.length > 0 ? jsx('div', {
+        'data-qianlai-tax-summary': true,
+        style: {
+          margin: '10px 0 8px',
+          padding: '10px 12px',
+          borderRadius: 10,
+          background: V11.greenTint,
+          border: `1px solid ${V11.greenBorder}`,
+          display: 'grid',
+          gap: 6,
+        },
+        children: [
+          jsx('div', {
+            style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+            children: [
+              jsx('strong', { style: { fontSize: 13, fontWeight: 700, color: V11.ink }, children: `✓ 已从电子税务局读取 ${profileSummaryRows.length} 项资料` }),
+              openTaxSandbox && flow?.sandbox ? jsx('button', {
+                type: 'button',
+                onClick: () => openTaxSandbox(sessionId),
+                style: {
+                  border: 'none',
+                  background: 'transparent',
+                  color: V11.ink,
+                  fontSize: 12,
+                  fontWeight: 620,
+                  cursor: 'pointer',
+                  textDecoration: 'underline',
+                  textUnderlineOffset: 3,
+                  padding: 0,
+                },
+                children: '查看 AI 轨迹',
+              }) : null,
+            ],
+          }),
+          jsx('dl', {
+            style: {
+              margin: 0,
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 13rem), 1fr))',
+              gap: '6px 12px',
+            },
+            children: profileSummaryRows.map(([label, val]) => jsx('div', {
+              style: { minWidth: 0 },
+              children: [
+                jsx('dt', { style: { fontSize: 11.5, color: V11.body }, children: label }),
+                jsx('dd', { style: { margin: '1px 0 0', fontSize: 12.5, fontWeight: 620, color: V11.ink, overflowWrap: 'anywhere' }, children: String(val) }),
+              ],
+            }, String(label))),
+          }),
+        ],
       }) : null,
       message ? jsx('p', { role: 'status', style: secondary, children: message }) : null,
       error ? jsx('p', { role: 'alert', children: error }) : null,

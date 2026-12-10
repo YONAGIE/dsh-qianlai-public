@@ -1597,8 +1597,13 @@ export class CompanyOnboarding {
       const taxStatus = statuses.find(isBlockedStatus) ?? statuses[0] ?? ''
       const incomeMethod = profile.incomeMethod && Object.hasOwn(incomeMethodChoices, profile.incomeMethod)
         ? profile.incomeMethod : undefined
-      const accountingSystem = profile.accountingSystem && Object.hasOwn(accountingSystemChoices, profile.accountingSystem)
-        ? profile.accountingSystem : undefined
+      const rawSystem = profile.accountingSystem?.trim() ?? ''
+      const normalizedSystem = rawSystem === '企业会计准则' || rawSystem === '企业会计准则(一般企业)'
+        ? '企业会计准则（一般企业）'
+        : rawSystem
+      const accountingSystem = normalizedSystem && Object.hasOwn(accountingSystemChoices, normalizedSystem)
+        ? normalizedSystem
+        : normalizedSystem ? '其他' : undefined
       enterprise.officialTax = {
         province, city,
         taxpayerIdentity, taxStatus, taxAuthority: profile.authority,
@@ -1619,9 +1624,26 @@ export class CompanyOnboarding {
       if (incomeMethod) enterprise.incomeMethod = incomeMethod
       if (accountingSystem) {
         enterprise.accountingSystem = accountingSystem
-        if (accountingSystem !== '其他') enterprise.accountingSystemOther = ''
+        enterprise.accountingSystemOther = accountingSystem === '其他' ? normalizedSystem : ''
       }
       enterprise.taxAuthority = profile.authority
+      if (profile.bankAccounts?.length && !enterprise.accounts.length) {
+        const prefilled = profile.bankAccounts
+          .map(acct => ({
+            id: randomUUID(),
+            holder: acct.holder?.trim() || enterprise.companyName,
+            number: acct.number.replace(/[^0-9]/g, ''),
+            bank: acct.bank?.trim() || '',
+            currency: 'CNY',
+            openedOn: acct.openedOn && isCalendarDate(acct.openedOn) ? acct.openedOn : '',
+          }))
+          .filter(acct => /^\d{4,34}$/.test(acct.number))
+          .slice(0, 20)
+        if (prefilled.length) {
+          enterprise.accounts = prefilled
+          if (!enterprise.bankStatus || enterprise.bankStatus === 'pending') enterprise.bankStatus = 'provided'
+        }
+      }
       const today = todayInChina(this.now())
       if (validateEnterprise(enterprise, today)) record.step = 1
       record.revision++

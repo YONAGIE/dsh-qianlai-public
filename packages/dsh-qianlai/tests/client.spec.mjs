@@ -25,15 +25,16 @@ function makeClient() {
   let status = { status: 'connected' }
   let onboarding
   let tabOpen = false
+  let activeKind = 'moneycome-onboarding'
   let rendered
   const sessionId = 'synthetic-session'
   const target = { sessionId, paneId: 'synthetic-pane' }
   const tabTypes = []
   const sidebarRight = {
     commandTarget: vi.fn(() => target),
-    openTabFromTarget: vi.fn(() => { tabOpen = true }),
+    openTabFromTarget: vi.fn((kind = 'moneycome-onboarding') => { tabOpen = true; activeKind = kind }),
     isExpanded: () => tabOpen,
-    active: () => tabOpen ? { kind: 'moneycome-onboarding' } : undefined,
+    active: () => tabOpen ? { kind: activeKind } : undefined,
   }
   const sidebarRightTabs = { register: definition => tabTypes.push(definition) }
   const send = vi.fn(async () => {})
@@ -211,6 +212,7 @@ function makeClient() {
     closeOnboarding() { tabOpen = false; render() },
     refreshOnboarding(view) { window.onboardingClient.refreshOnboarding(sessionId, view) },
     previewOnboardingTax(profile, draftId) { window.onboardingClient.previewOnboardingTax(sessionId, profile, draftId) },
+    updateOnboardingTaxSandbox(state) { window.onboardingClient.updateOnboardingTaxSandbox(sessionId, state) },
     dispose,
     intervals,
     render,
@@ -427,7 +429,10 @@ describe('Zhangjie onboarding sidebar', () => {
       expect(client.buttons()).not.toContain('开始建档')
       const dockReg = client.registrations.find(({ definition }) => definition.name === 'conversation.input.dock')
       expect(dockReg?.definition.id).toBe('moneycome-workbench-dock')
-      expect(client.tabTypes).toEqual([expect.objectContaining({ id: 'moneycome-onboarding', keepMounted: true })])
+      expect(client.tabTypes).toEqual([
+        expect.objectContaining({ id: 'moneycome-onboarding', keepMounted: true }),
+        expect.objectContaining({ id: 'moneycome-tax-sandbox', keepMounted: true }),
+      ])
       client.openOnboarding()
       expect(client.sidebarRight.openTabFromTarget).toHaveBeenCalledExactlyOnceWith('moneycome-onboarding', { sessionId: 'synthetic-session', paneId: 'synthetic-pane' })
       client.render()
@@ -585,6 +590,7 @@ describe('Zhangjie onboarding sidebar', () => {
       expect(client.text()).not.toContain('合成扫码企业')
       client.previewOnboardingTax(profile, sampleDraft.draftId)
       expect(client.text()).toContain('已读取的税务资料 · 待核对')
+      expect(client.text()).toContain('✓ 税务局已提取（待确认）：合成扫码企业')
       expect(client.text()).toContain('合成扫码企业')
       expect(client.text()).toContain('合成主管机关')
       expect(client.text()).toContain('2025-07-01')
@@ -612,6 +618,25 @@ describe('Zhangjie onboarding sidebar', () => {
       await settle()
       client.refreshOnboarding({ ...sampleDraft, revision: 1, step: 2 })
       expect(client.text()).toContain('3/4 · 工资社保')
+    } finally {
+      client.dispose()
+    }
+  })
+
+  it('auto-opens the dedicated tax sandbox tab while live and switches back to onboarding form when ready', () => {
+    const client = makeClient()
+    try {
+      const sandboxTab = client.registrations.find(({ definition }) =>
+        definition.name === 'sidebar.right.pane.tab' && definition.key === 'moneycome-tax-sandbox')
+      expect(sandboxTab?.component).toEqual(expect.any(Function))
+      client.updateOnboardingTaxSandbox({ phase: 'opening', sandbox: { mode: 'embedded', viewportWidth: 1360, viewportHeight: 900, frameSeq: 0 } })
+      expect(client.sidebarRight.openTabFromTarget).toHaveBeenNthCalledWith(1, 'moneycome-tax-sandbox', {
+        sessionId: 'synthetic-session', paneId: 'synthetic-pane',
+      })
+      client.updateOnboardingTaxSandbox({ phase: 'ready', sandbox: { mode: 'embedded', viewportWidth: 1360, viewportHeight: 900, frameSeq: 3 } })
+      expect(client.sidebarRight.openTabFromTarget).toHaveBeenLastCalledWith('moneycome-onboarding', {
+        sessionId: 'synthetic-session', paneId: 'synthetic-pane',
+      })
     } finally {
       client.dispose()
     }
