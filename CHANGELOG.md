@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Upgrade QR tax onboarding to a full **Embedded Read-Only Tax Sandbox** (`client/tax-sandbox.ts`, `src/tax-onboarding.ts`, `src/tax-portal.ts`, #141, #142):
+  - Live CDP stream inside a dedicated right-sidebar `张姐税务沙箱` tab with adaptive quality/FPS tiers, comet AI cursor trail, locked read-only border, bidirectional **Human Takeover / Hand Back to AI**, and on-demand sandbox reopen (`browseOnly`) while onboarding is active.
+  - Enforce a strict **pure-UI read-only redline** (`isSafeReadOnlyLabel` / `verifyLocatorReadOnly`) blocking add/edit/modify/delete/submit/save/sign/declare controls, with zero undocumented internal tax API calls and zero fabrication of missing fields.
+  - Add on-demand pure-UI bank branch & opening-date lookup from **Deposit Account Reports** (`/xxbg/view/ztxxbg/ckzhzhbg`, supporting 4-char space-grouped masked account cards like `**** **** ***1 234` and AI tail-merge), on-demand tab skipping, 3-option bank confirmation (`没有对公账户` / `稍后补账户资料` / `保存银行账户`), and silent obligation retention (hidden from onboarding forms while preserved for deadline reminders).
+  - Persist up to 5 ephemeral tab screenshots (`basic`, `tax`, `qualification`, `income`, `bank`) for fallback reading and **auto-purge them + close the sandbox tab** cleanly into Zhangjie Workbench upon onboarding completion (verified live on Beijing e-tax).
+
 - Overhaul root bilingual documentation (`README.md` / `README_EN.md`) to open-source flagship standards with a Brand V1.1 vector banner (`docs/assets/banner.svg`), metadata-stripped synthetic demo screenshots (`docs/assets/workbench-preview.png`, `docs/assets/onboarding-brief-preview.png`), Mermaid architecture diagram, progressive quick start, capability/boundary matrix, and alternative comparison table; add `THIRD_PARTY_NOTICES.md`, `.env.example`, and an automated open-source release hygiene gate (`scripts/verify-release.mjs`, wired as `pnpm verify:release`).
 
 - Align the entire plugin client UI (`packages/dsh-qianlai/client/`) to the Qianlai Brand Visual Spec V1.1 (`#9AE36D` + `#1A1C1A` ink, official V1.1 SVG logos, `tabular-nums` currency formatting, custom Top-Layer popover `QianlaiSelect` replacing all native OS `<select>` menus, V1.1 date/month picker, and `#1A1C1A` checkboxes), and add a centered Top-Layer `<dialog>` **Onboarding Brief** modal (`src/onboarding-brief.ts`, `client/onboarding-brief-modal.ts`, `dismiss-brief` RPC with zero SQLite schema migration) with 5 scannable stepped cards and a one-page printable PDF view (#137, #138).

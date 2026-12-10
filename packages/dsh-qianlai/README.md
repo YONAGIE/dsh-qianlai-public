@@ -42,9 +42,14 @@ Full user documentation: [repository README (English)](../../README_EN.md) Â· [ä
 -----
 
 <a id="tax-portal-scan"></a>
-## Tax portal QR lookup
+## Embedded Read-Only Tax Sandbox (QR Onboarding)
 
-Selecting QR onboarding prompts for province and city/district (Beijing or Zhejiang provincial tax bureau, excluding Ningbo). Confirming opens the official login page via Edge, Chrome, or a cached Playwright Chromium under `moneycome/tax-browser-cache`, reads visible enterprise tax fields into the right-hand draft for review, and applies them only after confirmation. Real Beijing/Zhejiang enterprise account retrieval remains pending acceptance.
+Selecting QR onboarding prompts for province and city/district (Beijing or Zhejiang provincial tax bureau, excluding Ningbo; other regions upload official exports/screenshots). Confirming opens a dedicated right-sidebar **Zhangjie Tax Sandbox** tab streaming the official portal live via CDP (with adaptive quality/FPS presets and optional standalone window fallback) using Edge, Chrome, or cached Playwright Chromium under `moneycome/tax-browser-cache`.
+
+Once logged in, Zhangjie enters locked read-only AI control (comet cursor trail, live field-sync pills, and green glow border) with bidirectional **Human Takeover / Hand Back to AI** and on-demand sandbox reopen during onboarding. All navigation follows a **strict pure-UI read-only redline** (no undocumented internal API calls, hard-coded blocking of add/edit/modify/delete/submit/save/sign/declare buttons, and zero field fabrication):
+- Captures company name, unified credit code, tax authority, established date, taxpayer qualification/status, CIT method, accounting system, and silently retains tax obligations for deadline reminders without cluttering onboarding forms;
+- On demand, when a deposit account is present without branch/opening date, navigates purely via UI to **Deposit Account Reports** (`/xxbg/view/ztxxbg/ckzhzhbg`) to parse masked bank cards (combining bank brand + branch and opening date), while offering *No corporate account / Fill later / Save* so onboarding is never blocked;
+- Saves up to 5 ephemeral tab screenshots locally for verification/fallback reading, then **auto-purges all temporary screenshots, closes the browser session, and closes the sandbox tab back into Zhangjie Workbench** as soon as onboarding completes. Live Beijing enterprise QR onboarding (including bank branch prefill) is verified end-to-end; Zhejiang live-account acceptance remains ongoing.
 
 -----
 

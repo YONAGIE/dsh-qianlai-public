@@ -28,7 +28,7 @@
 <a id="workflows"></a>
 ## Typical Workflows
 
-1. **Guided Onboarding & Baseline Brief**: Open Zhangjie in a fresh data directory and drop your business license, tax registration, and bank opening PDFs (deterministic zero-LLM text extraction; QR tax-portal prefill for Beijing and Zhejiang). Confirming setup opens a centered executive **Onboarding Brief** before entering the workbench.
+1. **Guided Onboarding & Baseline Brief**: Open Zhangjie in a fresh data directory and drop your business license, tax registration, and bank PDFs (zero-LLM text-layer extraction), or launch the **Embedded Read-Only Tax Sandbox** for QR prefill (live CDP stream + AI pointer trail + hard-coded write-action guard; Beijing live flow verified end-to-end including bank branch lookup). Confirming setup auto-closes the sandbox tab, opens the centered **Onboarding Brief**, and enters the workbench.
 2. **Batch Drop, Preview, Then Post**: Drag invoices (including native Chinese e-invoice `.xml` / `.ofd`), bank statements, payroll sheets, or social-insurance proofs into chat. Deterministic 12-type triage archives them quietly; entries always preview before permission-checked posting.
 3. **Month-End Checks & Versioned Exports**: Reconcile bank tails, personal advances, payroll, and social insurance, run non-short-circuiting closing checks, and export versioned **monthly XLSX reports** (with staleness detection) plus an external **accountant review pack** (CSV + guide).
 
@@ -98,11 +98,11 @@ pnpm doctor:book -- --dsh-home /path/to/your-dsh-home
 | **WeChat (iLink) Channel** | Full | On-demand QR binding sharing one local `DSH_HOME` book | Relies on unofficial protocol; 20 MB media cap, 5-min confirm code; no cross-PC sync |
 | **Document & E-Invoice Parsing** | Full | PDF, CSV/TSV/TXT, XLS/XLSX, images, native `.xml` / `.ofd` | 8 MB parsing limit per file; encrypted or blurry files prompt re-upload instead of guessing |
 | **Local Offline OCR Cascade** | Conditional | Optional PaddleOCR/RapidOCR ONNX → WinRT / Apple Vision → Tesseract | Windows without Simplified Chinese pack falls back to cached ONNX or a vision model |
-| **Tax-Portal QR Prefill** | Regional | Beijing & Zhejiang (excluding Ningbo) official portals | Other regions upload official exports/screenshots; live business-account sign-off pending |
+| **Embedded Read-Only Tax Sandbox** | Regional | Beijing (live enterprise QR flow verified) & Zhejiang (excl. Ningbo) portals | Pure-UI read-only path only (hard-blocks add/edit/submit buttons; no internal API calls); adaptive live CDP stream, AI cursor trail, bidirectional takeover/handback, 5 ephemeral backup screenshots auto-purged on completion, and auto-closing sandbox tab; other regions upload exports/screenshots |
 | **Ledger Engine & Blob Storage** | Full | Small-scale VAT taxpayers (China Small Business Standard), SQLite WAL | Supports all 7 referenced-balance rules & controlled adjustments; no un-closing (reverse instead) |
 
 > [!NOTE]
-> **Professional & Security Boundaries**: All monetary math runs in integer cents (`bigint`) with fail-closed accounting rules, and the ledger stays on disk under `$DSH_HOME/moneycome/` (chat prompts and uploaded text traverse your configured model/channel services). This plugin **does not replace a licensed accountant, verify invoice authenticity with tax authorities, file taxes, or execute payments**. The bundled accounting pack remains an engineering candidate pending licensed accountant sign-off, and live-account WeChat/tax-portal acceptance is ongoing.
+> **Professional & Security Boundaries**: All monetary math runs in integer cents (`bigint`) with fail-closed accounting rules, and the ledger stays on disk under `$DSH_HOME/moneycome/` (chat prompts and uploaded text traverse your configured model/channel services). This plugin **does not replace a licensed accountant, verify invoice authenticity with tax authorities, file taxes, or execute payments**. The bundled accounting pack remains an engineering candidate pending licensed accountant sign-off; live Beijing QR tax onboarding (including bank branch lookup) is verified, while Zhejiang tax-portal and long-cycle WeChat acceptance remain ongoing.
 
 ---
 
@@ -114,6 +114,7 @@ pnpm doctor:book -- --dsh-home /path/to/your-dsh-home
     <td width="56%" valign="top">
       <strong>A 3-Second Executive Handover Right After Setup</strong><br /><br />
       <ul>
+        <li><strong>Embedded Read-Only Tax Sandbox</strong>: A dedicated right-sidebar tab streams the live official tax portal via CDP with an AI comet cursor trail, locked read-only glow border, and bidirectional <em>Human Takeover / Hand Back to AI</em>; navigates purely via UI to <em>Deposit Account Reports</em> for bank branch & opening date lookup, then auto-purges ephemeral screenshots and closes the tab once setup finishes.</li>
         <li><strong>5-Step Visual Cards + 1-Page Printable PDF</strong>: Built from live onboarding and ledger facts — summarizing company baseline, monthly/quarterly/annual schedules, local tax notes, accounting basis, and 3-channel roles, with one-click print/PDF export.</li>
         <li><strong>Qianlai Brand V1.1 Interface</strong>: High-contrast lime-green and deep-ink hierarchy, <code>tabular-nums</code> currency formatting, and custom Top-Layer popover selectors and date pickers replacing native OS controls.</li>
         <li><strong>5 Live Drill-Down Sub-Pages</strong>: Progress & checks, Funds & bank accounts (including personal advances), Reports & tax outcomes, Material archive, and Company profile — refreshing immediately upon report export.</li>
@@ -136,7 +137,7 @@ flowchart LR
   Channels["3-Channel Entry<br/>DSH Chat · Workbench · WeChat iLink"] --> Agent["Zhangjie Agent Preset<br/>36 moneycome_* Tools + Stage Prompts"]
   Agent --> Core["@moneycome/fintax-core<br/>bigint Cents · Fail-Closed Pack"]
   Core --> DB[("Local SQLite WAL Book<br/>book.sqlite + External blobs/")]
-  Agent -.-> Extract["Zero-Cost Parsers & Offline OCR<br/>XML / OFD · PDF Layout · Local OCR"]
+  Agent -.-> Extract["Zero-Cost Parsers, Offline OCR & Tax Sandbox<br/>XML / OFD · PDF Layout · Local OCR · Read-Only CDP Sandbox"]
   DB -.-> Ops["Local Ops & Diagnostics CLI<br/>VACUUM INTO Backup · Redacted Doctor"]
 ```
 
