@@ -17,9 +17,9 @@
 
 <br />
 
-<img src="docs/assets/workbench-preview.png" alt="Zhangjie Workbench live screenshot in DeepSeek Harness Web" width="100%" />
+<img src="docs/assets/launch-demo.webp" alt="38-second animated demo of Zhangjie embedded read-only tax sandbox, Onboarding Brief, and Workbench" width="100%" />
 
-<sub>Captured in DeepSeek Harness Web using synthetic demo company data: synchronized chat flow, top status pills, composer-aligned action bar, and the Brand V1.1 Zhangjie Workbench.</sub>
+<sub>38-second animated walkthrough (100% synthetic demo company data): one-prompt setup → embedded read-only tax sandbox & AI comet trail → pure-UI bank lookup with write-action guard → centered Onboarding Brief → live Workbench.</sub>
 
 </div>
 
@@ -108,21 +108,20 @@ pnpm doctor:book -- --dsh-home /path/to/your-dsh-home
 
 <table>
   <tr>
-    <td width="56%" valign="top">
-      <strong>A 3-Second Executive Handover Right After Setup</strong><br /><br />
-      <ul>
-        <li><strong>Embedded Read-Only Tax Sandbox</strong>: A dedicated right-sidebar tab streams the live official tax portal via CDP with an AI comet cursor trail, locked read-only glow border, and bidirectional <em>Human Takeover / Hand Back to AI</em>; navigates purely via UI to <em>Deposit Account Reports</em> for bank branch & opening date lookup, then auto-purges ephemeral screenshots and closes the tab once setup finishes.</li>
-        <li><strong>5-Step Visual Cards + 1-Page Printable PDF</strong>: Built from live onboarding and ledger facts — summarizing company baseline, monthly/quarterly/annual schedules, local tax notes, accounting basis, and 3-channel roles, with one-click print/PDF export.</li>
-        <li><strong>Qianlai Brand V1.1 Interface</strong>: High-contrast lime-green and deep-ink hierarchy, <code>tabular-nums</code> currency formatting, and custom Top-Layer popover selectors and date pickers replacing native OS controls.</li>
-        <li><strong>5 Live Drill-Down Sub-Pages</strong>: Progress & checks, Funds & bank accounts (including personal advances), Reports & tax outcomes, Material archive, and Company profile — refreshing immediately upon report export.</li>
-      </ul>
-    </td>
-    <td width="44%" valign="middle" align="center">
+    <td width="50%" valign="top" align="center">
       <img src="docs/assets/onboarding-brief-preview.png" alt="Centered Onboarding Brief modal captured in DeepSeek Harness Web" width="100%" /><br />
       <sub>Captured with synthetic demo data: centered 5-step Onboarding Brief modal with one-page overview and PDF print mode.</sub>
     </td>
+    <td width="50%" valign="top" align="center">
+      <img src="docs/assets/workbench-preview.png" alt="Zhangjie Workbench live screenshot in DeepSeek Harness Web" width="100%" /><br />
+      <sub>Captured with synthetic demo data: synchronized chat flow, top status pills, composer-aligned action bar, and live Zhangjie Workbench.</sub>
+    </td>
   </tr>
 </table>
+
+- **Embedded Read-Only Tax Sandbox**: A dedicated right-sidebar tab streams the live official tax portal via CDP with an AI comet cursor trail, locked read-only glow border, and bidirectional *Human Takeover / Hand Back to AI*; navigates purely via UI to *Deposit Account Reports* for bank branch & opening date lookup, then auto-purges ephemeral screenshots and closes the tab once setup finishes.
+- **5-Step Visual Onboarding Brief + 1-Page Printable PDF**: Opens right after setup from live onboarding and ledger facts — summarizing company baseline, monthly/quarterly/annual schedules, local tax notes, accounting basis, and 3-channel roles with one-click print/PDF export.
+- **Qianlai Brand V1.1 UI + 5 Live Sub-Pages**: High-contrast lime-green and deep-ink hierarchy, `tabular-nums` currency alignment, and custom Top-Layer selectors; the workbench spans Progress & checks, Funds & bank accounts (including personal advances), Reports & tax outcomes, Material archive, and Company profile with instant refresh upon export.
 
 ---
 
