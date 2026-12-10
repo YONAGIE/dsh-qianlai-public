@@ -58,18 +58,15 @@
 | **Daily Books + Ops** | Small teams keeping monthly books | Pair with `pnpm backup:book` snapshots & `pnpm doctor:book` diagnostics | Smooth migration path when official releases ship |
 | **Packaging & Dev** | Contributors & security auditors | Run `pnpm test`, `pnpm pack:all`, and `pnpm test:packages` | Submit synthetic-data Issues & PRs per repo guidelines |
 
-<details>
-<summary><strong>Lowest-Friction Path: Let Your AI Coding Assistant Build & Mount It</strong></summary>
-
-Paste this prompt into any terminal-capable AI coding assistant to clone, build, verify, and mount the plugin locally:
+**Lowest-Friction Path (paste into your AI coding assistant to build & mount):**
 
 ```text
-Clone https://github.com/qianlai-ai/dsh-qianlai.git, run `pnpm install --frozen-lockfile && pnpm build && pnpm test`,
-and register the built plugin subdirectory via `dsh plugin --profile web add <abs-path>/packages/dsh-qianlai`
-inside an isolated DSH_HOME (never commit API keys or personal data to the repository).
+Clone https://github.com/qianlai-ai/dsh-qianlai.git,
+run pnpm install --frozen-lockfile && pnpm build && pnpm test,
+then mount the built plugin in an isolated DSH_HOME via:
+dsh plugin --profile web add <abs-path>/packages/dsh-qianlai
+(Never commit API keys or personal data to the repository.)
 ```
-
-</details>
 
 **Standard Source Build & Mount (Windows / macOS / Linux):**
 
