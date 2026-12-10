@@ -120,6 +120,16 @@ export function companyTaxDraftAccess(onboarding: CompanyOnboarding, sessions?: 
       if (!isCurrent(target, flowId)) return refuse('ONBOARDING_CHANGED', '建档已切换步骤，请在当前对话继续。')
       return currentTarget(target)
     },
+    async checkBrowse(target, signal) {
+      if (!await inspectZhangjie(sessions, target.sessionId, signal)) return refuse('ONBOARDING_SESSION', '请在钱来张姐对话中打开建档。')
+      signal.throwIfAborted()
+      const view = onboarding.status()
+      const enterprise = view.enterprise
+      if (view.draftId !== target.draftId || view.completed || !enterprise
+          || enterprise.province !== target.province || enterprise.city !== target.city)
+        return refuse('ONBOARDING_CHANGED', '当前建档草稿或税务地区已更新，请返回建档表单查看。')
+      return { accepted: true as const }
+    },
     async apply(target, profile, flowId, signal) {
       if (!await inspectZhangjie(sessions, target.sessionId, signal)) return refuse('ONBOARDING_SESSION', '请在钱来张姐对话中继续建档。')
       signal.throwIfAborted()

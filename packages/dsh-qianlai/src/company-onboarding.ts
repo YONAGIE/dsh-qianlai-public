@@ -136,7 +136,8 @@ interface FieldsCard {
 }
 
 type CardContent = (
-  | { kind: 'mode' | 'region' | 'bank' | 'bank-next' }
+  | { kind: 'mode' | 'region' | 'bank-next' }
+  | { kind: 'bank'; accountId?: string; initialValues?: Record<string, string> }
   | { kind: 'source' | 'upload'; documentKind: 'license' | 'tax' }
   | DocumentCard
   | FieldsCard
@@ -833,6 +834,31 @@ export class CompanyOnboarding {
     return { accepted: true as const, fields }
   }
 
+  private incompleteBankCard(enterprise: Enterprise | undefined, today: string): CardContent | undefined {
+    if (!enterprise || enterprise.bankStatus !== 'provided') return undefined
+    if (!enterprise.accounts.length) return { kind: 'bank' }
+    const incomplete = enterprise.accounts.find(account =>
+      !account.holder || !account.number || !account.bank || !account.currency
+      || Boolean(validateAccountValues([account], today, true)))
+    if (!incomplete) return undefined
+    const tail = incomplete.number.length >= 4 ? `（尾号 ${incomplete.number.slice(-4)}）` : ''
+    return {
+      kind: 'bank',
+      accountId: incomplete.id,
+      title: incomplete.number && !incomplete.bank ? '补齐银行开户行' : '补齐银行账户资料',
+      message: incomplete.number && !incomplete.bank
+        ? `已从电子税务局带出对公账号${tail}，税务局页不含开户行名称；补填开户行即可继续，若暂未备齐或没有对公账户可直接点下方按钮跳过。`
+        : '请补齐账户户名、账号、开户行和币种；若资料未齐或没有对公账户，可直接点下方按钮继续建档。',
+      initialValues: {
+        holder: incomplete.holder || enterprise.companyName,
+        number: incomplete.number,
+        bank: incomplete.bank,
+        currency: incomplete.currency || 'CNY',
+        openedOn: incomplete.openedOn,
+      },
+    }
+  }
+
   private nextCard(record: OnboardingRecord): CardContent | undefined {
     if (record.completedAt) return undefined
     if (record.correction) return this.correctionCard(record, record.correction)
@@ -854,8 +880,14 @@ export class CompanyOnboarding {
       const error = validateEnterprise(enterprise, today)
       if (fields.some(field => field.key === 'business')) return { kind: 'fields', title: '确认实际经营', fields: fields.filter(field => field.key === 'business') }
       if (fields.some(field => field.key === 'bankStatus')) return { kind: 'fields', title: '确认账户情况', fields: fields.filter(field => field.key === 'bankStatus') }
-      if (enterprise?.bankStatus === 'provided' && !enterprise.accounts.length) return { kind: 'bank' }
-      if (error) return { kind: 'blocked', message: error.message }
+      const bankCard = this.incompleteBankCard(enterprise, today)
+      if (bankCard) return bankCard
+      if (error) {
+        if (error.code === 'ENTERPRISE_UNSUPPORTED') return { kind: 'blocked', message: error.message }
+        const edit = this.editCard(record, 1)
+        if (edit.kind === 'fields' && edit.fields.length) return { ...edit, message: error.message }
+        return { kind: 'blocked', message: error.message }
+      }
     } else if (record.step === 2 || record.step === 3) {
       const current = this.stepValues(record)
       const error = record.step === 2 ? validateAccounting(record.accounting, record.enterprise, today) : validatePayroll(record.payroll)
@@ -1489,24 +1521,38 @@ export class CompanyOnboarding {
       }
       if (card.kind === 'bank') {
         const data = values && typeof values === 'object' ? values as Record<string, unknown> : {}
+        const today = todayInChina(this.now())
+        if (choice === 'none') {
+          const saved = this.save(1, revision, { ...record.enterprise, bankStatus: 'none', accounts: [] }, false)
+          return saved.accepted ? next({ labels: ['没有对公银行账户'] }) : saved
+        }
         if (choice === 'skip') {
-          const saved = this.save(1, revision, { ...record.enterprise, bankStatus: 'pending' }, false)
+          const validOnly = (record.enterprise?.accounts ?? []).filter(account =>
+            account.holder && account.number && account.bank && account.currency && !validateAccountValues([account], today, true))
+          const saved = this.save(1, revision, { ...record.enterprise, bankStatus: 'pending', accounts: validOnly }, false)
           return saved.accepted ? next({ labels: ['银行资料待补'] }) : saved
         }
         if (!record.enterprise) return invalid()
         const previous = record.enterprise.accounts
-        const accounts = [...previous, {
+        const entry = {
+          ...(card.accountId && previous.some(account => account.id === card.accountId) ? { id: card.accountId } : {}),
           holder: data.holder, number: data.number, bank: data.bank, currency: data.currency || 'CNY', openedOn: data.openedOn,
-        }]
+        }
+        const accounts = card.accountId && previous.some(account => account.id === card.accountId)
+          ? previous.map(account => account.id === card.accountId ? entry : account)
+          : [...previous, entry]
         try {
-          const problem = validateAccountValues(parseAccounts(accounts, previous), todayInChina(this.now()), true)
+          const parsed = parseAccounts(accounts, previous)
+          const problem = validateAccountValues(parsed, today, true)
           if (problem) return problem
         } catch (error) {
           if (error instanceof InputError) return refuse('DRAFT_INPUT_INVALID', error.message)
           throw error
         }
-        const saved = this.save(1, revision, { ...record.enterprise, accounts }, false)
-        return saved.accepted ? next({ labels: ['已保存银行账户'] }, { kind: 'bank-next' }) : saved
+        const saved = this.save(1, revision, { ...record.enterprise, bankStatus: 'provided', accounts }, false)
+        if (!saved.accepted) return saved
+        const remaining = this.incompleteBankCard(this.record().enterprise, today)
+        return next({ labels: ['已保存银行账户'] }, remaining ?? { kind: 'bank-next' })
       }
       if (card.kind === 'bank-next' && (choice === 'add' || choice === 'continue'))
         return next({ labels: [choice === 'add' ? '继续补充账户' : '银行账户已核对'] }, choice === 'add' ? { kind: 'bank' } : undefined)
@@ -1522,6 +1568,13 @@ export class CompanyOnboarding {
       if (card.kind === 'blocked' && choice === 'edit' && record.step === 1) {
         const blocker = this.blockerCard(record)
         if (!card.locked && blocker) return this.keepCard(record, cardId, blocker)
+        if (!card.locked) {
+          const today = todayInChina(this.now())
+          const bankCard = this.incompleteBankCard(record.enterprise, today)
+          if (bankCard) return this.keepCard(record, cardId, bankCard)
+          const edit = this.editCard(record, 1)
+          if (edit.kind === 'fields' && edit.fields.length) return this.keepCard(record, cardId, { ...edit, message: card.message })
+        }
         return refuse('DRAFT_INPUT_INVALID', blocker?.message ?? card.message)
       }
       return invalid()
@@ -1634,7 +1687,7 @@ export class CompanyOnboarding {
             holder: acct.holder?.trim() || enterprise.companyName,
             number: acct.number.replace(/[^0-9]/g, ''),
             bank: acct.bank?.trim() || '',
-            currency: 'CNY',
+            currency: acct.currency?.trim() || 'CNY',
             openedOn: acct.openedOn && isCalendarDate(acct.openedOn) ? acct.openedOn : '',
           }))
           .filter(acct => /^\d{4,34}$/.test(acct.number))
