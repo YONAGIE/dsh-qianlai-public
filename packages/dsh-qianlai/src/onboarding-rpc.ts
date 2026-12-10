@@ -106,8 +106,14 @@ export function companyTaxDraftAccess(onboarding: CompanyOnboarding, sessions?: 
     return { accepted: true as const }
   }
 
+  const isDraftOpen = (target: TaxOnboardingTarget) => {
+    const view = onboarding.status()
+    return view.draftId === target.draftId && !view.completed && view.mode !== 'manual'
+  }
+
   return {
     isCurrent,
+    isDraftOpen,
     async check(target, signal, flowId) {
       if (!await inspectZhangjie(sessions, target.sessionId, signal)) return refuse('ONBOARDING_SESSION', '请在钱来张姐对话中打开建档。')
       signal.throwIfAborted()

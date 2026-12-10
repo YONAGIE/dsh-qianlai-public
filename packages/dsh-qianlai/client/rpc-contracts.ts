@@ -146,6 +146,11 @@ export interface ClientInjectScope {
     collapse?: () => void
   }
   sidebarRightTabs?: { register(tab: Record<string, unknown>): unknown }
+  layout?: {
+    panels?: {
+      setRightbar?: (px: number) => void
+    }
+  }
   uiConversation?: {
     events: {
       register(def: Record<string, unknown>): unknown
