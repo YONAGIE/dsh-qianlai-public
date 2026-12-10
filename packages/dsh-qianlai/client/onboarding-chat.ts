@@ -264,7 +264,11 @@ export function registerOnboardingChat(ctx, {
       case 'tax-scan':
         return '我已核对并回填税务资料，请继续建档。'
       case 'bank':
-        return input.choice === 'skip' ? '银行账户资料我稍后补，请继续。' : '我已填好这个银行账户，请继续。'
+        return input.choice === 'none'
+          ? '公司暂时没有对公银行账户，请继续。'
+          : input.choice === 'skip'
+            ? '银行账户资料我稍后补，请继续。'
+            : '我已填好这个银行账户，请继续。'
       case 'bank-next':
         return input.choice === 'add' ? '我还要添加一个银行账户。' : '银行账户已核对，请继续建档。'
       case 'confirm':
@@ -368,7 +372,7 @@ export function registerOnboardingChat(ctx, {
         }, field.key)
       }), jsx('div', {
         style: { ...footerActions, gridColumn: '1 / -1', marginTop: 0 },
-        children: [secondaryAction, button(label, undefined, saving || submitDisabled, 'submit', true)],
+        children: [...(Array.isArray(secondaryAction) ? secondaryAction : [secondaryAction]), button(label, undefined, saving || submitDisabled, 'submit', true)],
       })],
     })
   }
@@ -623,9 +627,6 @@ export function registerOnboardingChat(ctx, {
       : flow?.message || status || (!flow && !error ? '正在检查扫码进度…' : undefined)
     const active = ['opening', 'waiting', 'reading'].includes(phase)
     const profile = phase === 'ready' ? flow?.profile : undefined
-    const profileObligations = Array.isArray(profile?.obligations)
-      ? profile.obligations.map(item => [item?.taxItem, item?.filingCycle].filter(Boolean).join('·')).filter(Boolean)
-      : []
     const profileBanks = Array.isArray(profile?.bankAccounts)
       ? profile.bankAccounts.map((item: { number?: string; bank?: string }) => {
         const digits = typeof item?.number === 'string' ? item.number.replace(/\D/g, '') : ''
@@ -642,9 +643,6 @@ export function registerOnboardingChat(ctx, {
       ['企业所得税征收方式', profile.incomeMethod],
       ['会计制度', profile.accountingSystem],
       ...(profileBanks.length ? [['银行存款账户', profileBanks.join('、')]] : []),
-      ['税费种认定', profileObligations.length
-        ? profileObligations.slice(0, 3).join('、') + (profileObligations.length > 3 ? ` 等 ${profileObligations.length} 项` : '')
-        : '本次未读取到'],
     ].filter(([, val]) => Boolean(val)) : []
     return [
       showSandboxBanner ? jsx('div', {
@@ -1072,7 +1070,7 @@ export function registerOnboardingChat(ctx, {
       }) : card.fields
       const complete = !bankCard && fields.every(field => (field.requiredWhen && documentValues[field.requiredWhen] !== '其他') ||
         documentValues[field.key]?.trim())
-      const confirm = complete ? (wantsTax ? '确认税务资料' : '确认公司资料') : '保存到草稿'
+      const confirm = bankCard ? '保存银行账户' : complete ? (wantsTax ? '确认税务资料' : '确认公司资料') : '保存到草稿'
       const held = documentPreview ? fields.filter(({ key }) => Object.hasOwn(manualValues, key) &&
         Object.hasOwn(documentPreview, key) && manualValues[key]?.trim() !== documentPreview[key]).map(({ label }) => label) : []
       const hint = reading ? '文件已接收，结果会先请你核对。'
@@ -1128,7 +1126,10 @@ export function registerOnboardingChat(ctx, {
         }),
         buildForm({ fields: bankCard ? fields : fields.map(field => ({ ...field, required: false })), values: documentValues,
           change, saving, label: confirm, submitDisabled: reading,
-          secondaryAction: bankCard ? button('稍后补账户资料', () => void submit({ choice: 'skip' }), saving || reading) : undefined,
+          secondaryAction: bankCard ? [
+            button('没有对公账户', () => void submit({ choice: 'none' }), saving || reading),
+            button('稍后补账户资料', () => void submit({ choice: 'skip' }), saving || reading),
+          ] : undefined,
           onSubmit: input => {
             if (bankCard) saveFields(fields, input)
             else void submit({ values: Object.fromEntries(

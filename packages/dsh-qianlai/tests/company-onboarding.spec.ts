@@ -557,4 +557,78 @@ describe('已完成的企业档案', () => {
       accounts: [expect.objectContaining({ holder: '合成北京服务有限公司', maskedNumber: '尾号 1234' })],
     })
   })
+
+  it('税务局只带出账号缺开户行时直接弹出预填银行卡（绝不卡死在 blocked 报错卡），并支持一键填开户行/待补/无对公户', () => {
+    // 场景 1：补填开户行后原位更新不重复，顺利进入下一步
+    const first = setup()
+    const scan1 = accepted(first.wizard.setMode(0, 'scan'))
+    const withRegion1 = accepted(first.wizard.save(1, scan1.revision, { province: '北京市', city: '北京市', business: ['none'] }, false))
+    accepted(first.wizard.applyTaxProfile(withRegion1.draftId, '北京市', '北京市', {
+      companyName: '合成北京服务有限公司',
+      taxId: '91110000MA00000099',
+      authority: '北京朝阳税务局',
+      establishedOn: '2020-05-10',
+      taxpayerStatus: '正常',
+      accountingSystem: '企业会计准则',
+      taxpayerQualification: '小规模纳税人',
+      incomeMethod: '查账征收',
+      bankAccounts: [{ number: '620000000001234' }],
+      obligations: [{ taxItem: '增值税', filingCycle: '按季' }],
+      obligationCoverage: 'visible_page',
+      observedAt: now().toISOString(),
+      sourceUrl: 'https://etax.beijing.chinatax.gov.cn:8443/szzh/zhcx/nsrxxcx',
+    }))
+    const card1 = first.wizard.guide('owner-chat', 'continue')
+    expect(card1).toMatchObject({
+      accepted: true,
+      card: {
+        kind: 'bank',
+        initialValues: { holder: '合成北京服务有限公司', number: '620000000001234', bank: '', currency: 'CNY' },
+      },
+    })
+    if (!card1.accepted || !('card' in card1) || card1.card?.kind !== 'bank') throw Error('Expected bank card')
+    const savedBank = first.wizard.submitCard('owner-chat', card1.card.id, card1.card.revision, undefined, {
+      holder: '合成北京服务有限公司',
+      number: '620000000001234',
+      bank: '中国招商银行北京朝阳支行',
+      currency: 'CNY',
+      openedOn: '2020-06-01',
+    })
+    expect(savedBank).toMatchObject({
+      accepted: true,
+      view: {
+        enterprise: {
+          bankStatus: 'provided',
+          accounts: [expect.objectContaining({ bank: '中国招商银行北京朝阳支行', maskedNumber: '尾号 1234' })],
+        },
+      },
+    })
+
+    // 场景 2：点击「没有对公账户」直接清空不完整预填并进入记账准备（第 2 步）
+    const second = setup()
+    const scan2 = accepted(second.wizard.setMode(0, 'scan'))
+    const withRegion2 = accepted(second.wizard.save(1, scan2.revision, { province: '北京市', city: '北京市', business: ['none'] }, false))
+    accepted(second.wizard.applyTaxProfile(withRegion2.draftId, '北京市', '北京市', {
+      companyName: '合成北京服务有限公司',
+      taxId: '91110000MA00000099',
+      authority: '北京朝阳税务局',
+      establishedOn: '2020-05-10',
+      taxpayerStatus: '正常',
+      accountingSystem: '企业会计准则',
+      taxpayerQualification: '小规模纳税人',
+      incomeMethod: '查账征收',
+      bankAccounts: [{ number: '620000000001234' }],
+      obligations: [{ taxItem: '增值税', filingCycle: '按季' }],
+      obligationCoverage: 'visible_page',
+      observedAt: now().toISOString(),
+      sourceUrl: 'https://etax.beijing.chinatax.gov.cn:8443/szzh/zhcx/nsrxxcx',
+    }))
+    const card2 = second.wizard.guide('owner-chat', 'continue')
+    if (!card2.accepted || !('card' in card2) || card2.card?.kind !== 'bank') throw Error('Expected bank card')
+    const choseNone = second.wizard.submitCard('owner-chat', card2.card.id, card2.card.revision, 'none', undefined)
+    expect(choseNone).toMatchObject({
+      accepted: true,
+      view: { step: 2, enterprise: { bankStatus: 'none', accounts: [] } },
+    })
+  })
 })

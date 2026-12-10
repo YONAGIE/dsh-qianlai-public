@@ -609,3 +609,40 @@ it('人工接管可随时暂停 AI 读取并自由操作，点「交回张姐 AI
     unregister()
   }
 })
+
+it('建档中关闭沙箱后，支持通过 browseOnly 重新打开只读税务沙箱并在建档完成后自动关闭', async () => {
+  vi.useFakeTimers()
+  const login = deferred<Page>()
+  const portalPage = {
+    url: () => 'https://etax.beijing.chinatax.gov.cn:8443/loginb/',
+    isClosed: () => false,
+    on: vi.fn(),
+  } as unknown as Page
+  const browser = { close: vi.fn(async () => {}), on: vi.fn(), newContext: vi.fn(async () => ({})) }
+  vi.mocked(openTaxBrowser).mockResolvedValue(browser as never)
+  vi.mocked(openTaxPortalLogin).mockResolvedValue(portalPage)
+  vi.mocked(waitForTaxPortalLogin).mockReturnValueOnce(login.promise)
+  let draftOpen = true
+  const { call, unregister } = fixture({
+    check: () => ({ accepted: false, message: '扫码卡已结束' }),
+    checkBrowse: () => ({ accepted: true }),
+    isCurrent: () => false,
+    isDraftOpen: () => draftOpen,
+    apply: vi.fn(async () => ({ accepted: true as const })),
+  })
+  try {
+    expect(await call('start', { ...beijing, browseOnly: true })).toMatchObject({ value: { phase: 'opening' } })
+    await vi.advanceTimersByTimeAsync(10)
+    expect(await call('status')).toMatchObject({ value: { phase: 'waiting', sandbox: { connected: true } } })
+    login.resolve(portalPage)
+    await vi.advanceTimersByTimeAsync(10)
+    expect(await call('status')).toMatchObject({ value: { phase: 'submitted', sandbox: { connected: true, humanTakeover: true } } })
+    expect(readTaxProfile).not.toHaveBeenCalled()
+    draftOpen = false
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(browser.close).toHaveBeenCalledTimes(1)
+  } finally {
+    unregister()
+    vi.useRealTimers()
+  }
+})
