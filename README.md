@@ -17,9 +17,9 @@
 
 <br />
 
-<img src="docs/assets/workbench-preview.png" alt="钱来张姐在 DeepSeek Harness Web 端的工作台实拍" width="100%" />
+<img src="docs/assets/launch-demo.webp" alt="钱来张姐内置只读税务沙箱、接账汇报与工作台 38 秒动态演示" width="100%" />
 
-<sub>基于虚构演示企业数据在 DeepSeek Harness Web 端实拍：对话区、顶部状态胶囊、底部下一步行动条与右侧「张姐工作台」实时联动。</sub>
+<sub>38 秒动态演示（100% 虚构演示企业数据）：一句发起建档 → 内置只读税务沙箱与 AI 彗星拖尾 → 纯界面补查开户行（硬拦截写操作）→ 居中接账汇报 → 实时联动工作台。</sub>
 
 </div>
 
@@ -108,21 +108,20 @@ pnpm doctor:book -- --dsh-home /path/to/your-dsh-home
 
 <table>
   <tr>
-    <td width="56%" valign="top">
-      <strong>建档一结束，先给老板一份 3 秒看懂的「接账汇报」</strong><br /><br />
-      <ul>
-        <li><strong>内置只读税务沙箱闭环</strong>：扫码建档时右侧独立标签页呈现 CDP 实时画面、AI 彗星拖尾与只读锁屏呼吸边框，可随时「人工接管 / 交回 AI」或重开沙箱；支持纯界面按需前往「存款账户账号报告」补齐开户行与开户日期，建档确认后自动销毁临时保底截图并关闭沙箱标签页。</li>
-        <li><strong>5 步轻读卡片 + 一页打印 PDF</strong>：从建档数据与真实账本动态汇总公司底账、月/季/年主动接管清单、本地税务贴士、记账标准与三通道分工，支持一键切换一页总览或打印留档。</li>
-        <li><strong>钱来品牌 V1.1 视觉系统</strong>：高对比荧光绿与墨黑排版、<code>tabular-nums</code> 千分位金额对齐，全量替换为自定义 Top-Layer 下拉框与月份选择器，告别系统原生蓝框。</li>
-        <li><strong>5 大聚焦子页即时联动</strong>：右侧「张姐工作台」涵盖本月进度与核对、资金与银行户（含个人垫付余额）、报表与报税成果、原件档案夹与企业档案，确认出表后无需刷新即时同步。</li>
-      </ul>
-    </td>
-    <td width="44%" valign="middle" align="center">
+    <td width="50%" valign="top" align="center">
       <img src="docs/assets/onboarding-brief-preview.png" alt="建档完成后居中弹出的张姐接账向上汇报弹层实拍" width="100%" /><br />
-      <sub>虚构演示数据实拍：建档完成自动弹出的居中 5 步接账汇报弹层，支持随时在工作台回看或打印存 PDF。</sub>
+      <sub>虚构演示数据实拍：建档完成自动弹出的居中 5 步接账汇报弹层，支持一页总览与打印存 PDF。</sub>
+    </td>
+    <td width="50%" valign="top" align="center">
+      <img src="docs/assets/workbench-preview.png" alt="钱来张姐在 DeepSeek Harness Web 端的工作台实拍" width="100%" /><br />
+      <sub>虚构演示数据实拍：对话区、顶栏状态胶囊、底部下一步行动条与右侧「张姐工作台」实时联动。</sub>
     </td>
   </tr>
 </table>
+
+- **内置只读税务沙箱闭环**：扫码建档时右侧独立标签页呈现 CDP 实时画面、AI 彗星拖尾与只读锁屏呼吸边框，可随时「人工接管 / 交回 AI」或重开沙箱；支持纯界面按需前往「存款账户账号报告」补齐开户行与开户日期，建档确认后自动销毁临时保底截图并关闭沙箱标签页。
+- **5 步轻读接账汇报 + 一页打印 PDF**：建档结束自动居中弹出，动态汇总公司底账、月/季/年主动接管清单、本地税务贴士、记账标准与三通道分工，支持随时回看或打印留档。
+- **钱来品牌 V1.1 视觉系统 + 5 大聚焦子页**：高对比荧光绿与墨黑排版、`tabular-nums` 千分位对齐与全量自定义 Top-Layer 控件；右侧「张姐工作台」涵盖本月进度与核对、资金与银行户（含个人垫付余额）、报表与报税成果、原件档案夹与企业档案，确认出表后即时同步。
 
 ---
 
