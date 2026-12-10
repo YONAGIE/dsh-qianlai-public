@@ -58,17 +58,15 @@
 | **日常记账 + 运维** | 持续记账的小微团队 | 搭配 `pnpm backup:book` 快照备份与 `pnpm doctor:book` 脱敏自检 | 后续待正式版平滑迁移（见备份方案） |
 | **打包与源码贡献** | 插件贡献者 / 审计人员 | 运行 `pnpm test`、`pnpm pack:all` 与 `pnpm test:packages` | 提 Issue / PR，遵循维护与合成数据规范 |
 
-<details>
-<summary><strong>零门槛方式：直接交给你的 AI 编程助手自动构建并挂载</strong></summary>
-
-把下面这段提示词直接发给支持终端的 AI 编程助手即可完成拉取、构建、验证与本地挂载：
+**零门槛方式（直接发给你的 AI 编程助手自动构建并挂载）：**
 
 ```text
-请帮我克隆 https://github.com/qianlai-ai/dsh-qianlai.git，执行 pnpm install --frozen-lockfile && pnpm build && pnpm test，
-并在隔离的 DSH_HOME 下用 `dsh plugin --profile web add <绝对路径>/packages/dsh-qianlai` 挂载钱来张姐插件（不要写入真实密钥到仓库）。
+请克隆 https://github.com/qianlai-ai/dsh-qianlai.git，
+依次执行 pnpm install --frozen-lockfile && pnpm build && pnpm test，
+并在隔离的 DSH_HOME 下运行：
+dsh plugin --profile web add <绝对路径>/packages/dsh-qianlai
+（请勿将真实密钥或个人数据写入仓库）
 ```
-
-</details>
 
 **标准源码构建与挂载（Windows / macOS / Linux）：**
 
