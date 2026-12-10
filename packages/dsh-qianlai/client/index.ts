@@ -26,6 +26,7 @@ import { registerPayrollForm } from './payroll-work.js'
 import { createQianlaiSelect } from './qianlai-select.js'
 import { registerCompanyReportChat } from './report-chat.js'
 import type { ClientContext, ClientInjectScope, OnboardingView, WorkbenchClientState } from './rpc-contracts.js'
+import { TaxSandboxPanel, type TaxSandboxHostState } from './tax-sandbox.js'
 import { createWorkbenchClient, registerWorkbenchDock } from './workbench-dock.js'
 import { createWorkbenchPanelComponents, workbenchTabLabel } from './workbench-panel.js'
 const PRESET = 'moneycome-zhangjie'
@@ -185,9 +186,14 @@ function WechatPanel({ sessionId }) {
 
 
 const ONBOARDING_TAB = 'moneycome-onboarding'
+const SANDBOX_TAB = 'moneycome-tax-sandbox'
 let sidebarRight: ClientInjectScope['sidebarRight']
+let layoutHost: ClientInjectScope['layout']
+const sandboxWidenedSessions = new Set<string>()
 const onboardingListeners = new Set<(sessionId: string, payload: { view?: OnboardingView }) => void>()
 const onboardingTaxPreviews = new Map<string, { profile: unknown; draftId?: string }>()
+const onboardingTaxSandboxes = new Map<string, TaxSandboxHostState>()
+const onboardingTaxSandboxFrames = new Map<string, { seq: number; dataUrl: string }>()
 const steps = ['企业信息', '记账准备', '工资社保', '确认建档']
 const taxpayerTypes = { 'small-scale': '小规模纳税人', general: '一般纳税人', unknown: '待核实' }
 const businessTypes = { goods: '买卖商品或有库存', production: '生产或加工', 'cross-border': '有境外往来或外币收付款', 'multiple-entities': '有多个经营主体', none: '以上都没有' }
@@ -218,6 +224,18 @@ function refreshOnboarding(sessionId, view) {
   if (preview && (view.completed || view.mode === 'manual' || (preview.draftId && preview.draftId !== view.draftId))) {
     onboardingTaxPreviews.delete(sessionId)
   }
+  const sandbox = onboardingTaxSandboxes.get(sessionId)
+  if (sandbox && (view.completed || view.mode === 'manual' || (sandbox.draftId && sandbox.draftId !== view.draftId))) {
+    onboardingTaxSandboxes.delete(sessionId)
+    onboardingTaxSandboxFrames.delete(sessionId)
+    if (sandbox.sandbox?.connected || (sandbox.sandbox?.snapshots?.length ?? 0) > 0) {
+      if (sandbox.flowId && sandbox.draftId) {
+        void taxRequest('cancel', sandbox.flowId, sessionId, sandbox.draftId).catch(() => {})
+      } else {
+        sandbox.onCancel?.()
+      }
+    }
+  }
   for (const update of onboardingListeners) update(sessionId, { view })
   if (view.completed) void workbenchClient?.refresh(sessionId)
 }
@@ -230,6 +248,56 @@ function subscribeOnboarding(listener) {
 function previewOnboardingTax(sessionId, profile, draftId) {
   if (profile) onboardingTaxPreviews.set(sessionId, { profile, draftId })
   else onboardingTaxPreviews.delete(sessionId)
+  for (const update of onboardingListeners) update(sessionId, {})
+}
+
+function setRightbarWidthRatio(ratio: number) {
+  const setRightbar = layoutHost?.panels?.setRightbar
+  if (typeof setRightbar !== 'function') return
+  const vw = typeof window !== 'undefined' && typeof window.innerWidth === 'number' ? window.innerWidth : 0
+  if (vw < 800) return
+  try {
+    setRightbar(Math.round(vw * ratio))
+  } catch {
+    // 宿主不支持或当前处于折叠态时静默跳过
+  }
+}
+
+function openTaxSandbox(sessionId: string) {
+  const sidebar = sidebarRight
+  const target = sidebar?.commandTarget(null)
+  if (!sidebar || !target || target.sessionId !== sessionId) return false
+  const alreadyActive = sidebar.isExpanded() && sidebar.active()?.kind === SANDBOX_TAB
+  if (!alreadyActive) sidebar.openTabFromTarget(SANDBOX_TAB, target)
+  // 打开沙箱页时自动把右侧栏拉到宿主最大安全比例（70%），呈现完整高清画面
+  sandboxWidenedSessions.add(sessionId)
+  setRightbarWidthRatio(0.7)
+  setTimeout(() => setRightbarWidthRatio(0.7), 60)
+  return true
+}
+
+function updateOnboardingTaxSandbox(sessionId: string, next: TaxSandboxHostState | null) {
+  const prevPhase = onboardingTaxSandboxes.get(sessionId)?.phase
+  if (next) {
+    onboardingTaxSandboxes.set(sessionId, next)
+    if (next.sandbox?.frameDataUrl) {
+      onboardingTaxSandboxFrames.set(sessionId, { seq: next.sandbox.frameSeq || 0, dataUrl: next.sandbox.frameDataUrl })
+    }
+  } else {
+    onboardingTaxSandboxes.delete(sessionId)
+    onboardingTaxSandboxFrames.delete(sessionId)
+  }
+  const nextPhase = next?.phase
+  const enteringLive = Boolean(next && nextPhase && ['opening', 'waiting', 'reading'].includes(nextPhase)
+    && (!prevPhase || !['opening', 'waiting', 'reading'].includes(prevPhase)))
+  if (enteringLive && next?.sandbox?.mode !== 'window') {
+    openTaxSandbox(sessionId)
+  } else if (nextPhase === 'ready' && prevPhase !== 'ready') {
+    openOnboarding(sessionId)
+    if (sandboxWidenedSessions.delete(sessionId)) {
+      setRightbarWidthRatio(0.48)
+    }
+  }
   for (const update of onboardingListeners) update(sessionId, {})
 }
 
@@ -405,7 +473,23 @@ function serializeSectionPatch(changed) {
   })) }
 }
 
-function OnboardingEditor({ sessionId, view, section }) {
+function pendingTaxPreviewValue(profile: Record<string, unknown> | undefined, fieldName: string): string {
+  if (!profile) return ''
+  const map: Record<string, unknown> = {
+    companyName: profile.companyName,
+    taxId: profile.taxId,
+    establishedOn: profile.establishedOn,
+    taxAuthority: profile.authority,
+    taxpayerIdentity: profile.taxpayerQualification,
+    taxStatus: profile.taxpayerStatus || profile.registrationStatus,
+    incomeMethod: profile.incomeMethod,
+    accountingSystem: profile.accountingSystem,
+  }
+  const value = map[fieldName]
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+function OnboardingEditor({ sessionId, view, section, profile = undefined }: { sessionId: string; view: OnboardingView; section: string; profile?: Record<string, unknown> }) {
   const errorPrefix = useId()
   const [edits, setEdits] = useState<Record<string, { value: unknown; initial: unknown }>>({})
   const [error, setError] = useState('')
@@ -526,6 +610,8 @@ function OnboardingEditor({ sessionId, view, section }) {
     const { type = 'text', list, locked, fullWidth, placeholder, maxLength, required = false,
       value = locked ? current[name] : input[name], set = next => change(name, next) } = options
     const fieldError = !locked && ((reviewed[name] && errors[name]) || (serverIssue?.name === name && serverIssue.message))
+    const pendingPreview = !locked && !edits[name] ? pendingTaxPreviewValue(profile, name) : ''
+    const hasPendingPreview = Boolean(pendingPreview && String(value ?? '').trim() !== pendingPreview)
     const errorId = errorPrefix + '-' + name + '-error'
     const fieldId = errorPrefix + '-' + name
     const isDate = type === 'date' || type === 'month'
@@ -534,7 +620,11 @@ function OnboardingEditor({ sessionId, view, section }) {
       disabled: saving || Boolean(list && !Object.keys(list).length),
       onChange: event => set(event.target.value), onBlur: () => setReviewed(previous => ({ ...previous, [name]: true })),
       'aria-invalid': fieldError ? true : undefined, 'aria-describedby': fieldError ? errorId : undefined,
-      style: fieldError ? { ...panelInput, borderColor: V11.danger } : panelInput }
+      style: fieldError
+        ? { ...panelInput, borderColor: V11.danger }
+        : hasPendingPreview
+          ? { ...panelInput, borderColor: V11.greenBorder, background: V11.greenTint }
+          : panelInput }
     const selectOptions = list ? Object.entries(list).map(([key, text]) => ({ value: key, label: text })) : []
     return jsx(isDate || isList ? 'div' : 'label', { style: { display: 'grid', alignContent: 'start', gap: 4, minWidth: 0,
       ...(fullWidth ? { gridColumn: '1 / -1' } : {}) }, children: [
@@ -547,6 +637,22 @@ function OnboardingEditor({ sessionId, view, section }) {
             lastMonth: input.history === 'previous' ? input.lastMonth : undefined })
           : jsx('input', { ...props, type, placeholder, maxLength, autoComplete: 'off',
             inputMode: name.endsWith('-number') ? 'numeric' : undefined }),
+      hasPendingPreview ? jsx('span', {
+        style: {
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: 4,
+          padding: '2px 8px',
+          borderRadius: 6,
+          background: V11.greenTint,
+          border: `1px solid ${V11.greenBorder}`,
+          color: V11.ink,
+          fontSize: 11.5,
+          fontWeight: 600,
+          overflowWrap: 'anywhere',
+        },
+        children: `✓ 税务局已提取（待确认）：${pendingPreview}`,
+      }) : null,
       fieldError ? jsx('span', { id: errorId, role: 'alert', style: { color: V11.danger, fontSize: 12 }, children: fieldError }) : null,
       !locked && conflicts.has(name) ? jsx('span', { style: { color: muted, fontSize: 12, overflowWrap: 'anywhere' },
         children: '草稿当前值 · ' + (list?.[current[name]] || current[name] || '待补') }) : null,
@@ -730,28 +836,71 @@ function summarizeObligations(items) {
   return items?.map(item => [item.taxItem, item.filingCycle].filter(Boolean).join(' · ')).filter(Boolean).join('；')
 }
 
-function OnboardingReadout({ sessionId, view, profile }) {
+function OnboardingReadout({ sessionId, view, profile, activeSandbox = undefined as TaxSandboxHostState | undefined }) {
   const { enterprise, accounting, payroll } = view
   const section = (name, rows) => !view.completed
-    ? jsx(OnboardingEditor, { sessionId, view, section: name }, view.draftId + ':' + name)
+    ? jsx(OnboardingEditor, { sessionId, view, section: name, profile: name === 'company' || name === 'tax' ? profile : undefined }, view.draftId + ':' + name)
     : readoutGroup(sectionLabels[name], rows)
   const accountText = enterprise?.accounts?.map(account =>
     [account.holder, account.bank, account.maskedNumber, currencies[account.currency] ?? account.currency, account.openedOn]
       .filter(Boolean).join(' · '),
   ).filter(Boolean).join('；')
+  const profileBanks = Array.isArray(profile?.bankAccounts)
+    ? profile.bankAccounts.map((item: { number?: string; bank?: string }) => {
+      const digits = typeof item?.number === 'string' ? item.number.replace(/\D/g, '') : ''
+      const tail = digits.length >= 4 ? `尾号 ${digits.slice(-4)}` : ''
+      return [item?.bank, tail].filter(Boolean).join(' ')
+    }).filter(Boolean).join('；')
+    : ''
+  const previewRows = profile && !view.completed ? [
+    readoutRow('企业全称', profile.companyName),
+    readoutRow('统一社会信用代码', profile.taxId),
+    ...(profile.establishedOn ? [readoutRow('成立日期', profile.establishedOn)] : []),
+    readoutRow('主管税务机关', profile.authority),
+    readoutRow('纳税人身份', profile.taxpayerQualification),
+    ...(profile.incomeMethod ? [readoutRow('企业所得税征收方式', profile.incomeMethod)] : []),
+    ...(profile.accountingSystem ? [readoutRow('会计制度', profile.accountingSystem)] : []),
+    ...(profile.registrationStatus ? [readoutRow('登记状态', profile.registrationStatus)] : []),
+    ...(profile.taxpayerStatus ? [readoutRow('纳税人状态', profile.taxpayerStatus)] : []),
+    ...(profileBanks ? [readoutRow('银行存款账户', profileBanks)] : []),
+    readoutRow('当前页税费种', summarizeObligations(profile.obligations) || '本次未读取到'),
+  ] : null
   return [
-    profile && !view.completed ? readoutGroup('已读取的税务资料 · 待核对', [
-      readoutRow('企业全称', profile.companyName),
-      readoutRow('统一社会信用代码', profile.taxId),
-      ...(profile.establishedOn ? [readoutRow('成立日期', profile.establishedOn)] : []),
-      readoutRow('主管税务机关', profile.authority),
-      readoutRow('纳税人身份', profile.taxpayerQualification),
-      ...(profile.incomeMethod ? [readoutRow('企业所得税征收方式', profile.incomeMethod)] : []),
-      ...(profile.accountingSystem ? [readoutRow('会计制度', profile.accountingSystem)] : []),
-      ...(profile.registrationStatus ? [readoutRow('登记状态', profile.registrationStatus)] : []),
-      ...(profile.taxpayerStatus ? [readoutRow('纳税人状态', profile.taxpayerStatus)] : []),
-      readoutRow('当前页税费种', summarizeObligations(profile.obligations) || '本次未读取到'),
-    ]) : null,
+    previewRows ? jsx('section', {
+      style: {
+        ...panelSectionStyle,
+        background: V11.greenTint,
+        border: `1.5px solid ${V11.greenBorder}`,
+      },
+      children: [
+        jsx('div', {
+          style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 10 },
+          children: [
+            jsx('h3', { style: { ...panelSectionHeading, margin: 0 }, children: '已读取的税务资料 · 待核对' }),
+            jsx('div', {
+              style: { display: 'flex', flexWrap: 'wrap', gap: 6 },
+              children: [
+                activeSandbox ? jsx('button', {
+                  type: 'button',
+                  className: 'ql-btn-ghost',
+                  onClick: () => openTaxSandbox(sessionId),
+                  style: { ...V11_GHOST_BUTTON, minHeight: 30, padding: '4px 10px', fontSize: 12 },
+                  children: '查看 AI 轨迹',
+                }) : null,
+                activeSandbox?.onConfirm ? jsx('button', {
+                  type: 'button',
+                  className: 'ql-btn-primary',
+                  onClick: activeSandbox.onConfirm,
+                  style: { ...V11_PRIMARY_BUTTON, minHeight: 30, padding: '4px 12px', fontSize: 12 },
+                  children: '核对无误，回填税务资料',
+                }) : null,
+              ],
+            }),
+          ],
+        }),
+        jsx('dl', { style: readoutGrid, children: previewRows }),
+      ],
+    }) : null,
     section('company', [
       readoutRow('企业全称', enterprise?.companyName),
       readoutRow('统一社会信用代码', enterprise?.taxId),
@@ -783,6 +932,7 @@ function OnboardingReadout({ sessionId, view, profile }) {
 function CompanyOnboardingReadout({ sessionId }) {
   const [view, setView] = useState<(OnboardingView & { handoffWarning?: string }) | null>(null)
   const [preview, setPreview] = useState(() => onboardingTaxPreviews.get(sessionId))
+  const [sandboxState, setSandboxState] = useState<TaxSandboxHostState | undefined>(() => onboardingTaxSandboxes.get(sessionId))
   const [message, setMessage] = useState('')
   const [continuing, setContinuing] = useState(false)
   useEffect(() => {
@@ -791,6 +941,7 @@ function CompanyOnboardingReadout({ sessionId }) {
     const sync = (source: string, { view: draft }: { view?: OnboardingView & { handoffWarning?: string } }) => {
       if (source !== sessionId) return
       setPreview(onboardingTaxPreviews.get(sessionId))
+      setSandboxState(onboardingTaxSandboxes.get(sessionId))
       if (!draft) return
       changed = true
       setView(previous =>
@@ -807,6 +958,8 @@ function CompanyOnboardingReadout({ sessionId }) {
     }
   }, [sessionId])
   const profile = !preview?.draftId || preview.draftId === view?.draftId ? preview?.profile : undefined
+  const activeSandbox = sandboxState && !view?.completed && (!sandboxState.draftId || !view?.draftId || sandboxState.draftId === view.draftId)
+    ? sandboxState : undefined
   const continueOnboarding = async () => {
     if (continuing) return
     setContinuing(true)
@@ -831,7 +984,44 @@ function CompanyOnboardingReadout({ sessionId }) {
       }),
     ] }),
     view?.handoffWarning ? jsx('p', { children: view.handoffWarning }) : null,
-    view ? jsx(OnboardingReadout, { sessionId, view, profile }) : null,
+    activeSandbox && ['opening', 'waiting', 'reading'].includes(activeSandbox.phase) ? jsx('div', {
+      role: 'status',
+      style: {
+        display: 'flex',
+        flexWrap: 'wrap',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 8,
+        padding: '10px 12px',
+        marginBottom: 12,
+        borderRadius: 12,
+        background: V11.ink,
+        color: '#F4F7F2',
+        border: `1px solid ${V11.green}`,
+      },
+      children: [
+        jsx('span', {
+          style: { fontSize: 12.5, fontWeight: 600 },
+          children: `● 张姐税务沙箱运行中：${activeSandbox.sandbox?.activity || '正在连接官方页面…'}`,
+        }),
+        jsx('button', {
+          type: 'button',
+          onClick: () => openTaxSandbox(sessionId),
+          style: {
+            border: `1px solid ${V11.green}`,
+            borderRadius: 8,
+            padding: '4px 10px',
+            fontSize: 12,
+            fontWeight: 700,
+            background: V11.green,
+            color: V11.ink,
+            cursor: 'pointer',
+          },
+          children: '切到「张姐税务沙箱」→',
+        }),
+      ],
+    }) : null,
+    view ? jsx(OnboardingReadout, { sessionId, view, profile, activeSandbox }) : null,
     view && !view.completed ? jsx('div', {
       style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'flex-end', gap: 10, paddingTop: 4 },
       children: [
@@ -851,6 +1041,204 @@ function CompanyOnboardingReadout({ sessionId }) {
 
 let useWorkbenchState: (sessionId: string, active: boolean) => WorkbenchClientState | null = () => null
 let ZhangjieWorkbenchPanel: (props: { sessionId: string; state: WorkbenchClientState }) => unknown = () => null
+
+function CompanyTaxSandboxTab({ sessionId }: { sessionId: string }) {
+  const [sandboxState, setSandboxState] = useState<TaxSandboxHostState | undefined>(() => onboardingTaxSandboxes.get(sessionId))
+
+  useEffect(() => {
+    const sync = (source: string) => {
+      if (source !== sessionId) return
+      setSandboxState(onboardingTaxSandboxes.get(sessionId))
+    }
+    return subscribeOnboarding(sync)
+  }, [sessionId])
+
+  const detachedFlowId = sandboxState?.phase === 'submitted' ? sandboxState.flowId : undefined
+  const detachedDraftId = sandboxState?.phase === 'submitted' ? sandboxState.draftId : undefined
+  const detachedLive = Boolean(
+    sandboxState
+    && sandboxState.phase === 'submitted'
+    && sandboxState.sandbox?.connected
+    && detachedFlowId
+    && detachedDraftId,
+  )
+
+  const mergeAndPublishDetached = useCallback((raw: Record<string, unknown> | undefined) => {
+    if (!raw || typeof raw !== 'object') return
+    const phase = typeof raw.phase === 'string' ? raw.phase : undefined
+    if (!phase || phase === 'idle') {
+      updateOnboardingTaxSandbox(sessionId, null)
+      return
+    }
+    const rawSb = raw.sandbox && typeof raw.sandbox === 'object'
+      ? raw.sandbox as NonNullable<TaxSandboxHostState['sandbox']>
+      : undefined
+    let sb = rawSb
+    const cached = onboardingTaxSandboxFrames.get(sessionId)
+    if (rawSb?.frameDataUrl) {
+      onboardingTaxSandboxFrames.set(sessionId, { seq: rawSb.frameSeq || 0, dataUrl: rawSb.frameDataUrl })
+    } else if (rawSb?.frameUnchanged && cached?.dataUrl) {
+      sb = { ...rawSb, frameDataUrl: cached.dataUrl }
+    }
+    const prev = onboardingTaxSandboxes.get(sessionId)
+    updateOnboardingTaxSandbox(sessionId, {
+      ...(prev ?? {}),
+      flowId: detachedFlowId ?? prev?.flowId,
+      draftId: detachedDraftId ?? prev?.draftId,
+      phase,
+      message: typeof raw.message === 'string' ? raw.message : prev?.message,
+      sandbox: sb ?? prev?.sandbox,
+    })
+  }, [sessionId, detachedFlowId, detachedDraftId])
+
+  useEffect(() => {
+    if (!detachedLive || !detachedFlowId || !detachedDraftId) return
+    let cancelled = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const tick = async () => {
+      if (cancelled) return
+      try {
+        const cached = onboardingTaxSandboxFrames.get(sessionId)
+        const extra = cached && cached.seq > 0 ? { lastFrameSeq: cached.seq } : {}
+        const raw = await taxRequest('status', detachedFlowId, sessionId, detachedDraftId, extra) as Record<string, unknown>
+        if (cancelled) return
+        mergeAndPublishDetached(raw)
+        if (!raw || raw.phase === 'idle' || !(raw.sandbox as { connected?: boolean } | undefined)?.connected) return
+      } catch {
+        // 保持静默重试，直到连接关闭或建档完成
+      }
+      if (!cancelled) timer = setTimeout(() => { void tick() }, 450)
+    }
+    timer = setTimeout(() => { void tick() }, 450)
+    return () => {
+      cancelled = true
+      if (timer) clearTimeout(timer)
+    }
+  }, [detachedLive, detachedFlowId, detachedDraftId, sessionId, mergeAndPublishDetached])
+
+  const sendDetached = useCallback(async (action: string, payload: Record<string, unknown> = {}) => {
+    if (!detachedFlowId || !detachedDraftId) return
+    try {
+      const raw = await taxRequest(action, detachedFlowId, sessionId, detachedDraftId, payload) as Record<string, unknown>
+      mergeAndPublishDetached(raw)
+    } catch {
+      if (action === 'cancel') updateOnboardingTaxSandbox(sessionId, null)
+    }
+  }, [detachedFlowId, detachedDraftId, sessionId, mergeAndPublishDetached])
+
+  const loadDetachedSnapshot = useCallback(async (tabKey: string) => {
+    if (!detachedFlowId || !detachedDraftId) return null
+    try {
+      const loaded = await taxRequest('snapshot', detachedFlowId, sessionId, detachedDraftId, { tabKey }) as {
+        tabKey?: string; title?: string; capturedAt?: string; dataUrl?: string
+      } | null
+      return loaded && typeof loaded.dataUrl === 'string' && loaded.tabKey && loaded.title && loaded.capturedAt
+        ? { tabKey: loaded.tabKey, title: loaded.title, capturedAt: loaded.capturedAt, dataUrl: loaded.dataUrl }
+        : null
+    } catch {
+      return null
+    }
+  }, [detachedFlowId, detachedDraftId, sessionId])
+
+  const panelState: TaxSandboxHostState | undefined = sandboxState
+    ? {
+      ...sandboxState,
+      onOpenForm: () => openOnboarding(sessionId),
+      ...(detachedFlowId && detachedDraftId ? {
+        onLoadSnapshot: loadDetachedSnapshot,
+      } : {}),
+      ...(detachedLive ? {
+        onInteract: (payload: Record<string, unknown>) => { void sendDetached('interact', payload) },
+        onTakeover: () => { void sendDetached('takeover') },
+        onHandback: () => { void sendDetached('handback') },
+        onChangeQuality: (quality: 'auto' | 'ultra' | 'balanced' | 'eco') => { void sendDetached('configure', { quality }) },
+        onCancel: () => { void sendDetached('cancel') },
+      } : {}),
+    }
+    : undefined
+
+  return jsx('div', {
+    style: {
+      height: '100%',
+      width: '100%',
+      minHeight: 0,
+      overflow: 'hidden',
+      background: '#111311',
+      color: '#F4F7F2',
+      display: 'flex',
+      flexDirection: 'column',
+    },
+    children: panelState
+      ? jsx(TaxSandboxPanel, { state: panelState })
+      : jsx('div', {
+        style: {
+          flex: 1,
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          justifyContent: 'center',
+          textAlign: 'center',
+          padding: '32px 24px',
+        },
+        children: [
+          jsx('div', {
+            style: { width: 10, height: 10, borderRadius: '50%', background: V11.green, marginBottom: 14, boxShadow: '0 0 12px rgba(154,227,109,0.7)' },
+          }),
+          jsx('h3', { style: { margin: '0 0 8px', fontSize: 15, fontWeight: 700, color: '#FFFFFF' }, children: '张姐税务只读沙箱待命中' }),
+          jsx('p', { style: { margin: '0 0 18px', maxWidth: 360, fontSize: 13, color: '#9BA498', lineHeight: 1.65 }, children: '在左侧对话选择「扫码建档」后，这里会全屏呈现官方电子税务局实时画面、AI 指针轨迹与实时字段同步状态。' }),
+          jsx('button', {
+            type: 'button',
+            className: 'ql-btn-primary',
+            onClick: () => openOnboarding(sessionId),
+            style: V11_PRIMARY_BUTTON,
+            children: '回到「企业建档」表单',
+          }),
+        ],
+      }),
+  })
+}
+
+function ZhangjieSandboxTab({ sessionId, useSessions }) {
+  const active = usePreset(sessionId, useSessions) === PRESET
+  if (!active || !sessionId) return null
+  return jsx(CompanyTaxSandboxTab, { sessionId }, 'sandbox:' + sessionId)
+}
+
+function ZhangjieSandboxTabTitle({ sessionId, useSessions }) {
+  const active = usePreset(sessionId, useSessions) === PRESET
+  const [meta, setMeta] = useState<{ phase?: string; connected?: boolean }>(() => {
+    const sb = onboardingTaxSandboxes.get(sessionId)
+    return { phase: sb?.phase, connected: sb?.sandbox?.connected }
+  })
+  useEffect(() => {
+    if (!sessionId) return undefined
+    const sync = (source: string) => {
+      if (source !== sessionId) return
+      const sb = onboardingTaxSandboxes.get(sessionId)
+      setMeta({ phase: sb?.phase, connected: sb?.sandbox?.connected })
+    }
+    return subscribeOnboarding(sync)
+  }, [sessionId])
+  if (!active) return jsx('span', { children: '张姐税务沙箱' })
+  const live = meta.phase === 'opening' || meta.phase === 'waiting' || meta.phase === 'reading'
+  const connected = live || Boolean(meta.connected)
+  return jsx('span', {
+    style: { display: 'inline-flex', alignItems: 'center', gap: 6 },
+    children: [
+      connected ? jsx('span', {
+        'aria-hidden': true,
+        style: { width: 7, height: 7, borderRadius: '50%', background: V11.green, display: 'inline-block' },
+      }) : null,
+      live
+        ? '张姐税务沙箱'
+        : connected
+          ? '张姐税务沙箱 · 保持连接'
+          : meta.phase === 'ready' || meta.phase === 'submitted'
+            ? '张姐税务沙箱 · 已完成'
+            : '张姐税务沙箱',
+    ],
+  })
+}
 
 function ZhangjieOnboardingTab({ sessionId, useSessions }) {
   const active = usePreset(sessionId, useSessions) === PRESET
@@ -1108,23 +1496,37 @@ export function apply(ctx: ClientContext) {
       ZhangjieTheme,
     ),
   )
+  ctx.inject(['layout'], scope => {
+    layoutHost = scope.layout
+    scope.effect(() => () => { layoutHost = undefined; sandboxWidenedSessions.clear() }, 'dsh-qianlai: layout host')
+  })
   ctx.inject(['sidebarRight', 'sidebarRightTabs'], scope => {
     sidebarRight = scope.sidebarRight
-    scope.effect(() => () => { sidebarRight = undefined; onboardingTaxPreviews.clear() }, 'dsh-qianlai: onboarding sidebar')
+    scope.effect(() => () => { sidebarRight = undefined; onboardingTaxPreviews.clear(); onboardingTaxSandboxes.clear() }, 'dsh-qianlai: onboarding sidebar')
     scope.effect(() => scope.sidebarRightTabs?.register({
       id: ONBOARDING_TAB, kind: ONBOARDING_TAB, title: () => '企业建档', keepMounted: true,
     }), 'dsh-qianlai: onboarding tab type')
+    scope.effect(() => scope.sidebarRightTabs?.register({
+      id: SANDBOX_TAB, kind: SANDBOX_TAB, title: () => '张姐税务沙箱', keepMounted: true,
+    }), 'dsh-qianlai: tax sandbox tab type')
     scope.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () =>
       ctx.slots.register({ name: 'sidebar.right.pane.tab', key: ONBOARDING_TAB }, ZhangjieOnboardingTab),
     ), 'dsh-qianlai: onboarding tab body')
+    scope.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () =>
+      ctx.slots.register({ name: 'sidebar.right.pane.tab', key: SANDBOX_TAB }, ZhangjieSandboxTab),
+    ), 'dsh-qianlai: tax sandbox tab body')
     scope.effect(() => ctx.slots.inject('sidebar.right.pane.tab.title', () =>
       ctx.slots.register({ name: 'sidebar.right.pane.tab.title', key: ONBOARDING_TAB }, ZhangjieTabTitle),
     ), 'dsh-qianlai: onboarding tab title')
+    scope.effect(() => ctx.slots.inject('sidebar.right.pane.tab.title', () =>
+      ctx.slots.register({ name: 'sidebar.right.pane.tab.title', key: SANDBOX_TAB }, ZhangjieSandboxTabTitle),
+    ), 'dsh-qianlai: tax sandbox tab title')
   })
   const onboardingClient = {
     jsx, useEffect, useRef, useState, usePreset, useCurrentOnboardingReply, OnboardingDateInput, QianlaiSelect,
-    openOnboarding, refreshOnboarding, onboardingRequest,
-    sendOnboardingReply, pickOnboardingAttachment, subscribeOnboarding, previewOnboardingTax, readOnboardingFile, taxRequest,
+    openOnboarding, openTaxSandbox, refreshOnboarding, onboardingRequest,
+    sendOnboardingReply, pickOnboardingAttachment, subscribeOnboarding, previewOnboardingTax, updateOnboardingTaxSandbox,
+    readOnboardingFile, taxRequest,
     taxRegionCities: TAX_REGION_CITIES, taxScanCities: TAX_SCAN_CITIES,
   }
   window.__QIANLAI_TEST_HOOK__?.onOnboardingClient?.(onboardingClient)

@@ -1,7 +1,7 @@
 import type { Page } from 'playwright-core'
 import { describe, expect, it, vi } from 'vitest'
 
-import { parseTaxProfile, readTaxProfile, waitForTaxPortalLogin, type TaxPageData } from '../src/tax-portal.js'
+import { parseTaxProfile, readTaxProfile, validateAiTaxProfile, waitForTaxPortalLogin, type TaxPageData } from '../src/tax-portal.js'
 import { taxPortalFor } from '../src/tax-portals.js'
 
 const beijing = taxPortalFor('北京市', '北京市')!
@@ -87,6 +87,37 @@ describe('北京电子税务局', () => {
     }
   })
 
+  it('新版 /loginb/ 登录后未直接显示退出登录按钮时，凭企业业务首页菜单也能识别登录成功', async () => {
+    let loggedIn = false
+    const browserContext = { pages: () => [portal] }
+    const frame = {
+      evaluate: vi.fn(async () => undefined),
+      url: () => loggedIn ? beijing.homeOrigin + '/loginb/' : beijing.homeOrigin + '/',
+      getByText: (text: RegExp) => ({
+        filter: () => ({
+          count: async () => (loggedIn ? ['首页', '我要办税', '我要查询', '我的待办', '我的提醒'] : ['首页', '我要查询', '登录'])
+            .filter(value => text.test(value)).length,
+        }),
+      }),
+    }
+    const portal = {
+      url: () => frame.url(),
+      frames: () => [frame],
+      isClosed: () => false,
+      context: () => browserContext,
+    } as unknown as Page
+    const stop = new AbortController()
+    const result = waitForTaxPortalLogin(beijing, portal, stop.signal)
+    try {
+      await vi.waitFor(() => expect(frame.evaluate).toHaveBeenCalledTimes(1))
+      loggedIn = true
+      await expect(result).resolves.toBe(portal)
+    } finally {
+      stop.abort()
+      await result.catch(() => {})
+    }
+  })
+
   it('菜单依次加载或查询另开标签页时仍只打开已知的只读查询', async () => {
     const selections: string[] = []
     const route = ['我要查询', '一户式查询', '纳税人信息查询']
@@ -108,10 +139,52 @@ describe('北京电子税务局', () => {
     expect(selections).toEqual(route)
   })
 
-  it('接受北京经开区税务机关的名称', () => {
+  it('接受北京经开区和真实新版电税的北京区局名称，兼容括号税号与开业（设立）日期', () => {
     const authority = '国家税务总局北京经济技术开发区税务局'
     const facts = basic.facts.map(([key, value]) => [key!, key === '主管税务机关' ? authority : value!])
     expect(parseTaxProfile(beijing, { ...basic, facts }, recognition, company, now)).toMatchObject({ authority })
+
+    const realBeijingBasic: TaxPageData = {
+      url: 'https://etax.beijing.chinatax.gov.cn:8443/szdz/query',
+      headings: ['纳税人基本信息'],
+      facts: [
+        ['纳税人名称', company.companyName],
+        ['统一社会信用代码(纳税人识别号)', company.taxId],
+        ['纳税人状态', '正常'],
+        ['税务登记日期', '2015-03-06'],
+        ['开业（设立）日期', '2015-02-28'],
+        ['适用会计制度', '企业会计准则'],
+        ['存款账户', '620000000001234'],
+        ['主管税务机关', '北京朝阳税务局'],
+        ['主管税务机关科所分局', '北京朝阳税务局酒仙桥税务所'],
+      ],
+      tables: [],
+    }
+    expect(parseTaxProfile(beijing, realBeijingBasic, recognition, { companyName: '', taxId: '' }, now)).toMatchObject({
+      ...company,
+      authority: '北京朝阳税务局',
+      establishedOn: '2015-02-28',
+      registrationDate: '2015-03-06',
+      taxpayerStatus: '正常',
+      accountingSystem: '企业会计准则',
+      bankAccounts: [{ number: '620000000001234' }],
+    })
+
+    expect(validateAiTaxProfile(beijing, {
+      companyName: company.companyName,
+      taxId: company.taxId,
+      authority: '北京朝阳税务局',
+      establishedOn: '2015-02-28',
+      accountingSystem: '企业会计准则',
+      depositAccount: '620000000001234',
+      obligations: [{ taxItem: '增值税', filingCycle: '按季' }],
+    }, 'https://etax.beijing.chinatax.gov.cn:8443/szdz/query', { companyName: '', taxId: '' }, now)).toMatchObject({
+      ...company,
+      authority: '北京朝阳税务局',
+      establishedOn: '2015-02-28',
+      bankAccounts: [{ number: '620000000001234' }],
+      obligations: [{ taxItem: '增值税', filingCycle: '按季' }],
+    })
   })
 
   it('拒绝北京查询中出现的其他辖区主管机关', () => {

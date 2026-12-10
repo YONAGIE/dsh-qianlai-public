@@ -527,4 +527,34 @@ describe('已完成的企业档案', () => {
     expect(wizard.guide('owner-chat', 'read-profile', ['companyName'])).toMatchObject({ accepted: false, code: 'PROFILE_UNAVAILABLE' })
     expect(store.companyOnboarding()).toBeUndefined()
   })
+
+  it('扫码回填时将「企业会计准则」规范映射到建档选项，并自动预填存款账户', () => {
+    const { wizard } = setup()
+    const entered = accepted(wizard.save(1, 0, { province: '北京市', city: '北京市' }, false))
+    const applied = accepted(wizard.applyTaxProfile(entered.draftId, '北京市', '北京市', {
+      companyName: '合成北京服务有限公司',
+      taxId: '91110000MA00000099',
+      authority: '北京朝阳税务局',
+      establishedOn: '2020-05-10',
+      taxpayerStatus: '正常',
+      accountingSystem: '企业会计准则',
+      taxpayerQualification: '一般纳税人',
+      incomeMethod: '查账征收',
+      bankAccounts: [{ number: '620000000001234' }],
+      obligations: [{ taxItem: '增值税', filingCycle: '按月' }],
+      obligationCoverage: 'visible_page',
+      observedAt: now().toISOString(),
+      sourceUrl: 'https://etax.beijing.chinatax.gov.cn:8443/szzh/zhcx/nsrxxcx',
+    }))
+    expect(applied.enterprise).toMatchObject({
+      companyName: '合成北京服务有限公司',
+      taxId: '91110000MA00000099',
+      taxAuthority: '北京朝阳税务局',
+      taxpayerIdentity: 'general',
+      incomeMethod: '查账征收',
+      accountingSystem: '企业会计准则（一般企业）',
+      bankStatus: 'provided',
+      accounts: [expect.objectContaining({ holder: '合成北京服务有限公司', maskedNumber: '尾号 1234' })],
+    })
+  })
 })
