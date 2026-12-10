@@ -11,11 +11,22 @@ const TAX_TABS = ['税费种认定信息', '税（费）种认定信息', '税(�
 const TAX_TAB_PATTERN = /^税[（(]?费[)）]?种认定(?:信息)?$/
 const QUAL_TAB_PATTERN = /^资格信息(?:查询)?$/
 const INCOME_TAB_PATTERN = /^核定征收(?:信息)?$/
+const BANK_REPORT_PATH = '/xxbg/view/ztxxbg/ckzhzhbg'
+const BANK_REPORT_LABEL = '存款账户账号报告'
+// 严格只读红线（对齐 Harness 规范）：任何写/新增/变更/删除/注销/保存/提交/签约类控件一律硬拦截，AI 绝不触碰
+const FORBIDDEN_WRITE_LABEL_PATTERN = /(?:新增|添加|新建|增加|修改|变更|编辑|删除|移除|注销|撤销|作废|保存|暂存|提交|确认提交|签协议|签订|签署|申报|缴款|扣款|退税申请)/
 const PORTAL_HOME_TIMEOUT = 30_000
 const PORTAL_LOGIN_BTN_TIMEOUT = 40_000
 const PORTAL_QR_READY_TIMEOUT = 45_000
 const PORTAL_QUERY_TIMEOUT = 60_000
 const PORTAL_TAX_TAB_TIMEOUT = 18_000
+const PORTAL_BANK_REPORT_TIMEOUT = 22_000
+
+export function isSafeReadOnlyLabel(text: string | undefined): boolean {
+  if (!text) return false
+  const cleaned = text.normalize('NFKC').replace(/\s+/g, '')
+  return Boolean(cleaned) && !FORBIDDEN_WRITE_LABEL_PATTERN.test(cleaned)
+}
 const LABELS = {
   companyName: ['纳税人名称', '企业名称', '单位名称'],
   taxId: ['统一社会信用代码', '纳税人识别号', '统一社会信用代码/纳税人识别号', '统一社会信用代码(纳税人识别号)', '统一社会信用代码（纳税人识别号）'],
@@ -71,6 +82,7 @@ export interface TaxBankAccount {
   readonly number: string
   readonly bank?: string
   readonly holder?: string
+  readonly currency?: string
   readonly openedOn?: string
 }
 
@@ -128,7 +140,7 @@ export interface TaxPortalObservation {
   readonly tableHeaders: readonly string[]
 }
 
-export type TaxTabKey = 'basic' | 'tax' | 'qualification' | 'income'
+export type TaxTabKey = 'basic' | 'tax' | 'qualification' | 'income' | 'bank'
 
 export interface TaxTabSnapshot {
   readonly tabKey: TaxTabKey
@@ -207,6 +219,314 @@ async function cursorForLocator(
 async function dwellForCursor(cursor: TaxSandboxCursor | undefined, signal: AbortSignal, ms = 320): Promise<void> {
   if (!cursor) return
   await pause(ms, undefined, { signal }).catch(() => {})
+}
+
+function normalizeCurrencyCode(raw: string | undefined): string | undefined {
+  if (!raw) return undefined
+  const s = raw.normalize('NFKC').replace(/\s+/g, '').toUpperCase()
+  if (/^(?:人民币|RMB|CNY|CNY人民币|人民币元)$/.test(s)) return 'CNY'
+  if (/^(?:美元|USD)$/.test(s)) return 'USD'
+  if (/^(?:港元|港币|HKD)$/.test(s)) return 'HKD'
+  if (/^(?:欧元|EUR)$/.test(s)) return 'EUR'
+  if (/^(?:日元|JPY)$/.test(s)) return 'JPY'
+  if (/^(?:英镑|GBP)$/.test(s)) return 'GBP'
+  if (/^(?:新加坡元|SGD)$/.test(s)) return 'SGD'
+  if (/^(?:澳元|AUD)$/.test(s)) return 'AUD'
+  if (/^(?:加元|加拿大元|CAD)$/.test(s)) return 'CAD'
+  return /^[A-Z]{3}$/.test(s) ? s : undefined
+}
+
+function normalizeCalendarDate(raw: string | undefined): string | undefined {
+  if (!raw) return undefined
+  const m = raw.normalize('NFKC').replace(/\s+/g, '').match(/(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})日?/)
+  if (!m) return undefined
+  const formatted = `${m[1]}-${m[2]!.padStart(2, '0')}-${m[3]!.padStart(2, '0')}`
+  return isCalendarDate(formatted) ? formatted : undefined
+}
+
+function cleanBankHeadName(raw: string | undefined): string | undefined {
+  if (!raw) return undefined
+  const val = raw.normalize('NFKC').replace(/\s+/g, '').trim()
+  if (!val || val.length < 4 || val.length > 24) return undefined
+  if (!/^[\u4e00-\u9fa5]{2,18}(?:银行|信用社|农商行|村镇银行)$/.test(val)) return undefined
+  if (/^(?:国有商业银行|股份制商业银行|城市商业银行|农村商业银行|政策性银行|外资银行|其他银行|商业银行|人民银行|开户银行|存款银行|付款银行|收款银行|境外收款银行|主办银行|基本户银行|合作银行|银行类别|银行名称|银行账号|银行账户)$/.test(val)) {
+    return undefined
+  }
+  if (/(?:新增|添加|修改|变更|删除|注销|查询|提示|账户|账号|报告)/.test(val)) return undefined
+  return val
+}
+
+function cleanBankBranchName(raw: string | undefined): string | undefined {
+  if (!raw) return undefined
+  let val = raw.normalize('NFKC').replace(/\s+/g, ' ').trim()
+  // 清理同格/同行可能拼接的标签前缀与操作按钮后缀
+  val = val
+    .replace(/^(?:基本存款账户|一般存款账户|专用存款账户|临时存款账户|首选账户|默认账户|主账户|开户日期|开户银行(?:名称)?|开户行(?:名称)?|银行营业网点(?:名称)?)\s*[:：]?\s*/g, '')
+    .replace(/\s*(?:变更|注销|删除|编辑|修改|详情|查看)+$/g, '')
+    .trim()
+  if (!val || val.length < 4 || val.length > 120) return undefined
+  // 遵循 Harness 只读事实红线：不把泛泛的银行大类/行别当作具体开户行网点名称
+  if (/^(?:国有商业银行|股份制商业银行|城市商业银行|农村商业银行|政策性银行|外资银行|其他银行|商业银行|人民银行|银行类别|暂无|无|[-—]+)$/.test(val)) {
+    return undefined
+  }
+  if (/(?:新增|添加|境外收款银行账户)/.test(val)) return undefined
+  return val
+}
+
+function composeBankName(bankHead: string | undefined, branch: string | undefined): string | undefined {
+  const head = cleanBankHeadName(bankHead)
+  const sub = cleanBankBranchName(branch)
+  if (head && sub) {
+    if (sub.includes(head) || /银行|信用社|农商行/.test(sub)) return sub
+    return `${head}${sub}`
+  }
+  return sub ?? head
+}
+
+function extractMaskedOrFullTail(raw: string | undefined): { digits?: string; tail?: string } {
+  if (!raw) return {}
+  const compact = raw.normalize('NFKC').replace(/\s+/g, '')
+  const pureDigits = compact.replace(/[^0-9]/g, '')
+  if (/^\d{6,34}$/.test(pureDigits) && !/[*＊•·]/.test(compact)) {
+    return { digits: pureDigits, tail: pureDigits.slice(-4) }
+  }
+  // 兼容金税四期按 4 位分组的脱敏账号，例如 "**** **** ***1 234"、"**** **** **** ***1 234"、"****1234"、"6222 **** **** 1234"
+  const masked = compact.match(/[*＊•·]{2,}(\d{3,6})$/)
+    ?? compact.match(/[*＊•·]{2,}(\d{4})(?:[^\d]|$)/)
+    ?? compact.match(/尾号[:：]?(\d{4})(?:[^\d]|$)/)
+  if (masked?.[1]) {
+    const d = masked[1]
+    return { tail: d.length >= 4 ? d.slice(-4) : d }
+  }
+  return {}
+}
+
+/**
+ * 纯只读解析「存款账户账号报告」页面（/xxbg/view/ztxxbg/ckzhzhbg）的表格或卡片数据，
+ * 并按账号/尾号把明确展示的开户行、开户日期、币种和户名合并到已有存款账户上；
+ * 页面未明示的字段绝不臆断补齐。
+ */
+export function parseBankAccountsFromReport(
+  report: {
+    readonly facts?: readonly string[][]
+    readonly tables?: readonly string[][][]
+    readonly cards?: readonly string[]
+    readonly bodyText?: string
+  },
+  existing: readonly TaxBankAccount[],
+  fallbackHolder?: string,
+): TaxBankAccount[] {
+  interface ReportBankHint {
+    digits?: string
+    tail?: string
+    bank?: string
+    holder?: string
+    currency?: string
+    openedOn?: string
+  }
+  const hints: ReportBankHint[] = []
+
+  // 1. 优先解析标准表格行（表头明确标注账号、开户银行/营业网点、开户日期、币种、账户名称）
+  for (const table of report.tables ?? []) {
+    if (table.length < 2) continue
+    const headers = table[0] ?? []
+    const findCol = (pattern: RegExp) => headers.findIndex(h => pattern.test(normal(h)))
+    const numCol = findCol(/^(?:银行账号|存款账号|账号)$/)
+    const headCol = findCol(/^(?:开户银行|银行名称|所属银行|开户金融机构)$/)
+    const bankCol = findCol(/^(?:银行营业网点(?:名称)?|开户银行(?:名称)?|开户行(?:名称)?|开户金融机构(?:名称)?|营业网点(?:名称)?)$/)
+    const holderCol = findCol(/^(?:账户名称|银行账户名称|户名|存款账户名称)$/)
+    const dateCol = findCol(/^(?:开户日期|开立日期)$/)
+    const currCol = findCol(/^(?:币种|账户币种)$/)
+    if (numCol < 0 && bankCol < 0) continue
+    for (const row of table.slice(1)) {
+      const idInfo = extractMaskedOrFullTail(numCol >= 0 ? row[numCol] : undefined)
+      const headVal = headCol >= 0 && headCol !== bankCol ? row[headCol] : undefined
+      const branchVal = bankCol >= 0 ? row[bankCol] : undefined
+      const bank = composeBankName(headVal, branchVal)
+      const holder = holderCol >= 0 ? visibleValue(row[holderCol]) : undefined
+      const openedOn = normalizeCalendarDate(dateCol >= 0 ? row[dateCol] : undefined)
+      const currency = normalizeCurrencyCode(currCol >= 0 ? row[currCol] : undefined)
+      if (!idInfo.digits && !idInfo.tail && !bank) continue
+      hints.push({ ...idInfo, ...(bank ? { bank } : {}), ...(holder ? { holder } : {}), ...(currency ? { currency } : {}), ...(openedOn ? { openedOn } : {}) })
+    }
+  }
+
+  // 2. 解析卡片/键值视图（如全国统一金税四期存款账户报告键值对）
+  if (!hints.length && report.facts?.length) {
+    let cur: ReportBankHint = {}
+    let curHead: string | undefined
+    const flush = () => {
+      const bank = composeBankName(curHead, cur.bank)
+      if (bank) cur.bank = bank
+      if (cur.digits || cur.tail || cur.bank) hints.push(cur)
+      cur = {}
+      curHead = undefined
+    }
+    for (const [label, value] of report.facts) {
+      if (!label || !value) continue
+      const key = normal(label)
+      if (/^(?:银行账号|存款账号|账号)$/.test(key)) {
+        if (cur.digits || cur.tail) flush()
+        Object.assign(cur, extractMaskedOrFullTail(value))
+      } else if (/^(?:开户银行|银行名称|所属银行)$/.test(key)) {
+        const h = cleanBankHeadName(value)
+        if (h) curHead = h
+        else {
+          const b = cleanBankBranchName(value)
+          if (b) cur.bank = b
+        }
+      } else if (/^(?:银行营业网点(?:名称)?|开户银行(?:名称)?|开户行(?:名称)?|营业网点(?:名称)?)$/.test(key)) {
+        const b = cleanBankBranchName(value)
+        if (b) cur.bank = b
+      } else if (/^(?:账户名称|户名|存款账户名称)$/.test(key)) {
+        const h = visibleValue(value)
+        if (h) cur.holder = h
+      } else if (/^(?:开户日期|开立日期)$/.test(key)) {
+        const d = normalizeCalendarDate(value)
+        if (d) cur.openedOn = d
+      } else if (/^(?:币种|账户币种)$/.test(key)) {
+        const c = normalizeCurrencyCode(value)
+        if (c) cur.currency = c
+      }
+    }
+    flush()
+  }
+
+  const parseCardText = (cardText: string): ReportBankHint | undefined => {
+    const lines = cardText.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
+    if (!lines.length) return undefined
+    let idInfo: { digits?: string; tail?: string } = {}
+    for (const line of lines) {
+      if (/(?:[*＊•·]\s*){3,}/.test(line)) {
+        const parsed = extractMaskedOrFullTail(line)
+        if (parsed.tail || parsed.digits) {
+          idInfo = parsed
+          break
+        }
+      }
+      const fullMatch = line.match(/(?:银行账号|存款账号|账号)\s*[:：]?\s*(\d{6,34})\b/)
+      if (fullMatch?.[1]) {
+        idInfo = { digits: fullMatch[1], tail: fullMatch[1].slice(-4) }
+        break
+      }
+    }
+    if (!idInfo.tail && !idInfo.digits) return undefined
+
+    let bankHead: string | undefined
+    let branch: string | undefined
+    for (const line of lines) {
+      if (/(?:新增账户|新增境外|温馨提示|变更\s*注销|^变更$|^注销$)/.test(line)) continue
+      const labeledBank = line.match(/(?:银行营业网点(?:名称)?|开户银行(?:名称)?|开户行(?:名称)?)\s*[:：]?\s*(.{4,80})$/)
+      if (labeledBank?.[1]) {
+        const candidate = cleanBankBranchName(labeledBank[1])
+        if (candidate) { branch = candidate; continue }
+      }
+      const branchMatch = line.match(/([\u4e00-\u9fa5A-Za-z0-9()（）]{2,50}(?:支行|分行|营业部|分理处|储蓄所))/)
+      if (branchMatch?.[1]) {
+        const candidate = cleanBankBranchName(branchMatch[1])
+        if (candidate && (!branch || candidate.length > branch.length)) branch = candidate
+      }
+      if (!bankHead) {
+        const exactHead = cleanBankHeadName(line)
+        if (exactHead) {
+          bankHead = exactHead
+        } else {
+          const inlineHead = line.match(/([\u4e00-\u9fa5]{2,14}(?:银行|信用社|农商行|村镇银行))/)
+          const candidateHead = cleanBankHeadName(inlineHead?.[1])
+          if (candidateHead) bankHead = candidateHead
+        }
+      }
+    }
+
+    const joined = lines.join('\n')
+    const dateMatch = joined.match(/开户日期\s*[:：]?\s*(\d{4}[-/.年]\d{1,2}[-/.月]\d{1,2}日?)/)
+    const holderMatch = joined.match(/(?:账户名称|户名)\s*[:：]?\s*([^\n\r]{2,80})/)
+    const currMatch = joined.match(/币种\s*[:：]?\s*([^\n\r]{2,16})/)
+    const bank = composeBankName(bankHead, branch)
+    const openedOn = normalizeCalendarDate(dateMatch?.[1])
+    const holder = visibleValue(holderMatch?.[1])
+    const currency = normalizeCurrencyCode(currMatch?.[1])
+    return {
+      ...idInfo,
+      ...(bank ? { bank } : {}),
+      ...(holder ? { holder } : {}),
+      ...(currency ? { currency } : {}),
+      ...(openedOn ? { openedOn } : {}),
+    }
+  }
+
+  // 3. 解析 DOM 独立卡片块（如全国统一金税四期存款账户报告卡片：示例银行 + **** **** ***1 234 + 开户日期 + 北京示例支行）
+  if (!hints.length && report.cards?.length) {
+    for (const card of report.cards) {
+      const hint = parseCardText(card)
+      if (hint) hints.push(hint)
+    }
+  }
+
+  // 4. 兜底按行窗口解析正文卡片（兼容单换行与双换行，自动按脱敏账号行切分多张卡）
+  if (!hints.length && report.bodyText) {
+    const rawLines = report.bodyText.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
+    const anchorIndexes: number[] = []
+    for (let i = 0; i < rawLines.length; i++) {
+      const line = rawLines[i]!
+      if (/(?:[*＊•·]\s*){3,}[\d\s]{3,8}/.test(line) || /(?:银行账号|存款账号|账号)\s*[:：]?\s*\d{6,34}\b/.test(line)) {
+        anchorIndexes.push(i)
+      }
+    }
+    for (let idx = 0; idx < anchorIndexes.length; idx++) {
+      const anchor = anchorIndexes[idx]!
+      const prevAnchor = idx > 0 ? anchorIndexes[idx - 1]! : -1
+      const nextAnchor = idx + 1 < anchorIndexes.length ? anchorIndexes[idx + 1]! : rawLines.length
+      const start = Math.max(prevAnchor + 1, anchor - 4)
+      let end = Math.min(nextAnchor, anchor + 7)
+      for (let j = anchor + 1; j < end; j++) {
+        if (/^(?:\+?\s*新增账户|\+?\s*新增境外收款银行账户)$/.test(rawLines[j]!)) {
+          end = j
+          break
+        }
+      }
+      const hint = parseCardText(rawLines.slice(start, end).join('\n'))
+      if (hint) hints.push(hint)
+    }
+  }
+
+  if (!hints.length) return [...existing]
+
+  const merged: TaxBankAccount[] = existing.map(acct => {
+    const acctTail = acct.number.slice(-4)
+    const matched = hints.find(h =>
+      (h.digits && h.digits === acct.number)
+      || (h.tail && (h.tail === acctTail || (h.tail.length === 3 && acctTail.endsWith(h.tail) && existing.length === 1))),
+    )
+      ?? (existing.length === 1 && hints.length === 1 && !hints[0]!.digits && !hints[0]!.tail ? hints[0] : undefined)
+    if (!matched) return acct
+    const bank = acct.bank ?? matched.bank
+    const holder = acct.holder ?? matched.holder
+    const currency = acct.currency ?? matched.currency
+    const openedOn = acct.openedOn ?? matched.openedOn
+    return {
+      number: acct.number,
+      ...(bank ? { bank } : {}),
+      ...(holder ? { holder } : {}),
+      ...(currency ? { currency } : {}),
+      ...(openedOn ? { openedOn } : {}),
+    }
+  })
+
+  const seenNums = new Set(merged.map(a => a.number))
+  for (const h of hints) {
+    if (!h.digits || seenNums.has(h.digits) || merged.length >= 20) continue
+    seenNums.add(h.digits)
+    const holder = h.holder ?? fallbackHolder
+    merged.push({
+      number: h.digits,
+      ...(h.bank ? { bank: h.bank } : {}),
+      ...(holder ? { holder } : {}),
+      ...(h.currency ? { currency: h.currency } : {}),
+      ...(h.openedOn ? { openedOn: h.openedOn } : {}),
+    })
+  }
+  return merged
 }
 
 function parseBankAccountsFromBasic(basic: TaxPageData, holder: string): TaxBankAccount[] {
@@ -529,7 +849,10 @@ async function capture(site: TaxPortal, frame: Frame, signal?: AbortSignal): Pro
     const seenPairs = new Set<string>()
     const observedLabelSet = new Set<string>()
     const isLikelySensitiveOrNoise = (textVal: string) =>
-      /[0-9A-Z]{15,20}/.test(textVal) || /^[\d\s./-]{4,}$/.test(textVal) || /^(?:京|浙|沪|粤|苏)?ICP备|网站标识码|^[A-Za-z]$/.test(textVal)
+      /[0-9A-Z]{15,20}/.test(textVal)
+      || /^[\d\s./-]{4,}$/.test(textVal)
+      || /^(?:京|浙|沪|粤|苏)?ICP备|网站标识码|^[A-Za-z]$/.test(textVal)
+      || /(?:有限公司|股份有限公司|合伙企业|工作室|事务所)$/.test(textVal)
     const add = (label: string, value: string) => {
       const cleanLabel = label.replace(/\s+/g, ' ').replace(/[:：]\s*$/, '').trim()
       const cleanVal = value.replace(/\s+/g, ' ').trim()
@@ -656,9 +979,16 @@ export async function waitForTaxPortalLogin(site: TaxPortal, login: Page, signal
   return ready
 }
 
+async function verifyLocatorReadOnly(target: unknown): Promise<boolean> {
+  const loc = target as { innerText?: () => Promise<string> }
+  if (typeof loc.innerText !== 'function') return true
+  const actual = await loc.innerText().catch(() => '')
+  return !actual.trim() || isSafeReadOnlyLabel(actual)
+}
+
 async function clickQueryLabel(site: TaxPortal, page: Page, label: string, signal: AbortSignal) {
   signal.throwIfAborted()
-  if (!officialUrl(site, page.url(), false)) return false
+  if (!isSafeReadOnlyLabel(label) || !officialUrl(site, page.url(), false)) return false
   for (const frame of page.frames()) {
     if (!officialUrl(site, frame.url(), false)) continue
     const locator = frame.getByText(label, { exact: true }).filter({ visible: true })
@@ -666,6 +996,7 @@ async function clickQueryLabel(site: TaxPortal, page: Page, label: string, signa
     if (count < 1 || !officialUrl(site, frame.url(), false)) continue
     if (count > 1 && typeof locator.first !== 'function') continue
     const target = count === 1 ? locator : locator.first()
+    if (!await verifyLocatorReadOnly(target)) continue
     const inBreadcrumb = typeof target.evaluate === 'function'
       ? await target.evaluate(el => Boolean((el as Element).closest?.('.el-breadcrumb,.ant-breadcrumb,.t-breadcrumb'))).catch(() => false)
       : false
@@ -764,7 +1095,7 @@ async function clickVisibleTabByPattern(
   const count = await tab.count().catch(() => 0)
   if (count < 1) return false
   const target = count === 1 ? tab : (typeof tab.first === 'function' ? tab.first() : undefined)
-  if (!target) return false
+  if (!target || !await verifyLocatorReadOnly(target)) return false
   const cursor = await cursorForLocator(target, cursorLabel, 'click')
   emitActivity(signal, {
     detail: activityText,
@@ -946,8 +1277,8 @@ export async function readTaxProfile(site: TaxPortal, page: Page, expected: TaxS
     capturedFields: capturedFieldsFromProfile(profile),
   })
 
-  // 自动补充检查第 3 页签「资格信息查询」（获取一般纳税人 / 小规模纳税人身份），顺手保存保底截图
-  if (await isRealDomFrame(frame)) {
+  // 按需检查第 3 页签「资格信息查询」（第 1 页已读出纳税人身份则跳过，避免无用点击）
+  if (!profile.taxpayerQualification && await isRealDomFrame(frame)) {
     const openedQual = await clickVisibleTabByPattern(
       site, frame, QUAL_TAB_PATTERN, '查看「资格信息查询」', '正在查看「资格信息查询」核对纳税人身份…', signal,
     )
@@ -957,37 +1288,32 @@ export async function readTaxProfile(site: TaxPortal, page: Page, expected: TaxS
         qualText = await readFrameBodyText(frame)
       }
       await snapTabScreenshot(site, portal, 'qualification', '资格信息查询', qualText, signal)
-      if (!profile.taxpayerQualification) {
-        if (/增值税一般纳税人/.test(qualText) && !/共\s*0\s*项数据|暂无数据/.test(qualText)) {
-          profile.taxpayerQualification = '一般纳税人'
-        } else if (/小规模纳税人/.test(qualText)) {
-          profile.taxpayerQualification = '小规模纳税人'
-        } else if (/共\s*0\s*项数据|暂无数据/.test(qualText)) {
-          const hasQuarterlyVat = profile.obligations.some(o => /增值税/.test(o.taxItem) && /季/.test(o.filingCycle ?? ''))
-          if (hasQuarterlyVat) profile.taxpayerQualification = '小规模纳税人'
-        }
+      if (/增值税一般纳税人/.test(qualText) && !/共\s*0\s*项数据|暂无数据/.test(qualText)) {
+        profile.taxpayerQualification = '一般纳税人'
+      } else if (/小规模纳税人/.test(qualText)) {
+        profile.taxpayerQualification = '小规模纳税人'
+      } else if (/共\s*0\s*项数据|暂无数据/.test(qualText)) {
+        const hasQuarterlyVat = profile.obligations.some(o => /增值税/.test(o.taxItem) && /季/.test(o.filingCycle ?? ''))
+        if (hasQuarterlyVat) profile.taxpayerQualification = '小规模纳税人'
       }
     }
   }
 
-  // 自动补充检查第 4 页签「核定征收信息」（获取查账征收 / 核定征收），顺手保存保底截图
+  // 按需检查第 4 页签「核定征收信息」（已读出所得税征收方式则跳过）
   if (!profile.incomeMethod) {
     const fromOb = profile.obligations.find(o => /企业所得税/.test(o.taxItem) && /(?:查账|核定)/.test(`${o.taxItem}${o.taxCategory ?? ''}`))
     if (fromOb) {
       profile.incomeMethod = /核定/.test(`${fromOb.taxItem}${fromOb.taxCategory ?? ''}`) ? '核定征收' : '查账征收'
-    }
-  }
-  if (await isRealDomFrame(frame)) {
-    const openedIncome = await clickVisibleTabByPattern(
-      site, frame, INCOME_TAB_PATTERN, '查看「核定征收信息」', '正在查看「核定征收信息」核对所得税征收方式…', signal,
-    )
-    if (openedIncome) {
-      let incText = await readFrameBodyText(frame)
-      if (/共\s*0\s*项数据|暂无数据/.test(incText) && await clickSearchButtonIfEmpty(site, frame, signal)) {
-        incText = await readFrameBodyText(frame)
-      }
-      await snapTabScreenshot(site, portal, 'income', '核定征收信息', incText, signal)
-      if (!profile.incomeMethod) {
+    } else if (await isRealDomFrame(frame)) {
+      const openedIncome = await clickVisibleTabByPattern(
+        site, frame, INCOME_TAB_PATTERN, '查看「核定征收信息」', '正在查看「核定征收信息」核对所得税征收方式…', signal,
+      )
+      if (openedIncome) {
+        let incText = await readFrameBodyText(frame)
+        if (/共\s*0\s*项数据|暂无数据/.test(incText) && await clickSearchButtonIfEmpty(site, frame, signal)) {
+          incText = await readFrameBodyText(frame)
+        }
+        await snapTabScreenshot(site, portal, 'income', '核定征收信息', incText, signal)
         if (/核定征收/.test(incText) && /企业所得税/.test(incText) && !/共\s*0\s*项数据|暂无数据/.test(incText)) {
           profile.incomeMethod = '核定征收'
         } else if (/共\s*0\s*项数据|暂无数据/.test(incText)) {
@@ -999,14 +1325,248 @@ export async function readTaxProfile(site: TaxPortal, page: Page, expected: TaxS
     }
   }
 
+  // 智能按需补查「存款账户账号报告」：仅在基本信息已存在「存款账户」且缺少开户行/开户日期时，走纯界面只读路径补齐
+  if (profile.bankAccounts?.length && profile.bankAccounts.some(a => !a.bank || !a.openedOn) && await isRealDomFrame(frame)) {
+    const enrichedBanks = await enrichBankAccountsViaUiReport(site, context, profile.bankAccounts, profile.companyName, signal)
+      .catch(() => undefined)
+    if (enrichedBanks?.length) profile.bankAccounts = enrichedBanks
+  } else if (!profile.bankAccounts?.length && await isRealDomFrame(frame)) {
+    emitActivity(signal, {
+      detail: '基本信息未登记存款账户，跳过银行账户报告查询，继续完成同步…',
+      status: 'active',
+      actionKind: 'extract',
+      scanning: false,
+    })
+  }
+
   emitActivity(signal, {
-    detail: `已完整读取企业、税务与税费种信息（${profile.obligations.length} 项），已同步至建档表单待核对`,
+    detail: '已完整读取企业、税务与账户信息，已同步至建档表单待核对',
     status: 'done',
     actionKind: 'extract',
     scanning: false,
     capturedFields: capturedFieldsFromProfile(profile),
   })
   return profile
+}
+
+async function readBankReportSurface(site: TaxPortal, page: Page): Promise<{
+  readonly tables: string[][][]
+  readonly cards: string[]
+  readonly bodyText: string
+  readonly hasEmptyMarker: boolean
+}> {
+  const tables: string[][][] = []
+  const cards: string[] = []
+  const seenCardText = new Set<string>()
+  const bodyParts: string[] = []
+  let hasEmptyMarker = false
+
+  for (const frame of page.frames()) {
+    if (!officialUrl(site, frame.url(), false)) continue
+    const data = await frame.evaluate(() => {
+      if (typeof document === 'undefined' || !document.body) return null
+      const isVisible = (element: HTMLElement) =>
+        element.getClientRects().length > 0 && getComputedStyle(element).visibility === 'visible'
+      const textOf = (element?: Element | null) => element instanceof HTMLElement && isVisible(element) ? element.innerText.trim() : ''
+      const bodyText = document.body.innerText.trim().replace(/\n{3,}/g, '\n\n').slice(0, 10_000)
+
+      // 1. 提取所有可见表格（不限制税费种表头）
+      const readRows = (rows: HTMLCollectionOf<HTMLTableRowElement>) =>
+        Array.from(rows).filter(isVisible).slice(0, 101).map(row => Array.from(row.cells).map(cell => textOf(cell).slice(0, 180)))
+      const frameTables: string[][][] = []
+      for (const table of Array.from(document.querySelectorAll('table')).filter(isVisible)) {
+        const matrix = readRows(table.rows)
+        if (matrix.length >= 2) frameTables.push(matrix)
+      }
+      for (const wrapper of Array.from(document.querySelectorAll('.el-table, .ant-table-container, .t-table'))) {
+        const header = wrapper.querySelector<HTMLTableSectionElement>('.el-table__header-wrapper thead, .ant-table-header thead, .t-table__header thead')
+        const body = wrapper.querySelector<HTMLTableSectionElement>('.el-table__body-wrapper tbody, .ant-table-body tbody, .t-table__body tbody')
+        if (header && body) {
+          const matrix = [...readRows(header.rows), ...readRows(body.rows)]
+          if (matrix.length >= 2) frameTables.push(matrix)
+        }
+      }
+
+      // 2. 提取单账户卡片容器（从脱敏账号/账号叶子向上找最外层单卡，避免跨卡串联或混入「新增账户」）
+      const accountPattern = /(?:[*＊•·]\s*){3,}[\d\s]{3,8}|(?:银行账号|存款账号|账号)\s*[:：]?\s*\d{6,34}\b/
+      const accountGlobal = /(?:[*＊•·]\s*){3,}[\d\s]{3,8}/g
+      const anchors: HTMLElement[] = []
+      for (const el of Array.from(document.querySelectorAll('span,div,p,td,dd,li,strong,b'))) {
+        if (!(el instanceof HTMLElement) || !isVisible(el)) continue
+        const t = el.innerText.trim()
+        if (!t || t.length > 80 || !accountPattern.test(t)) continue
+        const childHas = Array.from(el.children).some(ch => ch instanceof HTMLElement && accountPattern.test(ch.innerText.trim()))
+        if (!childHas) anchors.push(el)
+      }
+      const cardEls = new Set<HTMLElement>()
+      for (const anchor of anchors) {
+        let best: HTMLElement = anchor
+        let cur: HTMLElement | null = anchor.parentElement
+        for (let depth = 0; depth < 7 && cur && cur !== document.body; depth++, cur = cur.parentElement) {
+          if (!isVisible(cur)) break
+          const ct = cur.innerText.trim()
+          if (!ct || ct.length > 520) break
+          if (/新增账户|新增境外收款银行账户/.test(ct)) break
+          const maskedMatches = ct.match(accountGlobal)
+          if (maskedMatches && maskedMatches.length > 1) break
+          best = cur
+        }
+        cardEls.add(best)
+      }
+      const frameCards: string[] = []
+      for (const card of cardEls) {
+        const cardText = card.innerText.trim()
+        if (!cardText) continue
+        const imgLabels: string[] = []
+        for (const img of Array.from(card.querySelectorAll('img'))) {
+          const alt = (img.getAttribute('alt') || img.getAttribute('title') || '').trim()
+          if (alt && /银行|信用社|农商行/.test(alt) && !cardText.includes(alt) && !imgLabels.includes(alt)) {
+            imgLabels.push(alt)
+          }
+        }
+        frameCards.push(imgLabels.length ? `${imgLabels.join('\n')}\n${cardText}` : cardText)
+      }
+
+      const hasEmptyMarker = /新增账户|暂无数据|没有数据/.test(bodyText)
+      return { tables: frameTables, cards: frameCards, bodyText, hasEmptyMarker }
+    }).catch(() => null)
+    if (!data) continue
+    tables.push(...data.tables)
+    for (const c of data.cards) {
+      if (!seenCardText.has(c)) {
+        seenCardText.add(c)
+        cards.push(c)
+      }
+    }
+    if (data.bodyText) bodyParts.push(data.bodyText)
+    if (data.hasEmptyMarker) hasEmptyMarker = true
+  }
+  return { tables, cards, bodyText: bodyParts.join('\n\n').slice(0, 12_000), hasEmptyMarker }
+}
+
+/**
+ * 纯界面只读导航至「存款账户账号报告」（/xxbg/view/ztxxbg/ckzhzhbg）：
+ * - 优先复用已打开的报告页；否则在 /loginb/ 首页按「我要办税 → 综合信息报告 → 存款账户账号报告」或首页搜索框进入；
+ * - 严格遵守只读红线：绝不点新增/修改/变更/删除/保存/提交，只读页面展示内容并顺手保存第 5 张保底截图；
+ * - 任何异常或超时静默返回，绝不阻塞主建档流程。
+ */
+async function enrichBankAccountsViaUiReport(
+  site: TaxPortal,
+  context: BrowserContext,
+  existing: readonly TaxBankAccount[],
+  companyName: string,
+  signal: AbortSignal,
+): Promise<TaxBankAccount[] | undefined> {
+  signal.throwIfAborted()
+  const isBankReportPage = (p: Page) => {
+    if (p.isClosed()) return false
+    const u = officialUrl(site, p.url(), false)
+    return Boolean(u && u.pathname.replace(/\/$/, '') === BANK_REPORT_PATH)
+  }
+  const findBankPage = () => context.pages().reverse().find(isBankReportPage)
+  let bankPage = findBankPage()
+
+  if (!bankPage) {
+    const portalHome = context.pages().find(p => {
+      if (p.isClosed()) return false
+      const u = officialUrl(site, p.url(), false)
+      return Boolean(u && /^\/loginb(?:\/|$)/i.test(u.pathname))
+    })
+    if (!portalHome) return undefined
+    emitPage(signal, portalHome)
+    emitActivity(signal, {
+      detail: '检测到已登记存款账户，正在通过纯界面只读前往「存款账户账号报告」补齐开户行…',
+      status: 'active',
+      actionKind: 'navigate',
+      scanning: true,
+    })
+    let clickedEntry = await clickQueryLabel(site, portalHome, BANK_REPORT_LABEL, signal)
+    if (!clickedEntry) {
+      if (!await clickQueryLabel(site, portalHome, '综合信息报告', signal)) {
+        if (await clickQueryLabel(site, portalHome, '我要办税', signal)) {
+          await pause(750, undefined, { signal }).catch(() => {})
+          await clickQueryLabel(site, portalHome, '综合信息报告', signal)
+        }
+      }
+      await pause(850, undefined, { signal }).catch(() => {})
+      clickedEntry = await clickQueryLabel(site, portalHome, BANK_REPORT_LABEL, signal)
+    }
+    if (!clickedEntry) {
+      // 首页搜索框兜底（纯界面操作，严格不碰内部接口）
+      const searchBox = portalHome.locator('input[placeholder*="关键词"], input[placeholder*="搜索"]').filter({ visible: true })
+      const count = await searchBox.count().catch(() => 0)
+      if (count >= 1 && typeof searchBox.first === 'function') {
+        const input = searchBox.first()
+        const cursor = await cursorForLocator(input, '搜索「存款账户账号报告」', 'click')
+        emitActivity(signal, {
+          detail: '正在首页搜索「存款账户账号报告」只读入口…',
+          status: 'active',
+          actionKind: 'click',
+          ...(cursor ? { cursor } : {}),
+        })
+        await dwellForCursor(cursor, signal)
+        await input.click({ timeout: 3000 }).catch(() => {})
+        await input.fill(BANK_REPORT_LABEL, { timeout: 3000 }).catch(() => {})
+        await pause(1_200, undefined, { signal }).catch(() => {})
+        clickedEntry = await clickQueryLabel(site, portalHome, BANK_REPORT_LABEL, signal)
+      }
+    }
+    if (!clickedEntry) return undefined
+    bankPage = await waitFor(async () => findBankPage(), signal, PORTAL_BANK_REPORT_TIMEOUT, 400)
+  }
+
+  if (!bankPage || bankPage.isClosed() || !officialUrl(site, bankPage.url(), false)) return undefined
+  emitPage(signal, bankPage)
+  const mainFrame = bankPage.mainFrame()
+  await waitForFrameSettle(mainFrame, signal, { minWaitMs: 650, maxWaitMs: 12_000 })
+
+  // 等待异步加载的银行账户卡片/表格真正渲染出内容（静态模板「新增账户」常先于 XHR 账户卡片出现）
+  let surface = await readBankReportSurface(site, bankPage)
+  const waitStart = Date.now()
+  let emptySeenAt = surface.hasEmptyMarker ? waitStart : 0
+  while (!surface.cards.length && !surface.tables.length && Date.now() - waitStart < 6_000) {
+    if (emptySeenAt && Date.now() - emptySeenAt >= 2_800) break
+    await pause(300, undefined, { signal }).catch(() => {})
+    signal.throwIfAborted()
+    surface = await readBankReportSurface(site, bankPage)
+    if (surface.hasEmptyMarker && !emptySeenAt) emptySeenAt = Date.now()
+  }
+
+  const snapData = await capture(site, mainFrame, signal)
+  const combinedTables = surface.tables.length ? surface.tables : (snapData?.tables ?? [])
+  const snapshotText = surface.cards.length
+    ? `${surface.cards.map((c, idx) => `【银行账户卡片 ${idx + 1}】\n${c}`).join('\n\n')}\n\n${surface.bodyText}`.slice(0, 10_000)
+    : surface.bodyText
+  const bankUrl = officialUrl(site, bankPage.url(), false)
+  if (bankUrl) {
+    emitObservation(signal, {
+      url: bankUrl.origin + bankUrl.pathname,
+      headings: [BANK_REPORT_LABEL],
+      labels: [`bankCards:${surface.cards.length}`, `bankTables:${combinedTables.length}`],
+      tableHeaders: [],
+    })
+  }
+  await snapTabScreenshot(site, bankPage, 'bank', BANK_REPORT_LABEL, snapshotText, signal)
+  const enriched = parseBankAccountsFromReport(
+    {
+      facts: snapData?.facts ?? [],
+      tables: combinedTables,
+      cards: surface.cards,
+      bodyText: surface.bodyText,
+    },
+    existing,
+    companyName,
+  )
+  const withBranch = enriched.filter(a => Boolean(a.bank)).length
+  emitActivity(signal, {
+    detail: withBranch > 0
+      ? `已从「存款账户账号报告」只读补齐 ${withBranch} 个账户开户行，并保存保底截图`
+      : '已查看「存款账户账号报告」并保存保底截图，未披露的开户行可由您在银行卡补填或跳过',
+    status: 'active',
+    actionKind: 'extract',
+    scanning: false,
+  })
+  return enriched
 }
 
 export interface OfficialPortalAiContext {
@@ -1117,6 +1677,7 @@ export function validateAiTaxProfile(
   sourceUrl: string,
   expected: TaxSubject,
   now: Date,
+  existingBankAccounts?: readonly TaxBankAccount[],
 ): TaxProfile {
   const url = officialUrl(site, sourceUrl, false)
   if (!url) throw unrecognized()
@@ -1174,32 +1735,89 @@ export function validateAiTaxProfile(
     if (value) profile[key] = value
   }
   const bankAccounts: TaxBankAccount[] = []
-  const seenAcct = new Set<string>()
-  const pushBank = (rawNum: unknown, rawBank?: unknown, rawHolder?: unknown, rawOpened?: unknown) => {
-    if (typeof rawNum !== 'string') return
-    const digits = rawNum.replace(/[^0-9]/g, '')
-    if (!/^\d{6,34}$/.test(digits) || seenAcct.has(digits)) return
-    seenAcct.add(digits)
-    const bank = cleanStr(rawBank)
-    const holder = cleanStr(rawHolder) ?? companyName
-    const openedOn = cleanStr(rawOpened)
-    bankAccounts.push({
+  const byNumber = new Map<string, TaxBankAccount>()
+  const tailHints: { tail: string; bank?: string; holder?: string; openedOn?: string; currency?: string }[] = []
+  const upsertFull = (digits: string, bank?: string, holder?: string, openedOn?: string, currency?: string) => {
+    const prev = byNumber.get(digits)
+    if (prev) {
+      const mergedBank = prev.bank ?? bank
+      const mergedHolder = prev.holder ?? holder
+      const mergedOpened = prev.openedOn ?? openedOn
+      const mergedCurr = prev.currency ?? currency
+      const updated: TaxBankAccount = {
+        number: digits,
+        ...(mergedBank ? { bank: mergedBank } : {}),
+        ...(mergedHolder ? { holder: mergedHolder } : {}),
+        ...(mergedCurr ? { currency: mergedCurr } : {}),
+        ...(mergedOpened ? { openedOn: mergedOpened } : {}),
+      }
+      byNumber.set(digits, updated)
+      const idx = bankAccounts.findIndex(a => a.number === digits)
+      if (idx >= 0) bankAccounts[idx] = updated
+      return
+    }
+    const created: TaxBankAccount = {
       number: digits,
       ...(bank ? { bank } : {}),
       ...(holder ? { holder } : {}),
-      ...(openedOn && isCalendarDate(openedOn) ? { openedOn } : {}),
-    })
+      ...(currency ? { currency } : {}),
+      ...(openedOn ? { openedOn } : {}),
+    }
+    byNumber.set(digits, created)
+    bankAccounts.push(created)
+  }
+  const pushBank = (rawNum: unknown, rawBank?: unknown, rawHolder?: unknown, rawOpened?: unknown, rawCurrency?: unknown) => {
+    if (typeof rawNum !== 'string') return
+    const bankStr = cleanStr(rawBank)
+    const bank = composeBankName(undefined, bankStr) ?? cleanBankBranchName(bankStr)
+    const explicitHolder = cleanStr(rawHolder)
+    const holder = explicitHolder ?? companyName
+    const openedOn = normalizeCalendarDate(cleanStr(rawOpened))
+    const currency = normalizeCurrencyCode(cleanStr(rawCurrency))
+    const idInfo = extractMaskedOrFullTail(rawNum)
+    if (idInfo.digits) {
+      upsertFull(idInfo.digits, bank, holder, openedOn, currency)
+      return
+    }
+    // 兼容 AI 从「存款账户账号报告」卡片返回的脱敏尾号（如 "**** **** ***1 234" 或 "1234"）
+    const tail = idInfo.tail ?? (/^\d{4}$/.test(rawNum.trim()) ? rawNum.trim() : undefined)
+    if (tail && (bank || openedOn || currency)) {
+      tailHints.push({
+        tail,
+        ...(bank ? { bank } : {}),
+        ...(explicitHolder ? { holder: explicitHolder } : {}),
+        ...(openedOn ? { openedOn } : {}),
+        ...(currency ? { currency } : {}),
+      })
+    }
   }
   if (Array.isArray(raw.bankAccounts)) {
     for (const item of raw.bankAccounts) {
       if (typeof item === 'string') pushBank(item)
       else if (item && typeof item === 'object') {
         const rec = item as Record<string, unknown>
-        pushBank(rec.number ?? rec.account, rec.bank, rec.holder, rec.openedOn)
+        pushBank(rec.number ?? rec.account, rec.bank, rec.holder, rec.openedOn, rec.currency)
       }
     }
   } else if (typeof raw.depositAccount === 'string') {
     for (const part of raw.depositAccount.split(/[,，;；、\s]+/)) pushBank(part)
+  }
+  for (const hint of tailHints) {
+    const matchInCurrent = bankAccounts.find(a => a.number.slice(-4) === hint.tail)
+    if (matchInCurrent) {
+      upsertFull(matchInCurrent.number, hint.bank, hint.holder, hint.openedOn, hint.currency)
+      continue
+    }
+    const matchInExisting = existingBankAccounts?.find(a => a.number.slice(-4) === hint.tail)
+    if (matchInExisting) {
+      upsertFull(
+        matchInExisting.number,
+        hint.bank ?? matchInExisting.bank,
+        hint.holder ?? matchInExisting.holder ?? companyName,
+        hint.openedOn ?? matchInExisting.openedOn,
+        hint.currency ?? matchInExisting.currency,
+      )
+    }
   }
   if (bankAccounts.length) profile.bankAccounts = bankAccounts
   return profile

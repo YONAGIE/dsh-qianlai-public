@@ -30,11 +30,23 @@ function makeClient() {
   const sessionId = 'synthetic-session'
   const target = { sessionId, paneId: 'synthetic-pane' }
   const tabTypes = []
+  let openTabs = []
   const sidebarRight = {
     commandTarget: vi.fn(() => target),
-    openTabFromTarget: vi.fn((kind = 'moneycome-onboarding') => { tabOpen = true; activeKind = kind }),
+    openTabFromTarget: vi.fn((kind = 'moneycome-onboarding') => {
+      tabOpen = true
+      activeKind = kind
+      if (!openTabs.some(tab => tab.kind === kind)) {
+        openTabs.push({ sessionId, tabId: `tab-${kind}`, kind })
+      }
+    }),
     isExpanded: () => tabOpen,
-    active: () => tabOpen ? { kind: activeKind } : undefined,
+    active: () => tabOpen ? { id: `tab-${activeKind}`, kind: activeKind } : undefined,
+    openTabs: { getSnapshot: () => [...openTabs] },
+    close: vi.fn(tabId => {
+      openTabs = openTabs.filter(tab => tab.tabId !== tabId)
+      if (!openTabs.length) tabOpen = false
+    }),
   }
   const sidebarRightTabs = { register: definition => tabTypes.push(definition) }
   const send = vi.fn(async () => {})
@@ -594,7 +606,9 @@ describe('Zhangjie onboarding sidebar', () => {
       expect(client.text()).toContain('合成扫码企业')
       expect(client.text()).toContain('合成主管机关')
       expect(client.text()).toContain('2025-07-01')
-      expect(client.text()).toContain('增值税 · 按季')
+      // 税费种仅后台静默留给报税提醒，不在建档表单主视图堆砌展示
+      expect(client.text()).not.toContain('当前页税费种')
+      expect(client.text()).not.toContain('增值税 · 按季')
 
       client.previewOnboardingTax()
       expect(client.text()).not.toContain('合成扫码企业')
@@ -637,6 +651,9 @@ describe('Zhangjie onboarding sidebar', () => {
       expect(client.sidebarRight.openTabFromTarget).toHaveBeenLastCalledWith('moneycome-onboarding', {
         sessionId: 'synthetic-session', paneId: 'synthetic-pane',
       })
+      // 建档确认完成后，自动关闭「张姐税务沙箱」标签页并聚焦工作台
+      client.refreshOnboarding({ ...sampleDraft, step: 4, completed: true })
+      expect(client.sidebarRight.close).toHaveBeenCalledWith('tab-moneycome-tax-sandbox')
     } finally {
       client.dispose()
     }

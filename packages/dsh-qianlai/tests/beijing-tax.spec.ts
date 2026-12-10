@@ -1,7 +1,7 @@
 import type { Page } from 'playwright-core'
 import { describe, expect, it, vi } from 'vitest'
 
-import { parseTaxProfile, readTaxProfile, validateAiTaxProfile, waitForTaxPortalLogin, type TaxPageData } from '../src/tax-portal.js'
+import { isSafeReadOnlyLabel, parseBankAccountsFromReport, parseTaxProfile, readTaxProfile, validateAiTaxProfile, waitForTaxPortalLogin, type TaxPageData } from '../src/tax-portal.js'
 import { taxPortalFor } from '../src/tax-portals.js'
 
 const beijing = taxPortalFor('北京市', '北京市')!
@@ -201,5 +201,120 @@ describe('北京电子税务局', () => {
   ])('拒绝把 %s 作为北京税务资料来源', url => {
     expect(() => parseTaxProfile(beijing, basic, { ...recognition, url }, company, now))
       .toThrow(expect.objectContaining({ code: 'TAX_QUERY_UNRECOGNIZED' }))
+  })
+
+  it('严格执行只读红线，拦截任何新增/修改/变更/提交/注销类控件文案', () => {
+    for (const allowed of ['我要查询', '纳税人信息查询', '我要办税', '综合信息报告', '存款账户账号报告', '资格信息查询', '查询']) {
+      expect(isSafeReadOnlyLabel(allowed)).toBe(true)
+    }
+    for (const forbidden of ['新增账户', '修改', '变更账户', '删除', '注销', '保存', '确认提交', '签订三方协议', '立即申报']) {
+      expect(isSafeReadOnlyLabel(forbidden)).toBe(false)
+    }
+  })
+
+  it('从「存款账户账号报告」表格和卡片只读补齐开户行与开户日期，且不把泛银行类别当作开户行', () => {
+    const existing = [{ number: '620000000001234', holder: company.companyName }]
+    const fromTable = parseBankAccountsFromReport({
+      tables: [[
+        ['账户名称', '银行营业网点名称', '银行账号', '币种', '开户日期'],
+        [company.companyName, '中国招商银行北京朝阳支行', '620000000001234', '人民币', '2020-06-15'],
+      ]],
+    }, existing, company.companyName)
+    expect(fromTable).toEqual([{
+      number: '620000000001234',
+      holder: company.companyName,
+      bank: '中国招商银行北京朝阳支行',
+      currency: 'CNY',
+      openedOn: '2020-06-15',
+    }])
+
+    // 脱敏卡片仅露尾号与开户日期，且若只给银行类别“国有商业银行”则绝不臆断为具体开户行
+    const fromCard = parseBankAccountsFromReport({
+      bodyText: '国有商业银行\n********1234\n开户日期：2021-03-08',
+    }, existing, company.companyName)
+    expect(fromCard).toEqual([{
+      number: '620000000001234',
+      holder: company.companyName,
+      openedOn: '2021-03-08',
+    }])
+    expect(fromCard[0]).not.toHaveProperty('bank')
+  })
+
+  it('兼容金税四期按 4 位空格分组的脱敏卡号（**** **** ***1 234），自动拼接总行+支行并提取开户日期', () => {
+    const existing = [{ number: '620000000001234', holder: company.companyName }]
+    const cardText = [
+      '招商银行',
+      '基本存款账户',
+      '首选账户',
+      '**** **** ***1 234',
+      '开户日期',
+      '2019-05-12',
+      '北京海淀支行',
+      '变更 注销',
+    ].join('\n')
+
+    // 1. DOM 独立卡片列表提取
+    const fromCards = parseBankAccountsFromReport({ cards: [cardText] }, existing, company.companyName)
+    expect(fromCards).toEqual([{
+      number: '620000000001234',
+      holder: company.companyName,
+      bank: '招商银行北京海淀支行',
+      openedOn: '2019-05-12',
+    }])
+
+    // 2. 整页正文兜底（含“+ 新增账户”“+ 新增境外收款银行账户”干扰项）
+    const fullBody = [
+      '存款账户账号报告',
+      '温馨提示：此处仅展示名下全部账号',
+      cardText,
+      '+ 新增账户',
+      '+ 新增境外收款银行账户',
+    ].join('\n\n')
+    const fromBody = parseBankAccountsFromReport({ bodyText: fullBody }, existing, company.companyName)
+    expect(fromBody).toEqual([{
+      number: '620000000001234',
+      holder: company.companyName,
+      bank: '招商银行北京海淀支行',
+      openedOn: '2019-05-12',
+    }])
+
+    // 3. 4 字短支行与无支行极简卡片（不臆断）
+    const shortBranch = parseBankAccountsFromReport({
+      cards: ['**** **** **** ***1 234\n开户日期 2022-04-01\n余杭支行'],
+    }, existing, company.companyName)
+    expect(shortBranch[0]?.bank).toBe('余杭支行')
+    expect(shortBranch[0]?.openedOn).toBe('2022-04-01')
+
+    const minimal = parseBankAccountsFromReport({
+      bodyText: '存款账户账号报告\n**** **** **** ***1 234\n开户日期 2026-06-02',
+    }, existing, company.companyName)
+    expect(minimal[0]?.openedOn).toBe('2026-06-02')
+    expect(minimal[0]).not.toHaveProperty('bank')
+  })
+
+  it('AI 读屏返回脱敏银行尾号（**** **** ***1 234）时，也能按后 4 位合并到已有完整存款账号上', () => {
+    const existing = [{ number: '620000000001234', holder: company.companyName }]
+    const profile = validateAiTaxProfile(
+      beijing,
+      {
+        companyName: company.companyName,
+        taxId: company.taxId,
+        authority: '国家税务总局北京市某区税务局',
+        bankAccounts: [
+          { number: '**** **** ***1 234', bank: '招商银行北京海淀支行', openedOn: '2019-05-12' },
+        ],
+        obligations: [],
+      },
+      source,
+      company,
+      now,
+      existing,
+    )
+    expect(profile.bankAccounts).toEqual([{
+      number: '620000000001234',
+      holder: company.companyName,
+      bank: '招商银行北京海淀支行',
+      openedOn: '2019-05-12',
+    }])
   })
 })

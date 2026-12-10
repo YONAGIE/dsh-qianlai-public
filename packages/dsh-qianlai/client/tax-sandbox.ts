@@ -85,6 +85,7 @@ export interface TaxSandboxSnapshot {
 export interface TaxSandboxHostState {
   readonly flowId?: string
   readonly draftId?: string
+  readonly standalone?: boolean
   readonly phase: string
   readonly message?: string
   readonly retryRead?: boolean
@@ -162,7 +163,7 @@ const SYNC_SLOTS = [
   { key: 'authority', label: '主管税务机关' },
   { key: 'taxpayerQualification', label: '纳税人身份' },
   { key: 'extra', label: '登记·会计' },
-  { key: 'obligations', label: '税费种' },
+  { key: 'depositAccount', label: '银行账户' },
 ] as const
 
 const barButtonStyle = {
@@ -213,7 +214,7 @@ function compactValue(text: string, max = 10): string {
 
 function buildSyncRows(captured: readonly TaxSandboxCapturedField[]) {
   const byKey = new Map(captured.map(item => [item.key, item]))
-  const extraParts = ['depositAccount', 'establishedOn', 'accountingSystem', 'incomeMethod', 'taxpayerStatus']
+  const extraParts = ['establishedOn', 'accountingSystem', 'incomeMethod', 'taxpayerStatus']
     .map(key => byKey.get(key))
     .filter((item): item is TaxSandboxCapturedField => Boolean(item))
     .map(item => item.value)
@@ -1044,7 +1045,7 @@ export function TaxSandboxPanel({ state }: { state: TaxSandboxHostState }) {
                 style: barButtonStyle,
                 children: sandbox?.mode === 'window' ? '切回沙箱' : '独立窗口',
               }) : null,
-              isConnected && (phase === 'ready' || phase === 'submitted') && state.onCancel ? jsx('button', {
+              isConnected && (phase === 'ready' || phase === 'submitted' || state.standalone) && state.onCancel ? jsx('button', {
                 type: 'button',
                 onClick: state.onCancel,
                 style: { ...barButtonStyle, borderColor: 'rgba(255, 138, 128, 0.45)', color: '#FFC9C2' },

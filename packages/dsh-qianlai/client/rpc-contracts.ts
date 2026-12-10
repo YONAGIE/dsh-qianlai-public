@@ -140,9 +140,12 @@ export interface ClientInjectScope {
   sidebarRight?: {
     commandTarget(arg: null): { sessionId: string } | null
     isExpanded(): boolean
-    active(): { kind?: string } | null
+    active(): { id?: string; kind?: string } | null
+    openTabs?: {
+      getSnapshot(): ReadonlyArray<{ sessionId?: string; tabId?: string; id?: string; kind?: string }>
+    }
     openTabFromTarget(tab: string, target: unknown): void
-    close?: () => void
+    close?: (tabId?: string) => void
     collapse?: () => void
   }
   sidebarRightTabs?: { register(tab: Record<string, unknown>): unknown }

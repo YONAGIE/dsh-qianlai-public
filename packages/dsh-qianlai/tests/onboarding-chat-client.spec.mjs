@@ -626,7 +626,7 @@ describe('建档对话卡', () => {
     const footer = find(form, node => node.props.style?.justifyContent === 'flex-end')
     expect(footer.props.style.flexWrap).toBe('wrap')
     expect(footer.props.children.map(button => [button.props.children, button.props.type]))
-      .toEqual([['稍后补账户资料', 'button'], ['保存到草稿', 'submit']])
+      .toEqual([['没有对公账户', 'button'], ['稍后补账户资料', 'button'], ['保存银行账户', 'submit']])
     find(footer, named('稍后补账户资料')).props.onClick()
     await settle()
     expect(request).toHaveBeenLastCalledWith(sessionId, 'submit-card', {
