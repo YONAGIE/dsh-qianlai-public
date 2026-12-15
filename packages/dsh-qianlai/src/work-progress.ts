@@ -1,3 +1,4 @@
+import { evidenceRoleName } from './closing.js'
 import { refuse } from './period.js'
 import type { BookStore, WorkMatter } from './store.js'
 
@@ -14,7 +15,7 @@ const validId = (id: unknown): id is number => typeof id === 'number' && Number.
 function matterView(store: BookStore, matter: WorkMatter) {
   const { id, title, period, missing, materialLinks, revision, voucherNo, updatedAt } = matter
   return {
-    id, title, period, missing, revision, voucherNo, updatedAt,
+    id, title, period, missing: missing.map(evidenceRoleName), revision, voucherNo, updatedAt,
     materials: materialLinks.flatMap(({ materialId, replacesMaterialId }) => {
       const material = store.workMaterial(materialId)
       return material ? [{
@@ -52,7 +53,7 @@ export function workProgress(store: BookStore, beforeId?: number) {
 function readMissing(value: unknown): string[] | undefined {
   if (!Array.isArray(value) || value.length > 20) return undefined
   if (value.some(item => typeof item !== 'string' || !item.trim() || item.length > 200)) return undefined
-  return [...new Set((value as string[]).map(item => item.trim()))]
+  return [...new Set((value as string[]).map(item => evidenceRoleName(item.trim())))]
 }
 
 export function saveWorkMatter(store: BookStore, args: Record<string, unknown>) {

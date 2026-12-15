@@ -72,6 +72,54 @@ export function shouldTriggerPdfOcr(rawText: string, structured?: unknown): bool
   return trimmed.length < 120 && nonEmptyLines.length <= 3 && !hasFinancialSignal
 }
 
+async function parseVerifiedBytes(
+  bytes: Buffer,
+  ext: string,
+  options: UploadOptions,
+  signal?: AbortSignal,
+  ocrOptions?: LocalOcrOptions,
+): Promise<UploadResult> {
+  if (signal?.aborted) return refuse('FILE_PARSE_CANCELLED', '文件读取已取消，没有导入或记账。')
+  for (const [key, value] of Object.entries(options)) {
+    if (!Number.isSafeInteger(value) || value < (key === 'offset' ? 0 : 1))
+      return refuse('POSITION_INVALID', '页码、工作表和起始行必须是正整数；offset 必须是非负整数。')
+  }
+  const normalizedExt = ext.toLowerCase()
+  const picture = ['.png', '.jpg', '.jpeg', '.webp'].includes(normalizedExt)
+  if (!picture && !['.csv', '.tsv', '.txt', '.xls', '.xlsx', '.pdf', '.xml', '.ofd'].includes(normalizedExt))
+    return refuse('FILE_TYPE_UNSUPPORTED', '支持 CSV、TSV、TXT、XLS、XLSX、PDF、XML、OFD、PNG、JPEG 和 WebP。')
+  if (bytes.length > MAX_MATERIAL_BYTES) return refuse('FILE_TOO_LARGE', '文件超过 8 MB，请按月份或页码拆分后上传。')
+  if (picture) {
+    const png = normalizedExt === '.png'
+    const webp = normalizedExt === '.webp'
+    const valid = png ? bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))
+      : webp ? bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP'
+        : bytes.subarray(0, 3).equals(Buffer.from('ffd8ff', 'hex'))
+    if (!valid) return refuse('FILE_FORMAT_MISMATCH', '图片内容与扩展名不符，请重新发送原图。')
+    const mediaType = png ? 'image/png' : webp ? 'image/webp' : 'image/jpeg'
+    const ocr = await recognizeImageLocally(bytes, mediaType, {
+      ...(ocrOptions ?? {}),
+      ...(signal ? { signal } : {}),
+    })
+    const structured = ocr && ocr.text.length >= 16 ? extractSocialProofFromText(ocr.text) : undefined
+    const ocrWarning = ocr?.warning ?? localOcrDiagnosticHint()
+    return {
+      accepted: true,
+      format: normalizedExt.slice(1),
+      ...(ocr && ocr.text.length >= 8 ? { text: ocr.text, ocrEngine: ocr.engine } : {}),
+      ...(ocrWarning ? { ocrWarning } : {}),
+      ...(structured ? { structured } : {}),
+      images: [{ type: 'image', mediaType, data: bytes.toString('base64') }],
+      ...(ocr && ocr.text.length >= 8
+        ? { guidance: `${ocrWarning ? `${ocrWarning} ` : ''}已通过免费本地离线 OCR 提取图片文字（纯文本模型也可直接读取）；如支持看图请同步对照原图核对关键金额与日期。读取不会记账。` }
+        : ocrWarning
+          ? { guidance: ocrWarning }
+          : {}),
+    }
+  }
+  return parseUpload(bytes, normalizedExt, options, signal, ocrOptions)
+}
+
 /** Read only received attachments. Parsing never runs inside a book write transaction. */
 export async function readUpload(
   dshHome: string, path: string, options: UploadOptions = {}, signal?: AbortSignal,
@@ -86,12 +134,20 @@ export async function readUpload(
   try {
     real = realpathSync(path)
     const root = realpathSync(join(dshHome, 'attachments'))
-    if (!isPathWithinRoot(real, root)) return refuse('FILE_OUTSIDE_UPLOADS', '只能读老板在对话里上传的文件。')
+    if (!isPathWithinRoot(real, root)) {
+      return refuse(
+        'FILE_OUTSIDE_UPLOADS',
+        '只能读老板在对话里上传的附件；若为本轮通过 @ 引用或拖入的本地文件（PDF/Excel/CSV/图片/XML/OFD），请改用 moneycome_read_referenced_pdf 按 fileIndex 读取。',
+      )
+    }
     const stat = statSync(real)
     if (!stat.isFile()) return refuse('FILE_NOT_FOUND', '附件路径不是文件。')
     if (stat.size > MAX_MATERIAL_BYTES) return refuse('FILE_TOO_LARGE', '文件超过 8 MB，请按月份或页码拆分后上传。')
   } catch {
-    return refuse('FILE_NOT_FOUND', '找不到这个文件。只能读老板在对话里上传的文件。')
+    return refuse(
+      'FILE_NOT_FOUND',
+      '在对话附件目录中找不到这个文件；若为本轮通过 @ 引用或拖入的本地文件（PDF/Excel/CSV/图片/XML/OFD），请改用 moneycome_read_referenced_pdf 按 fileIndex 读取。',
+    )
   }
   const ext = extname(real).toLowerCase()
   const picture = ['.png', '.jpg', '.jpeg', '.webp'].includes(ext)
@@ -102,35 +158,19 @@ export async function readUpload(
   catch { return refuse('FILE_NOT_FOUND', '找不到可读取的附件。请重新发送这份材料。') }
   if (bytes.length > MAX_MATERIAL_BYTES) return refuse('FILE_TOO_LARGE', '文件超过 8 MB，请按月份或页码拆分后上传。')
   onSource?.(materialSource(bytes, ext, basename(real)))
-  if (picture) {
-    const png = ext === '.png'
-    const webp = ext === '.webp'
-    const valid = png ? bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))
-      : webp ? bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP'
-        : bytes.subarray(0, 3).equals(Buffer.from('ffd8ff', 'hex'))
-    if (!valid) return refuse('FILE_FORMAT_MISMATCH', '图片内容与扩展名不符，请重新发送原图。')
-    const mediaType = png ? 'image/png' : webp ? 'image/webp' : 'image/jpeg'
-    const ocr = await recognizeImageLocally(bytes, mediaType, {
-      ...(signal ? { signal } : {}),
-      cacheDir: join(dshHome, 'qianlai-ocr'),
-    })
-    const structured = ocr && ocr.text.length >= 16 ? extractSocialProofFromText(ocr.text) : undefined
-    const ocrWarning = ocr?.warning ?? localOcrDiagnosticHint()
-    return {
-      accepted: true,
-      format: ext.slice(1),
-      ...(ocr && ocr.text.length >= 8 ? { text: ocr.text, ocrEngine: ocr.engine } : {}),
-      ...(ocrWarning ? { ocrWarning } : {}),
-      ...(structured ? { structured } : {}),
-      images: [{ type: 'image', mediaType, data: bytes.toString('base64') }],
-      ...(ocr && ocr.text.length >= 8
-        ? { guidance: `${ocrWarning ? `${ocrWarning} ` : ''}已通过免费本地离线 OCR 提取图片文字（纯文本模型也可直接读取）；如支持看图请同步对照原图核对关键金额与日期。读取不会记账。` }
-        : ocrWarning
-          ? { guidance: ocrWarning }
-          : {}),
-    }
-  }
-  return parseUpload(bytes, ext, options, signal, { cacheDir: join(dshHome, 'qianlai-ocr') })
+  return parseVerifiedBytes(bytes, ext, options, signal, { cacheDir: join(dshHome, 'qianlai-ocr') })
+}
+
+/** The caller has already authorized and bounded the referenced file bytes. */
+export function parseReferencedUpload(
+  bytes: Uint8Array,
+  ext: string,
+  options: UploadOptions = {},
+  signal?: AbortSignal,
+  ocr?: string | LocalOcrOptions,
+): Promise<UploadResult> {
+  const ocrOptions = typeof ocr === 'string' ? { cacheDir: ocr } : ocr
+  return parseVerifiedBytes(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), ext, options, signal, ocrOptions)
 }
 
 /** The caller has already authorized and bounded the referenced PDF bytes. */
@@ -140,10 +180,7 @@ export function parseReferencedPdf(
   signal?: AbortSignal,
   ocr?: string | LocalOcrOptions,
 ): Promise<UploadResult> {
-  if (!Number.isSafeInteger(page) || page < 1)
-    return Promise.resolve(refuse('POSITION_INVALID', '页码必须是正整数。'))
-  const ocrOptions = typeof ocr === 'string' ? { cacheDir: ocr } : ocr
-  return parseUpload(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), '.pdf', { page }, signal, ocrOptions)
+  return parseReferencedUpload(bytes, '.pdf', { page }, signal, ocr)
 }
 
 function workerExecArgv(): string[] {

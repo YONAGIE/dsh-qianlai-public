@@ -2,8 +2,10 @@ import { readFileSync } from 'node:fs'
 
 import { parseAmountToCents } from '@moneycome/fintax-core'
 
+import { evidenceRoleName } from './closing.js'
 import { onboardingBookStatus } from './company-onboarding.js'
 import { dueSoon, TAX_WORK_EVENT } from './deadlines.js'
+import { missingEvidenceRoles } from './entries.js'
 import type { LoadedPack } from './pack.js'
 import { todayInChina } from './period.js'
 import { previewReport } from './report-export.js'
@@ -105,10 +107,20 @@ export function currentWork(store: BookStore, pack: LoadedPack, now: Date) {
     kind: 'deadline' as const, message: overdue.label, period: overdue.period, source: overdue.source,
   } }
 
-  // 2. 具体待补材料（如缺合同/缺票）优先于尚未逾期的普通截止提醒。
-  const unresolved = store.pendingWorkMatters().find(matter => matter.missing.length > 0 && (!matter.period || matter.period <= currentMonth))
+  // 2. 具体待补材料（如缺合同/缺票）优先于尚未逾期的普通截止提醒（跳过已结账月份或已补齐/作废凭证的僵尸待办）。
+  const lockedSet = new Set(store.lockedPeriods())
+  const unresolved = store.pendingWorkMatters().find(matter => {
+    if (matter.missing.length === 0) return false
+    if (matter.period && (matter.period > currentMonth || lockedSet.has(matter.period))) return false
+    const refNo = matter.voucherNo ?? matter.title.match(/PZ-\d{6}-\d{3,}/)?.[0]
+    if (refNo) {
+      const [voucher] = store.vouchers({ voucherNo: refNo })
+      if (voucher && (voucher.voided || missingEvidenceRoles(voucher.requiredRoles, voucher.evidenceRoles, voucher.facts, voucher.eventKind).length === 0)) return false
+    }
+    return true
+  })
   if (unresolved) return { date, identity, reminders, nextAction: {
-    kind: 'material' as const, matterId: unresolved.id, message: '请补「' + unresolved.title + '」的' + unresolved.missing[0] + '。',
+    kind: 'material' as const, matterId: unresolved.id, message: '请补「' + unresolved.title + '」的' + evidenceRoleName(unresolved.missing[0]!) + '。',
   } }
 
   // 3. 已生成月报因补录凭证/漏票已过时，提示重算生成新版（如 V2）。
