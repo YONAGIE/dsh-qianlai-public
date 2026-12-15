@@ -731,7 +731,7 @@ export class BookStore {
     const value = 'periodKey' in filter ? filter.periodKey : filter.voucherNo
     const rows = this.db
       .prepare(
-        `SELECT id, voucher_no, voucher_date, summary, event_kind, rule_id, required_roles_json, voided_at
+        `SELECT id, voucher_no, voucher_date, summary, event_kind, rule_id, facts_json, required_roles_json, voided_at
          FROM voucher WHERE ${where} ORDER BY voucher_no`,
       )
       .all(value) as {
@@ -741,6 +741,7 @@ export class BookStore {
       summary: string
       event_kind: string
       rule_id: string
+      facts_json: string
       required_roles_json: string
       voided_at: string | null
     }[]
@@ -756,6 +757,7 @@ export class BookStore {
       summary: r.summary,
       eventKind: r.event_kind,
       ruleId: r.rule_id,
+      facts: JSON.parse(r.facts_json) as Record<string, string>,
       requiredRoles: JSON.parse(r.required_roles_json) as string[],
       evidenceRoles: (evidenceStmt.all(r.id) as { role: string }[]).map((e) => e.role),
       voided: r.voided_at !== null,

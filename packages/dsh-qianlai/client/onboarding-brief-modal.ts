@@ -589,8 +589,8 @@ export function createOnboardingBriefModal({
                   className: 'ql-brief-no-print',
                   style: { display: 'inline-flex', background: V11.paper, border: `1px solid ${V11.line}`, borderRadius: 9, padding: 3, gap: 2 },
                   children: [
-                    jsx('button', { type: 'button', 'data-qianlai-brief-mode': 'steps', style: segBtn(mode === 'steps'), onClick: () => setMode('steps'), children: '分步汇报' }),
-                    jsx('button', { type: 'button', 'data-qianlai-brief-mode': 'onepage', style: segBtn(mode === 'onepage'), onClick: () => setMode('onepage'), children: '一页总览' }),
+                    jsx('button', { type: 'button', 'data-qianlai-brief-mode': 'steps', style: segBtn(mode === 'steps'), onClick: () => { setMode('steps'); setStep(0) }, children: '分步汇报' }),
+                    jsx('button', { type: 'button', 'data-qianlai-brief-mode': 'onepage', style: segBtn(mode === 'onepage'), onClick: () => { setMode('onepage'); setStep(0) }, children: '一页总览' }),
                   ],
                 }),
               ],
@@ -664,7 +664,7 @@ export function createOnboardingBriefModal({
               type: 'button',
               onClick: () => setMode('steps'),
               style: { border: 0, background: 'transparent', color: V11.muted, padding: '6px 8px', fontSize: 12.5, fontWeight: 500, cursor: 'pointer' },
-              children: '← 返回分步轻读',
+              children: '← 返回分步汇报',
             }),
             jsx('div', {
               style: { display: 'flex', alignItems: 'center', gap: 8 },

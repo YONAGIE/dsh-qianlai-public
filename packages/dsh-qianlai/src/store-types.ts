@@ -62,6 +62,7 @@ export interface VoucherRecord {
   readonly summary: string
   readonly eventKind: string
   readonly ruleId: string
+  readonly facts: Readonly<Record<string, string>>
   readonly requiredRoles: readonly string[]
   readonly evidenceRoles: readonly string[]
   readonly voided: boolean

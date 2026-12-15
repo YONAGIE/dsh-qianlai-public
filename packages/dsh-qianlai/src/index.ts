@@ -418,8 +418,14 @@ export function apply(ctx: Context, config: Config = {}): void {
                   let result: Awaited<ReturnType<UserQuestions['ask']>> | undefined
                   try {
                     result = await userQuestions.ask({ agent, signal: exec.signal, questions: [{
-                      id: receiptKey, header: '凭证确认', question: '这笔凭证要现在记账吗？', detail: questionDetail(reason),
-                      options: [{ label: POST_ENTRY }, { label: DEFER_ENTRY }],
+                      id: receiptKey,
+                      header: '凭证确认',
+                      question: '这笔凭证要现在记账吗？',
+                      detail: prepared.detail ?? questionDetail(reason),
+                      options: [
+                        { label: POST_ENTRY, description: '正式生成本月记账凭证并同步更新右侧工作台' },
+                        { label: DEFER_ENTRY, description: '暂不入账，留在对话中继续核对' },
+                      ],
                     }] })
                   } catch {
                     // A closed or disconnected question is never a positive decision.

@@ -13,6 +13,7 @@ import {
   type LedgerPosting,
 } from '@moneycome/fintax-core'
 
+import { evidenceRoleName } from './closing.js'
 import { bankSubjectCode, protectedAdjustmentSubjects } from './pack-meta.js'
 import type { LoadedPack } from './pack.js'
 import { isCalendarDate, PERIOD_KEY, refuse, todayInChina, type Refusal } from './period.js'
@@ -26,6 +27,38 @@ const EVENT_KIND = 'event.kind'
 export const MANUAL_ADJUSTMENT_KIND = 'manual.adjustment'
 const ADJUSTMENT_REASON_KEY = 'adjustment.reason'
 const ADJUSTMENT_BANK_CONFIRMED_KEY = 'adjustment.bank_confirmed'
+
+/**
+ * 推导凭证的有效凭据角色：
+ * - 非个人垫付（`settlement.method !== 'personal_card'`）且非手工调整凭证时，
+ *   正式验真发票（`invoice`）的财税效力严格高于普通收据/小票（`receipt`），自动视作已满足 `receipt`；
+ * - 个人垫付（`personal_card`）仍须保留 `receipt`（个人付款凭证或报销说明），以确保明确垫付人与报销依据。
+ */
+export function effectiveEvidenceRoles(
+  evidenceRoles: readonly string[],
+  facts: Readonly<Record<string, string>>,
+  eventKind?: string,
+): readonly string[] {
+  if (
+    evidenceRoles.includes('invoice') &&
+    !evidenceRoles.includes('receipt') &&
+    facts['settlement.method'] !== 'personal_card' &&
+    eventKind !== MANUAL_ADJUSTMENT_KIND
+  ) {
+    return [...evidenceRoles, 'receipt']
+  }
+  return evidenceRoles
+}
+
+export function missingEvidenceRoles(
+  requiredRoles: readonly string[],
+  evidenceRoles: readonly string[],
+  facts: Readonly<Record<string, string>>,
+  eventKind?: string,
+): string[] {
+  const effective = new Set(effectiveEvidenceRoles(evidenceRoles, facts, eventKind))
+  return requiredRoles.filter((role) => !effective.has(role))
+}
 
 // 按企业在业务中的身份验票；没有明确购销方向的往来、结算等业务不在这里推断。
 const invoiceDirection: Readonly<Record<string, 'input' | 'output' | undefined>> = {
@@ -453,7 +486,7 @@ export function recordEntry(store: BookStore, pack: LoadedPack, input: RecordEnt
           },
         }
       : {}),
-    missingEvidence: requiredRoles.filter((r) => !evidence.has(r)),
+    missingEvidence: missingEvidenceRoles(requiredRoles, [...evidence], facts, input.eventKind),
   }
   if (input.preview) return { accepted: true as const, preview: true, ...view }
 
@@ -740,17 +773,31 @@ export function addEvidence(store: BookStore, input: { voucherNo: string; roles:
         recovery: 'moneycome_add_evidence 只用于补挂 contract/payroll_sheet/tax_certificate/receipt；发票走 check_invoice，流水走 link_statement。',
       },
     )
-  const missing = voucher.requiredRoles.filter((r) => !voucher.evidenceRoles.includes(r))
+  const missing = missingEvidenceRoles(voucher.requiredRoles, voucher.evidenceRoles, voucher.facts, voucher.eventKind)
   const notNeeded = roles.filter((r) => !missing.includes(r))
   if (notNeeded.length)
     return refuse('ROLE_NOT_MISSING', `${input.voucherNo} 不缺这些凭据：${notNeeded.join('、')}。`, {
       missingEvidence: missing,
       recovery: missing.length ? `该凭证当前仅缺：${missing.join('、')}。` : '该凭证凭据已齐备，无需补挂。',
     })
+  const remainingMissing = missing.filter((r) => !roles.includes(r))
+  const resolvedNames = new Set(roles.flatMap((r) => [r.toLowerCase(), evidenceRoleName(r)]))
   store.transaction(() => {
     for (const role of roles) store.addEvidence(voucher.id, role)
+    // 联动同步与该凭证关联的待办缺件，避免补齐凭据后残留僵尸待办。
+    for (const matter of store.pendingWorkMatters()) {
+      if (matter.missing.length === 0) continue
+      const matchesVoucher = matter.voucherNo === voucher.voucherNo || matter.title.includes(voucher.voucherNo)
+      if (!matchesVoucher) continue
+      const nextMissing = remainingMissing.length === 0
+        ? []
+        : matter.missing.filter((item) => !resolvedNames.has(item.trim().toLowerCase()) && !resolvedNames.has(evidenceRoleName(item)))
+      if (nextMissing.length !== matter.missing.length) {
+        store.updateWorkMatter({ ...matter, missing: nextMissing })
+      }
+    }
   })
-  return { accepted: true as const, voucherNo: input.voucherNo, added: roles, missingEvidence: missing.filter((r) => !roles.includes(r)) }
+  return { accepted: true as const, voucherNo: input.voucherNo, added: roles, missingEvidence: remainingMissing }
 }
 
 /** 某月记了哪些凭证。 */
@@ -760,7 +807,7 @@ export function listVouchers(store: BookStore, periodKey: string) {
     date: v.voucherDate,
     summary: v.summary,
     legs: legView(v.legs.map((l) => ({ ...l, amount: formatCents(l.amountCents) }))),
-    missingEvidence: v.requiredRoles.filter((r) => !v.evidenceRoles.includes(r)),
+    missingEvidence: missingEvidenceRoles(v.requiredRoles, v.evidenceRoles, v.facts, v.eventKind),
   }))
 }
 

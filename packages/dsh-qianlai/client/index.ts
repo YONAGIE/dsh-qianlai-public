@@ -124,13 +124,14 @@ function WechatPanel({ sessionId }) {
       style: {
         border: isError ? `1px solid ${V11.coralBorder}` : `1px solid ${V11.greenBorder}`,
         borderRadius: 9,
-        padding: '5px 10px',
-        fontSize: 12.5,
+        padding: '4px 9px',
+        fontSize: 12,
         fontWeight: 580,
         color: V11.ink,
         background: isError ? V11.coralTint : V11.greenTint,
         cursor: 'pointer',
         whiteSpace: 'nowrap',
+        flexShrink: 0,
       },
       children: buttonLabels[state.status] || '连接微信',
     }),
@@ -190,6 +191,7 @@ const SANDBOX_TAB = 'moneycome-tax-sandbox'
 let sidebarRight: ClientInjectScope['sidebarRight']
 let layoutHost: ClientInjectScope['layout']
 const sandboxWidenedSessions = new Set<string>()
+const workbenchWidenedSessions = new Set<string>()
 const onboardingListeners = new Set<(sessionId: string, payload: { view?: OnboardingView }) => void>()
 const onboardingTaxPreviews = new Map<string, { profile: unknown; draftId?: string }>()
 const onboardingTaxSandboxes = new Map<string, TaxSandboxHostState>()
@@ -256,16 +258,26 @@ function previewOnboardingTax(sessionId, profile, draftId) {
   for (const update of onboardingListeners) update(sessionId, {})
 }
 
-function setRightbarWidthRatio(ratio: number) {
+function setRightbarWidthRatio(ratio: number, minChatClearance = 0) {
   const setRightbar = layoutHost?.panels?.setRightbar
   if (typeof setRightbar !== 'function') return
   const vw = typeof window !== 'undefined' && typeof window.innerWidth === 'number' ? window.innerWidth : 0
   if (vw < 800) return
+  const desired = Math.round(vw * ratio)
+  const width = minChatClearance > 0 ? Math.min(desired, Math.max(580, vw - minChatClearance)) : desired
   try {
-    setRightbar(Math.round(vw * ratio))
+    setRightbar(width)
   } catch {
     // 宿主不支持或当前处于折叠态时静默跳过
   }
+}
+
+function widenWorkbenchOnce(sessionId: string) {
+  if (!sessionId || workbenchWidenedSessions.has(sessionId)) return
+  if (!sidebarRight?.isExpanded()) return
+  workbenchWidenedSessions.add(sessionId)
+  setRightbarWidthRatio(0.56, 750)
+  setTimeout(() => setRightbarWidthRatio(0.56, 750), 60)
 }
 
 function closeTaxSandboxTab(sessionId: string, { focusOnboarding = false }: { focusOnboarding?: boolean } = {}) {
@@ -285,7 +297,7 @@ function closeTaxSandboxTab(sessionId: string, { focusOnboarding = false }: { fo
     }
   }
   if (!tabIds.length) {
-    if (sandboxWidenedSessions.delete(sessionId)) setRightbarWidthRatio(0.48)
+    if (sandboxWidenedSessions.delete(sessionId)) setRightbarWidthRatio(0.62)
     return false
   }
   if (focusOnboarding && onScreen && target && sidebar.isExpanded()) {
@@ -302,7 +314,7 @@ function closeTaxSandboxTab(sessionId: string, { focusOnboarding = false }: { fo
       }
     }
   }
-  if (sandboxWidenedSessions.delete(sessionId)) setRightbarWidthRatio(0.48)
+  if (sandboxWidenedSessions.delete(sessionId)) setRightbarWidthRatio(0.62)
   return closed
 }
 
@@ -360,6 +372,7 @@ function toggleOnboardingSidebar(sessionId: string) {
     return true
   }
   sidebar.openTabFromTarget(ONBOARDING_TAB, target)
+  if (workbenchClient.getState(sessionId)?.snapshot?.ready) widenWorkbenchOnce(sessionId)
   return true
 }
 
@@ -368,10 +381,41 @@ function openOnboarding(sessionId: string, { view }: { view?: OnboardingView; mo
   const sidebar = sidebarRight
   const target = sidebar?.commandTarget(null)
   if (!sidebar || !target || target.sessionId !== sessionId) return false
-  if (sidebar.isExpanded() && sidebar.active()?.kind === ONBOARDING_TAB) return true
+  if (sidebar.isExpanded() && sidebar.active()?.kind === ONBOARDING_TAB) {
+    if (workbenchClient.getState(sessionId)?.snapshot?.ready) widenWorkbenchOnce(sessionId)
+    return true
+  }
   sidebar.openTabFromTarget(ONBOARDING_TAB, target)
+  if (workbenchClient.getState(sessionId)?.snapshot?.ready) widenWorkbenchOnce(sessionId)
   return true
 }
+
+const WORKBENCH_MUTATING_TOOLS = new Set([
+  'moneycome_record_entry',
+  'moneycome_void_voucher',
+  'moneycome_reverse_voucher',
+  'moneycome_add_evidence',
+  'moneycome_import_statement',
+  'moneycome_link_statement',
+  'moneycome_rename_bank_account',
+  'moneycome_check_invoice',
+  'moneycome_set_opening_balances',
+  'moneycome_open_book',
+  'moneycome_close_period',
+  'moneycome_save_work_matter',
+  'moneycome_set_company_facts',
+  'moneycome_onboarding',
+  'moneycome_payroll',
+  'moneycome_benefits',
+  'moneycome_tax_work',
+  'moneycome_receipt_match',
+  'moneycome_company_report',
+  'moneycome_schedule_funds',
+  'moneycome_historical_backfill',
+  'moneycome_personal_advance',
+  'moneycome_read_upload',
+  'moneycome_read_referenced_pdf',
+])
 
 function watchOnboarding(sessionId) {
   const source = sessions?.binding(sessionId)?.eventSource
@@ -379,7 +423,35 @@ function watchOnboarding(sessionId) {
   let revision = source.getSnapshot().revision
   const starts = new Set()
   const openings = new Set()
-  return source.subscribe(() => {
+  const mutatingCalls = new Set()
+  let mutatedInTurn = false
+  let refreshTimer: ReturnType<typeof setTimeout> | null = null
+
+  const scheduleWorkbenchRefresh = (immediate = false) => {
+    if (refreshTimer !== null) {
+      clearTimeout(refreshTimer)
+      refreshTimer = null
+    }
+    if (immediate) {
+      void workbenchClient?.refresh(sessionId)
+      return
+    }
+    refreshTimer = setTimeout(() => {
+      refreshTimer = null
+      void workbenchClient?.refresh(sessionId)
+    }, 180)
+  }
+
+  const onVisibility = () => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+      scheduleWorkbenchRefresh(false)
+    }
+  }
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', onVisibility)
+  }
+
+  const unsubscribe = source.subscribe(() => {
     const next = source.getSnapshot()
     if (next.revision === revision) return
     const incremental = next.revision === revision + 1
@@ -388,34 +460,60 @@ function watchOnboarding(sessionId) {
     if (!incremental || next.change.kind === 'replace') {
       starts.clear()
       openings.clear()
+      mutatingCalls.clear()
+      mutatedInTurn = false
     }
     if (!incremental || next.change.kind !== 'append') return
     for (const { event } of next.change.entries) {
       if (event.type === 'turn/end') {
+        const shouldRefresh = event.data?.reason?.kind === 'completed' || mutatedInTurn
         starts.clear()
         openings.clear()
-        if (event.data?.reason?.kind === 'completed') void workbenchClient?.refresh(sessionId)
+        mutatingCalls.clear()
+        mutatedInTurn = false
+        if (shouldRefresh) scheduleWorkbenchRefresh(true)
       }
       if (event.type === 'tool/call') {
-        if (event.data?.name === 'moneycome_onboarding' && event.data.callId) {
+        const toolName = event.data?.name
+        const callId = event.data?.callId
+        if (toolName === 'moneycome_onboarding' && callId) {
           const action = parseJson(event.data.arguments)?.action
-          if (action === 'start') starts.add(event.data.callId)
-          if (action === 'confirm' || action === 'complete') openings.add(event.data.callId)
+          if (action === 'start') starts.add(callId)
+          if (action === 'confirm' || action === 'complete') openings.add(callId)
         }
-        if (event.data?.name === 'moneycome_set_opening_balances' && event.data.callId) openings.add(event.data.callId)
+        if (toolName === 'moneycome_set_opening_balances' && callId) openings.add(callId)
+        if (typeof toolName === 'string' && WORKBENCH_MUTATING_TOOLS.has(toolName) && callId) {
+          mutatingCalls.add(callId)
+        }
       }
       if (event.type !== 'tool/result') continue
       const callId = event.data?.message?.source?.callId
       const showOnboarding = starts.delete(callId)
       const refreshHandoff = openings.delete(callId)
-      if (!showOnboarding && !refreshHandoff) continue
+      const isMutating = mutatingCalls.delete(callId)
+      if (!showOnboarding && !refreshHandoff && !isMutating) continue
       const result = parseJson(toolResultText(event))
       if (result?.accepted !== true) continue
       if (showOnboarding && result.card) openOnboarding(sessionId)
       if (refreshHandoff) void onboardingRequest(sessionId, 'status')
         .then(view => refreshOnboarding(sessionId, view), () => {})
+      if (isMutating && result.preview !== true) {
+        mutatedInTurn = true
+        scheduleWorkbenchRefresh(false)
+      }
     }
   })
+
+  return () => {
+    if (refreshTimer !== null) {
+      clearTimeout(refreshTimer)
+      refreshTimer = null
+    }
+    if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+    unsubscribe?.()
+  }
 }
 
 function useCurrentOnboardingReply(sessionId: string, turn: number) {
@@ -1009,58 +1107,76 @@ function CompanyOnboardingReadout({ sessionId }) {
     }
   }
   return jsx('section', { 'aria-label': '建档资料', 'data-qianlai-onboarding': true, style: {
-    height: '100%', minHeight: 0, overflowY: 'auto', padding: '16px clamp(10px, 3.5%, 22px)',
+    display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0, overflow: 'hidden',
     boxSizing: 'border-box', background: V11.paper, color: 'var(--dsw-alias-label-primary, #1A1C1A)', fontSize: 14,
   }, children: [
-    jsx('header', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between',
-      gap: '6px 12px', padding: '0 2px 12px', marginBottom: 12, borderBottom: readoutBorder }, children: [
-      jsx('h2', { style: { margin: 0, fontSize: 17, fontWeight: 700, color: V11.ink }, children: '建档资料' }),
-      jsx('p', { role: 'status', style: { margin: 0, color: V11.ink, fontSize: 12, fontWeight: 600, lineHeight: 1.5,
-        padding: '3px 10px', borderRadius: 999, border: `1px solid ${V11.greenBorder}`, background: V11.greenTint },
-        children: view?.completed ? '建档完成' : view ? view.step + '/4 · ' + steps[view.step - 1] : message || '正在读取建档进度…',
-      }),
+    jsx('div', { style: {
+      flex: '1 1 auto', minHeight: 0, overflowY: 'auto', padding: '16px clamp(10px, 3.5%, 22px)',
+      boxSizing: 'border-box',
+    }, children: [
+      jsx('header', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between',
+        gap: '6px 12px', padding: '0 2px 12px', marginBottom: 12, borderBottom: readoutBorder }, children: [
+        jsx('h2', { style: { margin: 0, fontSize: 17, fontWeight: 700, color: V11.ink }, children: '建档资料' }),
+        jsx('p', { role: 'status', style: { margin: 0, color: V11.ink, fontSize: 12, fontWeight: 600, lineHeight: 1.5,
+          padding: '3px 10px', borderRadius: 999, border: `1px solid ${V11.greenBorder}`, background: V11.greenTint },
+          children: view?.completed ? '建档完成' : view ? view.step + '/4 · ' + steps[view.step - 1] : message || '正在读取建档进度…',
+        }),
+      ] }),
+      view?.handoffWarning ? jsx('p', { children: view.handoffWarning }) : null,
+      activeSandbox && ['opening', 'waiting', 'reading'].includes(activeSandbox.phase) ? jsx('div', {
+        role: 'status',
+        style: {
+          display: 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 8,
+          padding: '10px 12px',
+          marginBottom: 12,
+          borderRadius: 12,
+          background: V11.ink,
+          color: '#F4F7F2',
+          border: `1px solid ${V11.green}`,
+        },
+        children: [
+          jsx('span', {
+            style: { fontSize: 12.5, fontWeight: 600 },
+            children: `● 张姐税务沙箱运行中：${activeSandbox.sandbox?.activity || '正在连接官方页面…'}`,
+          }),
+          jsx('button', {
+            type: 'button',
+            onClick: () => openTaxSandbox(sessionId),
+            style: {
+              border: `1px solid ${V11.green}`,
+              borderRadius: 8,
+              padding: '4px 10px',
+              fontSize: 12,
+              fontWeight: 700,
+              background: V11.green,
+              color: V11.ink,
+              cursor: 'pointer',
+            },
+            children: '切到「张姐税务沙箱」→',
+          }),
+        ],
+      }) : null,
+      view ? jsx(OnboardingReadout, { sessionId, view, profile, activeSandbox }) : null,
     ] }),
-    view?.handoffWarning ? jsx('p', { children: view.handoffWarning }) : null,
-    activeSandbox && ['opening', 'waiting', 'reading'].includes(activeSandbox.phase) ? jsx('div', {
-      role: 'status',
+    view && !view.completed ? jsx('div', {
+      'data-qianlai-onboarding-footer': true,
       style: {
+        flex: '0 0 auto',
         display: 'flex',
         flexWrap: 'wrap',
         alignItems: 'center',
-        justifyContent: 'space-between',
-        gap: 8,
-        padding: '10px 12px',
-        marginBottom: 12,
-        borderRadius: 12,
-        background: V11.ink,
-        color: '#F4F7F2',
-        border: `1px solid ${V11.green}`,
+        justifyContent: 'flex-end',
+        gap: 10,
+        padding: '10px clamp(12px, 3.5%, 22px)',
+        borderTop: `1px solid ${V11.line}`,
+        background: 'rgba(255, 255, 255, 0.96)',
+        backdropFilter: 'blur(8px)',
+        boxShadow: '0 -4px 14px rgba(26, 28, 26, 0.05)',
       },
-      children: [
-        jsx('span', {
-          style: { fontSize: 12.5, fontWeight: 600 },
-          children: `● 张姐税务沙箱运行中：${activeSandbox.sandbox?.activity || '正在连接官方页面…'}`,
-        }),
-        jsx('button', {
-          type: 'button',
-          onClick: () => openTaxSandbox(sessionId),
-          style: {
-            border: `1px solid ${V11.green}`,
-            borderRadius: 8,
-            padding: '4px 10px',
-            fontSize: 12,
-            fontWeight: 700,
-            background: V11.green,
-            color: V11.ink,
-            cursor: 'pointer',
-          },
-          children: '切到「张姐税务沙箱」→',
-        }),
-      ],
-    }) : null,
-    view ? jsx(OnboardingReadout, { sessionId, view, profile, activeSandbox }) : null,
-    view && !view.completed ? jsx('div', {
-      style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'flex-end', gap: 10, paddingTop: 4 },
       children: [
         jsx('span', { style: { marginInlineEnd: 'auto', fontSize: 12, color: muted }, children: '各组修改保存后可直接推进建档' }),
         jsx('button', {
@@ -1373,6 +1489,10 @@ function ZhangjieSandboxTabTitle({ sessionId, useSessions }) {
 function ZhangjieOnboardingTab({ sessionId, useSessions }) {
   const active = usePreset(sessionId, useSessions) === PRESET
   const wbState = useWorkbenchState(sessionId, active)
+  const ready = Boolean(active && sessionId && wbState?.snapshot?.ready)
+  useEffect(() => {
+    if (ready) widenWorkbenchOnce(sessionId)
+  }, [ready, sessionId])
   if (!active || !sessionId) return null
   if (wbState?.snapshot?.ready) return jsx(ZhangjieWorkbenchPanel, { sessionId, state: wbState }, 'wb:' + sessionId)
   return jsx(CompanyOnboardingReadout, { sessionId }, sessionId)
@@ -1430,7 +1550,6 @@ function Avatar() {
 }
 
 let WorkbenchHeaderPill: (props: { sessionId: string; active: boolean }) => unknown = () => null
-let WorkbenchBriefButton: (props: { sessionId: string; active: boolean }) => unknown = () => null
 
 function WorkbenchBriefHost({ sessionId, active }: { sessionId: string; active: boolean }) {
   const wbState = useWorkbenchState(sessionId, active) as (WorkbenchClientState & { briefOpen?: boolean; briefMode?: 'steps' | 'onepage' }) | null
@@ -1453,13 +1572,16 @@ function ZhangjieAvatar({ sessionId, useSessions }) {
   const active = usePreset(sessionId, useSessions) === PRESET
   useQianlaiTheme(active)
   useEffect(() => active ? watchOnboarding(sessionId) : undefined, [active, sessionId])
-  return active ? jsx('span', { style: { display: 'inline-flex', gap: 8, alignItems: 'center' }, children: [
-    jsx(Avatar, {}),
-    jsx(WechatPanel, { sessionId }),
-    jsx(WorkbenchBriefButton, { sessionId, active }),
-    jsx(WorkbenchHeaderPill, { sessionId, active }),
-    jsx(WorkbenchBriefHost, { sessionId, active }),
-  ] }) : null
+  return active ? jsx('span', {
+    'data-qianlai-header-actions': true,
+    style: { display: 'inline-flex', gap: 6, alignItems: 'center', minWidth: 0, maxWidth: '100%' },
+    children: [
+      jsx(Avatar, {}),
+      jsx(WechatPanel, { sessionId }),
+      jsx(WorkbenchHeaderPill, { sessionId, active }),
+      jsx(WorkbenchBriefHost, { sessionId, active }),
+    ],
+  }) : null
 }
 
 /** 新会话页也提供微信入口。 */
@@ -1628,7 +1750,7 @@ export function apply(ctx: ClientContext) {
   )
   ctx.inject(['layout'], scope => {
     layoutHost = scope.layout
-    scope.effect(() => () => { layoutHost = undefined; sandboxWidenedSessions.clear() }, 'dsh-qianlai: layout host')
+    scope.effect(() => () => { layoutHost = undefined; sandboxWidenedSessions.clear(); workbenchWidenedSessions.clear() }, 'dsh-qianlai: layout host')
   })
   ctx.inject(['sidebarRight', 'sidebarRightTabs'], scope => {
     sidebarRight = scope.sidebarRight
@@ -1679,9 +1801,8 @@ export function apply(ctx: ClientContext) {
     OnboardingDateInput, QianlaiSelect, sendOnboardingReply })
   const dockApi = registerWorkbenchDock(ctx, { jsx, useEffect, useState, usePreset, workbenchClient })
   WorkbenchHeaderPill = dockApi.WorkbenchHeaderPill
-  WorkbenchBriefButton = dockApi.WorkbenchBriefButton
   useWorkbenchState = dockApi.useWorkbenchState
-  const panelApi = createWorkbenchPanelComponents({ jsx, useState, workbenchClient })
+  const panelApi = createWorkbenchPanelComponents({ jsx, useState, useEffect, useRef, workbenchClient })
   ZhangjieWorkbenchPanel = panelApi.ZhangjieWorkbenchPanel
   registerBatchTriageChat(ctx, { jsx, useState, usePreset, toolResultText, panelSectionStyle, workbenchClient, pickOnboardingAttachment })
 }

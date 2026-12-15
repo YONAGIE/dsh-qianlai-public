@@ -10,6 +10,36 @@ import type { BookStore } from './store.js'
 export const questionDetail = (text: string): string =>
   text.split('\n').map(line => line.replace(/[!-/:-@\x5b-\x60{-~]/g, '\\$&')).join('  \n')
 
+/** 仅转义用户自由文本里的 Markdown 语法字符，用于嵌入结构化确认卡表格或引用块。 */
+export const escapeMarkdownInline = (text: string): string =>
+  cleanLine(text).replace(/[\\`*_[\]<>|]/g, '\\$&')
+
+/** 为确认卡金额补千分位逗号（如 36000.00 -> 36,000.00）。 */
+export function formatApprovalAmount(raw: unknown): string {
+  const str = cleanLine(raw)
+  const m = str.match(/^([+-]?)(\d[\d,]*)(\.\d+)?$/)
+  if (!m) return str
+  const [, sign = '', intPart = '', decPart = ''] = m
+  return `${sign}${intPart.replace(/,/g, '').replace(/\B(?=(\d{3})+(?!\d))/g, ',')}${decPart}`
+}
+
+/** 构造带标题引用和要点列表的结构化 Markdown 确认详情（防注入转义所有用户字段）。 */
+export function buildStructuredCardDetail(
+  headline: string,
+  items: readonly string[],
+  footer?: string,
+): string {
+  const safeHeadline = escapeMarkdownInline(headline)
+  const safeItems = items
+    .map(item => escapeMarkdownInline(item))
+    .filter(Boolean)
+    .map(item => `- ${item}`)
+  const parts = [`> **${safeHeadline}**`]
+  if (safeItems.length) parts.push(safeItems.join('\n'))
+  if (footer) parts.push(`*${escapeMarkdownInline(footer)}*`)
+  return parts.join('\n\n')
+}
+
 /** 稳定键序序列化，用于将宿主审批回执精确绑定到当次规范化参数。 */
 export const canonical = (value: unknown): string => JSON.stringify(value, (_key, item: unknown) =>
   item && typeof item === 'object' && !Array.isArray(item)
@@ -81,29 +111,44 @@ export function buildCriticalApprovalReason(
   args: Record<string, unknown>,
   entryQuestion: boolean,
   now: Date,
-): { readonly accepted: true; readonly reason: string } | Refusal {
+): { readonly accepted: true; readonly reason: string; readonly detail?: string } | Refusal {
   const transferKinds = balanceTransferItems(pack.payload).map((item) => item.itemId)
   const book = store.company()?.name ?? '未开账'
 
   if (name === 'moneycome_record_entry') {
     const preview = recordEntry(store, pack, { ...args, preview: true } as unknown as RecordEntryInput, now)
     if (!preview.accepted) return preview
-    return {
-      accepted: true,
-      reason: [
-        `账本：${cleanLine(book)}`,
-        '操作：正式记账',
-        `日期：${cleanLine(args.date)}`,
-        `摘要：${cleanLine(args.summary)}`,
-        '',
-        '本次分录',
-        ...preview.legs.map(leg => `${leg.side}\u3000${cleanLine(leg.subjectName)}（${leg.subjectCode}）\u3000${leg.amount} 元`),
-        ...(args.invoiceNumber ? [`发票号码：${cleanLine(args.invoiceNumber)}`] : []),
-        ...(Array.isArray(args.statementLineIds) && args.statementLineIds.length ? [`关联流水：${args.statementLineIds.length} 笔`] : []),
-        '',
-        entryQuestion ? '确认后将生成本笔凭证。' : '允许一次后将正式生成凭证。拒绝或取消时，本次操作不入账。',
-      ].join('\n'),
-    }
+    const reason = [
+      `账本：${cleanLine(book)}`,
+      '操作：正式记账',
+      `日期：${cleanLine(args.date)}`,
+      `摘要：${cleanLine(args.summary)}`,
+      '',
+      '本次分录',
+      ...preview.legs.map(leg => `${leg.side}\u3000${cleanLine(leg.subjectName)}（${leg.subjectCode}）\u3000${leg.amount} 元`),
+      ...(args.invoiceNumber ? [`发票号码：${cleanLine(args.invoiceNumber)}`] : []),
+      ...(Array.isArray(args.statementLineIds) && args.statementLineIds.length ? [`关联流水：${args.statementLineIds.length} 笔`] : []),
+      '',
+      entryQuestion ? '确认后将生成本笔凭证。' : '允许一次后将正式生成凭证。拒绝或取消时，本次操作不入账。',
+    ].join('\n')
+    const extras: string[] = []
+    if (args.invoiceNumber) extras.push(`发票号码 \`${escapeMarkdownInline(String(args.invoiceNumber))}\``)
+    if (Array.isArray(args.statementLineIds) && args.statementLineIds.length) extras.push(`关联银行流水 **${args.statementLineIds.length} 笔**`)
+    const detail = entryQuestion
+      ? [
+          `> **${escapeMarkdownInline(String(args.date ?? ''))} · 正式记账** · ${escapeMarkdownInline(book)}`,
+          `> 摘要：**${escapeMarkdownInline(String(args.summary ?? ''))}**`,
+          '',
+          '| 方向 | 会计科目 | 金额（元） |',
+          '| :---: | :--- | ---: |',
+          ...preview.legs.map(leg =>
+            `| **${leg.side}** | ${escapeMarkdownInline(leg.subjectName)} \`${escapeMarkdownInline(leg.subjectCode)}\` | **${formatApprovalAmount(leg.amount)}** |`),
+          ...(extras.length ? ['', extras.join(' · ')] : []),
+          '',
+          '*确认后将生成本笔凭证。*',
+        ].join('\n')
+      : undefined
+    return { accepted: true, reason, ...(detail ? { detail } : {}) }
   }
 
   if (name === 'moneycome_set_opening_balances') {
