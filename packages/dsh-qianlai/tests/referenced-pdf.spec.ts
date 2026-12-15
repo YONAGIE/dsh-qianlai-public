@@ -327,4 +327,27 @@ describe('native PDF reference authorization', () => {
     expect(await refs.read(execution, undefined)).toMatchObject({ code: 'FILE_TOO_LARGE' })
     expect(fs.readBytes).not.toHaveBeenCalled()
   })
+
+  it('supports @-referenced Excel/CSV/XML/OFD/image files while still blocking unsupported extensions like .env or .js', async () => {
+    const { refs, execution, fs, approval, approve, start, user } = setup()
+    const xlsxBytes = Uint8Array.from(Buffer.from('504b03040000', 'hex'))
+    const csvBytes = Uint8Array.from(Buffer.from('日期,金额\n2026-11-05,92000.00\n'))
+    fs.stat.mockImplementation(async target => ({
+      type: 'file',
+      version: '1',
+      size: target.targetKey.endsWith('.csv') ? csvBytes.length : xlsxBytes.length,
+    }))
+    fs.readBytes.mockImplementation(async target =>
+      target.targetKey.endsWith('.csv') ? csvBytes : xlsxBytes,
+    )
+    start()
+    user('@"2026-11_销项发票.xlsx" @2026-11_流水.csv @secret.env @hack.js')
+    const names: string[] = []
+    const r1 = await refs.read(execution, approval, undefined, 1, n => names.push(n))
+    const r2 = await refs.read(execution, approval, undefined, 2, n => names.push(n))
+    expect(r1).toEqual({ accepted: true, bytes: xlsxBytes, fileIndex: 1, fileCount: 2 })
+    expect(r2).toEqual({ accepted: true, bytes: csvBytes, fileIndex: 2, fileCount: 2 })
+    expect(names).toEqual(['2026-11_销项发票.xlsx', '2026-11_流水.csv'])
+    expect(approve).not.toHaveBeenCalled()
+  })
 })

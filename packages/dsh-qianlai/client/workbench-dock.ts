@@ -224,24 +224,25 @@ export function registerWorkbenchDock(ctx, { jsx, useEffect, useState, usePreset
       type: 'button',
       className: 'ql-btn-ghost',
       'data-qianlai-brief-trigger': true,
-      title: '查看张姐接账向上汇报与财税工作方案',
+      title: '重看张姐接账汇报（支持一页总览与打印存 PDF）',
       onClick: () => workbenchClient.openBrief(sessionId, 'steps'),
       style: {
         display: 'inline-flex',
         alignItems: 'center',
-        gap: 6,
+        gap: 4,
         border: `1px solid ${V11.purpleBorder}`,
         borderRadius: 9,
-        padding: '5px 10px',
+        padding: '4px 8px',
         font: 'inherit',
-        fontSize: 12.5,
+        fontSize: 12,
         fontWeight: 580,
         cursor: 'pointer',
         background: V11.purpleTint,
         color: V11.ink,
         whiteSpace: 'nowrap',
+        flexShrink: 0,
       },
-      children: [qlIcon(jsx, 'brief', 14), '接账汇报'],
+      children: [qlIcon(jsx, 'brief', 13), '接账汇报'],
     })
   }
 
@@ -254,35 +255,40 @@ export function registerWorkbenchDock(ctx, { jsx, useEffect, useState, usePreset
       type: 'button',
       className: attention ? 'ql-btn-ghost' : 'ql-btn-primary',
       'data-qianlai-workbench-pill': true,
-      title: '展开或收起张姐工作台',
+      title: `${snapshot.pill.text} · 展开或收起张姐工作台`,
       onClick: () => workbenchClient.togglePanel(sessionId),
       style: {
         display: 'inline-flex',
         alignItems: 'center',
-        gap: 6,
+        gap: 5,
         border: attention ? `1px solid ${V11.coralBorder}` : `1px solid ${V11.green}`,
         borderRadius: 999,
-        padding: '5px 11px',
+        padding: '4px 9px',
         font: 'inherit',
-        fontSize: 12.5,
+        fontSize: 12,
         fontWeight: 650,
         cursor: 'pointer',
         background: attention ? V11.coralTint : V11.green,
         color: V11.ink,
         whiteSpace: 'nowrap',
+        minWidth: 0,
+        overflow: 'hidden',
       },
       children: [
         jsx('span', {
           'aria-hidden': true,
           style: {
-            width: 7,
-            height: 7,
+            width: 6,
+            height: 6,
             borderRadius: '50%',
             background: attention ? V11.coralDeep : V11.ink,
             flexShrink: 0,
           },
         }),
-        snapshot.pill.text,
+        jsx('span', {
+          style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 },
+          children: snapshot.pill.text,
+        }),
       ],
     })
   }
@@ -294,6 +300,10 @@ export function registerWorkbenchDock(ctx, { jsx, useEffect, useState, usePreset
     if (!active || !snapshot?.ready || !snapshot.dock) return null
     const dock = snapshot.dock
     const attention = ['material', 'report-stale', 'evidence_missing', 'unexplained_transaction', 'deadline', 'payroll'].includes(dock.kind)
+    const progressExceptions = snapshot.subpages?.progress?.exceptions ?? []
+    const progressAttentionItems = (snapshot.subpages?.progress?.items ?? []).filter(item => item.status === 'attention')
+    const attentionCount = progressExceptions.length > 0 ? progressExceptions.length : progressAttentionItems.length
+    const showPendingSecondary = dock.secondarySubpage === 'progress' && attentionCount > 0
     return jsx('div', {
       role: 'region',
       'aria-label': '当前下一步行动条',
@@ -353,13 +363,23 @@ export function registerWorkbenchDock(ctx, { jsx, useEffect, useState, usePreset
               type: 'button',
               className: 'ql-btn-ghost',
               onClick: () => workbenchClient.openSubpage(sessionId, dock.secondarySubpage),
-              style: {
-                ...V11_GHOST_BUTTON,
-                padding: '5px 10px',
-                fontSize: 12.5,
-                background: V11.white,
-              },
-              children: dock.secondaryLabel + ' ›',
+              style: showPendingSecondary
+                ? {
+                    ...V11_GHOST_BUTTON,
+                    padding: '5px 10px',
+                    fontSize: 12,
+                    borderColor: V11.coralBorder,
+                    background: V11.coralTint,
+                    color: '#B42318',
+                    fontWeight: 700,
+                  }
+                : {
+                    ...V11_GHOST_BUTTON,
+                    padding: '5px 10px',
+                    fontSize: 12.5,
+                    background: V11.white,
+                  },
+              children: showPendingSecondary ? `待确认 (${attentionCount}) ›` : dock.secondaryLabel + ' ›',
             }) : null,
             jsx('button', {
               type: 'button',

@@ -205,7 +205,7 @@ export function extractOnboardingFieldsFromText(
   }
 
   if (kind === 'license') {
-    const nameMatch = /(?:企业名称|公司名称|名\s*称)\s*[:：]?\s*([^\n]{2,120}?)(?:\s+(?:统一社会信用代码|类\s*型|法定代表人|注册资本|住所|成立日期)|$)/m.exec(normalized)
+    const nameMatch = /(?:企业全称|企业名称|公司名称|名\s*称)\s*[:：]?\s*([^\n]{2,120}?)(?:\s+(?:统一社会信用代码|类\s*型|法定代表人|注册资本|住所|成立日期)|$)/m.exec(normalized)
     put('companyName', cleanLabelValue(nameMatch?.[1]))
     put('taxId', extractTaxId(normalized))
     const dateMatch = /成立日期\s*[:：]?\s*([^\n]{6,24})/m.exec(normalized)
@@ -217,7 +217,7 @@ export function extractOnboardingFieldsFromText(
   }
 
   if (kind === 'tax') {
-    const nameMatch = /(?:纳税人名称|企业名称)\s*[:：]?\s*([^\n]{2,120}?)(?:\s+(?:统一社会信用代码|纳税人识别号|税号)|$)/m.exec(normalized)
+    const nameMatch = /(?:纳税人名称|企业全称|企业名称)\s*[:：]?\s*([^\n]{2,120}?)(?:\s+(?:统一社会信用代码|纳税人识别号|税号)|$)/m.exec(normalized)
     put('companyName', cleanLabelValue(nameMatch?.[1]))
     put('taxId', extractTaxId(normalized))
 
@@ -246,7 +246,7 @@ export function extractOnboardingFieldsFromText(
   }
 
   // kind === 'bank'
-  const holderMatch = /(?:账户名称|存款人名称|户\s*名)\s*[:：]?\s*([^\n]{2,120}?)(?:\s+(?:银行账号|账\s*号|开户银行|开户网点)|$)/m.exec(normalized)
+  const holderMatch = /(?:账户名称|账户户名|存款人名称|户\s*名)\s*[:：]?\s*([^\n]{2,120}?)(?:\s+(?:银行账号|账\s*号|开户银行|开户网点)|$)/m.exec(normalized)
   put('holder', cleanLabelValue(holderMatch?.[1]))
   const bankMatch = /(?:开户银行|开户网点|开户行)\s*[:：]?\s*([^\n]{2,120}?)(?:\s+(?:账户性质|币种|银行账号|账\s*号|开户日期)|$)/m.exec(normalized)
   put('bank', cleanLabelValue(bankMatch?.[1]))

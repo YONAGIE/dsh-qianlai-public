@@ -128,6 +128,8 @@ describe('V1.1 客户端组件：自定义下拉框、居中接账汇报弹层�
     const onePageText = collectText(onePageTree)
     expect(onePageText).toContain('一页总览')
     expect(onePageText).toContain('12366')
+    expect(onePageText).not.toContain('破冰玩法')
+    expect(onePageText).not.toContain('高频 QA')
 
     const rpcCall = vi.fn(async (_p, _m, payload) => ({
       ok: true,

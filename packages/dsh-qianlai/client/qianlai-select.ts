@@ -33,14 +33,31 @@ const selectPopoverCss = [
   '  box-shadow: 0 12px 32px rgba(26, 28, 26, 0.14);',
   '  font: inherit; font-size: 13.5px;',
   '}',
+  '.qianlai-select-popover.ql-select-day-grid {',
+  '  width: min(296px, calc(100vw - 16px)); max-height: none; overflow: visible; padding: 10px;',
+  '}',
+  '.qianlai-select-popover .ql-day-grid-head {',
+  `  display: flex; align-items: center; justify-content: space-between; margin: 0 2px 8px; font-size: 11.5px; color: ${V11.muted};`,
+  '}',
+  '.qianlai-select-popover .ql-day-grid-body {',
+  '  display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px;',
+  '}',
   '.qianlai-select-popover .ql-select-option {',
   '  width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px;',
   '  padding: 7px 10px; border: 0; border-radius: 8px; background: transparent; color: inherit;',
   '  font: inherit; text-align: left; cursor: pointer; min-height: 34px; box-sizing: border-box;',
   '  transition: background 120ms ease;',
   '}',
+  '.qianlai-select-popover.ql-select-day-grid .ql-select-option.ql-day-cell {',
+  '  justify-content: center; padding: 0; min-height: 34px; font-size: 13px; font-weight: 550; font-variant-numeric: tabular-nums;',
+  '}',
   '.qianlai-select-popover .ql-select-option:disabled { opacity: 0.42; cursor: default; }',
 ].join('\n')
+
+function isDayOfMonthOptions(options: readonly SelectOptionItem[]): boolean {
+  if (options.length < 28 || options.length > 31) return false
+  return options.every((opt, i) => String(opt.value) === String(i + 1) && /^\d{1,2}\s*日?$/.test(opt.label.trim()))
+}
 
 function positionSelectPopover(popover: HTMLElement, trigger: HTMLElement): boolean {
   const anchor = trigger.getBoundingClientRect()
@@ -134,6 +151,7 @@ export function createQianlaiSelect(
     })
     const [open, setOpen] = useState(false)
     const isDisabled = disabled || options.length === 0
+    const isDayGrid = isDayOfMonthOptions(options)
     const selectedOption = options.find(opt => opt.value === String(value ?? ''))
     const displayLabel = selectedOption ? selectedOption.label : placeholder
     const listId = (id || name || 'ql-select') + '-listbox'
@@ -203,12 +221,19 @@ export function createQianlaiSelect(
       const buttons = Array.from(panel.querySelectorAll('button:not(:disabled)')) as HTMLElement[]
       if (!buttons.length) return
       const idx = buttons.indexOf(panel.ownerDocument.activeElement as HTMLElement)
-      if (event.key === 'ArrowDown') {
+      const step = isDayGrid ? 7 : 1
+      if (event.key === 'ArrowRight' && isDayGrid) {
         event.preventDefault()
         buttons[(idx + 1) % buttons.length]?.focus()
-      } else if (event.key === 'ArrowUp') {
+      } else if (event.key === 'ArrowLeft' && isDayGrid) {
         event.preventDefault()
         buttons[(idx - 1 + buttons.length) % buttons.length]?.focus()
+      } else if (event.key === 'ArrowDown') {
+        event.preventDefault()
+        buttons[(idx + step) % buttons.length]?.focus()
+      } else if (event.key === 'ArrowUp') {
+        event.preventDefault()
+        buttons[(idx - step + buttons.length) % buttons.length]?.focus()
       } else if (event.key === 'Home') {
         event.preventDefault()
         buttons[0]?.focus()
@@ -293,37 +318,70 @@ export function createQianlaiSelect(
           id: listId,
           popover: 'manual',
           role: 'listbox',
-          className: 'qianlai-select-popover',
+          className: isDayGrid ? 'qianlai-select-popover ql-select-day-grid' : 'qianlai-select-popover',
           onKeyDown: onListKeyDown,
-          children: [
-            jsx('style', { children: selectPopoverCss }),
-            ...(!required ? [jsx('button', {
-              type: 'button',
-              role: 'option',
-              className: 'ql-select-option',
-              'aria-selected': !selectedOption,
-              onClick: () => pick(''),
-              children: [
-                jsx('span', { style: { color: V11.muted }, children: placeholder }),
-                !selectedOption ? qlIcon(jsx, 'check', 14) : null,
+          children: isDayGrid
+            ? [
+                jsx('style', { children: selectPopoverCss }),
+                jsx('div', {
+                  className: 'ql-day-grid-head',
+                  children: [
+                    jsx('span', { children: '选择每月日期（日）' }),
+                    !required && selectedOption ? jsx('button', {
+                      type: 'button',
+                      onClick: () => pick(''),
+                      style: { border: 0, background: 'transparent', color: V11.muted, fontSize: 11.5, cursor: 'pointer', padding: '2px 4px' },
+                      children: '清除',
+                    }) : null,
+                  ],
+                }),
+                jsx('div', {
+                  className: 'ql-day-grid-body',
+                  children: options.map(opt => {
+                    const active = opt.value === String(value ?? '')
+                    return jsx('button', {
+                      type: 'button',
+                      role: 'option',
+                      className: 'ql-select-option ql-day-cell',
+                      disabled: opt.disabled,
+                      'aria-selected': active,
+                      'aria-label': `每月 ${opt.value} 日`,
+                      title: `每月 ${opt.value} 日`,
+                      onClick: () => pick(opt.value),
+                      children: opt.value,
+                    }, opt.value)
+                  }),
+                }),
+              ]
+            : [
+                jsx('style', { children: selectPopoverCss }),
+                ...(!required ? [jsx('button', {
+                  type: 'button',
+                  role: 'option',
+                  className: 'ql-select-option',
+                  'aria-selected': !selectedOption,
+                  onClick: () => pick(''),
+                  children: [
+                    jsx('span', { style: { color: V11.muted }, children: placeholder }),
+                    !selectedOption ? qlIcon(jsx, 'check', 14) : null,
+                  ],
+                }, '__empty__')] : []),
+                ...options.map(opt => {
+                  const active = opt.value === String(value ?? '')
+                  return jsx('button', {
+                    type: 'button',
+                    role: 'option',
+                    className: 'ql-select-option',
+                    disabled: opt.disabled,
+                    'aria-selected': active,
+                    onClick: () => pick(opt.value),
+                    children: [
+                      jsx('span', { style: { overflowWrap: 'anywhere' }, children: opt.label }),
+                      active ? qlIcon(jsx, 'check', 14) : null,
+                    ],
+                  }, opt.value)
+                }),
               ],
-            }, '__empty__')] : []),
-            ...options.map(opt => {
-              const active = opt.value === String(value ?? '')
-              return jsx('button', {
-                type: 'button',
-                role: 'option',
-                className: 'ql-select-option',
-                disabled: opt.disabled,
-                'aria-selected': active,
-                onClick: () => pick(opt.value),
-                children: [
-                  jsx('span', { style: { overflowWrap: 'anywhere' }, children: opt.label }),
-                  active ? qlIcon(jsx, 'check', 14) : null,
-                ],
-              }, opt.value)
-            }),
-          ],
         }) : null,
       ],
     })

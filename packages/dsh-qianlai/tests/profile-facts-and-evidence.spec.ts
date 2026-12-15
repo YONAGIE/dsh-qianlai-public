@@ -8,7 +8,7 @@ import { bookStatus, setCompanyFacts, setOpeningBalances } from '../src/book.js'
 import { closingCheck, EVIDENCE_ROLE_NAMES, evidenceRoleName } from '../src/closing.js'
 import { CompanyOnboarding, effectiveCompanyFacts } from '../src/company-onboarding.js'
 import { dueSoon, upcomingDeadlines } from '../src/deadlines.js'
-import { recordEntry } from '../src/entries.js'
+import { listVouchers, recordEntry } from '../src/entries.js'
 import { checkInvoice } from '../src/invoices.js'
 import { loadPack } from '../src/pack.js'
 import { previewReport } from '../src/report-export.js'
@@ -168,5 +168,57 @@ describe('C-1 凭据中文映射与建档画像同步企业事实', () => {
     })
     const deadlines = upcomingDeadlines(store, pack, new Date('2026-12-13T02:00:00Z'))
     expect(deadlines.accepted && deadlines.items.some(item => item.deadlineId === 'iit.monthly')).toBe(true)
+  })
+
+  it('对公付款餐饮费已挂正式发票时自动满足 receipt 不再误报缺收据，无票餐费仍提示缺 receipt', () => {
+    const store = onboardedBook({ payroll: 'none', social: 'none' })
+    const inv = checkInvoice(store, {
+      invoiceNumber: '26332000002611990002',
+      issueDate: '2026-11-22',
+      buyerName: '合成咨询服务有限公司',
+      buyerTaxId: '91330106MA2K880001',
+      sellerName: '杭州楼外楼餐饮有限公司',
+      amountExclTax: '1782.18',
+      taxRate: '1%',
+      taxAmount: '17.82',
+      totalInclTax: '1800.00',
+    }, NOW)
+    expect(inv).toMatchObject({ accepted: true })
+
+    // 有正规餐饮发票的对公餐费：自动视作已满足 receipt，不报缺件
+    const mealWithInvoice = recordEntry(store, pack, {
+      date: '2026-11-22',
+      summary: '商务客户招待餐费',
+      eventKind: 'meal',
+      facts: { 'settlement.method': 'bank', 'meal.purpose': 'client_entertainment' },
+      amounts: { invoice_total: '1800.00' },
+      invoiceNumber: '26332000002611990002',
+    }, NOW)
+    expect(mealWithInvoice).toMatchObject({ accepted: true, missingEvidence: [] })
+
+    // 既无发票也无收据的对公餐费：仍正常提示缺 receipt
+    const mealWithoutProof = recordEntry(store, pack, {
+      date: '2026-11-23',
+      summary: '临时工作餐费',
+      eventKind: 'meal',
+      facts: { 'settlement.method': 'bank', 'meal.purpose': 'staff_welfare' },
+      amounts: { invoice_total: '200.00' },
+    }, NOW)
+    expect(mealWithoutProof).toMatchObject({ accepted: true, missingEvidence: ['receipt'] })
+
+    const vouchers = listVouchers(store, '2026-11')
+    expect(vouchers.find(v => v.summary === '商务客户招待餐费')?.missingEvidence).toEqual([])
+    expect(vouchers.find(v => v.summary === '临时工作餐费')?.missingEvidence).toEqual(['receipt'])
+
+    const closing = closingCheck(store, pack, '2026-11', NOW)
+    expect(closing.accepted).toBe(true)
+    const missingSummaries = closing.accepted && 'checks' in closing
+      ? closing.checks
+          .flatMap(c => c.blockers as Record<string, unknown>[])
+          .filter(b => b.kind === 'evidence_missing')
+          .map(b => b.summary)
+      : []
+    expect(missingSummaries).not.toContain('商务客户招待餐费')
+    expect(missingSummaries).toContain('临时工作餐费')
   })
 })

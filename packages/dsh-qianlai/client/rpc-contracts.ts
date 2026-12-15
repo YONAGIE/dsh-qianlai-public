@@ -14,6 +14,12 @@ import type {
   WorkbenchSnapshot,
   WorkbenchSubpage,
 } from '../src/workbench.js'
+import type {
+  SankeyLinkData,
+  SankeyNodeData,
+  SankeyTone,
+  WorkbenchSankeyModel,
+} from '../src/workbench-sankey.js'
 
 export type {
   FormField,
@@ -21,8 +27,12 @@ export type {
   OnboardingBrief,
   OnboardingView,
   ReportKind,
+  SankeyLinkData,
+  SankeyNodeData,
+  SankeyTone,
   WorkbenchAction,
   WorkbenchMenuKey,
+  WorkbenchSankeyModel,
   WorkbenchSnapshot,
   WorkbenchSubpage,
 }
