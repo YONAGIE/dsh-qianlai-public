@@ -9,17 +9,32 @@ import type { OnboardingBrief } from '../src/onboarding-brief.js'
 import type { FormField } from '../src/onboarding-fields.js'
 import type { ReportKind } from '../src/report-export.js'
 import type {
+  WorkBriefingAttentionItem,
+  WorkBriefingExpenseItem,
+  WorkBriefingResult,
+  WorkBriefingScope,
+} from '../src/work-briefing.js'
+import type {
   WorkbenchAction,
   WorkbenchMenuKey,
   WorkbenchSnapshot,
   WorkbenchSubpage,
 } from '../src/workbench.js'
 import type {
+  SankeyDrillItem,
   SankeyLinkData,
   SankeyNodeData,
   SankeyTone,
   WorkbenchSankeyModel,
 } from '../src/workbench-sankey.js'
+import type {
+  SankeyTrialCategory,
+  SankeyTrialDocumentClass,
+  SankeyTrialDraft,
+  SankeyTrialItem,
+  SankeyTrialLevers,
+  SankeyTrialParseResult,
+} from '../src/sankey-trial.js'
 
 export type {
   FormField,
@@ -27,9 +42,20 @@ export type {
   OnboardingBrief,
   OnboardingView,
   ReportKind,
+  SankeyDrillItem,
   SankeyLinkData,
   SankeyNodeData,
   SankeyTone,
+  SankeyTrialCategory,
+  SankeyTrialDocumentClass,
+  SankeyTrialDraft,
+  SankeyTrialItem,
+  SankeyTrialLevers,
+  SankeyTrialParseResult,
+  WorkBriefingAttentionItem,
+  WorkBriefingExpenseItem,
+  WorkBriefingResult,
+  WorkBriefingScope,
   WorkbenchAction,
   WorkbenchMenuKey,
   WorkbenchSankeyModel,
@@ -67,6 +93,25 @@ export interface WorkbenchRpcDismissBriefRequest {
   readonly action: 'dismiss-brief'
 }
 
+export interface WorkbenchRpcBriefingRequest {
+  readonly sessionId: string
+  readonly action: 'briefing'
+  readonly scope?: WorkBriefingScope
+  readonly periodKey?: string
+}
+
+export interface WorkbenchRpcSankeyTrialRequest {
+  readonly sessionId: string
+  readonly action: 'sankey-trial'
+  readonly prose?: string
+  readonly existingItems?: readonly SankeyTrialItem[]
+  readonly file?: {
+    readonly name: string
+    readonly mimeType?: string
+    readonly base64: string
+  }
+}
+
 export interface BinaryDownloadPayload {
   readonly accepted: true
   readonly fileName: string
@@ -75,8 +120,19 @@ export interface BinaryDownloadPayload {
 
 export interface RpcMethodMap {
   'qianlai/workbench': {
-    request: WorkbenchRpcSnapshotRequest | WorkbenchRpcDownloadRequest | WorkbenchRpcDismissBriefRequest
-    response: WorkbenchSnapshot | BinaryDownloadPayload | { readonly accepted: true; readonly dismissedAt: string } | RpcRefusal
+    request:
+      | WorkbenchRpcSnapshotRequest
+      | WorkbenchRpcDownloadRequest
+      | WorkbenchRpcDismissBriefRequest
+      | WorkbenchRpcBriefingRequest
+      | WorkbenchRpcSankeyTrialRequest
+    response:
+      | WorkbenchSnapshot
+      | BinaryDownloadPayload
+      | WorkBriefingResult
+      | ({ readonly accepted: true } & SankeyTrialParseResult)
+      | { readonly accepted: true; readonly dismissedAt: string }
+      | RpcRefusal
   }
   'qianlai/company-onboarding': {
     request: Record<string, unknown>

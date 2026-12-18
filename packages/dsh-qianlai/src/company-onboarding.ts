@@ -834,6 +834,46 @@ export class CompanyOnboarding {
     return { accepted: true as const, fields }
   }
 
+  private bankDocumentPreview(record: OnboardingRecord, values: Record<string, unknown>) {
+    const { enterprise } = record
+    const today = todayInChina(this.now())
+    const cleanText = (raw: unknown, max = 200): string => {
+      if (typeof raw !== 'string') return ''
+      const trimmed = raw.trim()
+      if (!trimmed || trimmed.length > max || /[\p{Cc}\p{Cf}]/u.test(trimmed)) return ''
+      return trimmed
+    }
+    const rawHolder = cleanText(values.holder)
+    if (rawHolder && enterprise?.companyName &&
+      normalizeCompanyName(rawHolder) !== normalizeCompanyName(enterprise.companyName)) {
+      return refuse('DOCUMENT_SUBJECT_MISMATCH', '银行开户资料中的账户户名与建档企业不一致。请核对企业后再继续。')
+    }
+    const fields: Record<string, string> = {}
+    const holder = rawHolder || enterprise?.companyName || ''
+    if (holder) fields.holder = holder
+
+    const bank = cleanText(values.bank)
+    if (bank) fields.bank = bank
+
+    const rawNumber = cleanText(values.number ?? values.accountNumber, 48).replace(/[\s\u3000-]+/g, '')
+    if (/^\d{4,34}$/.test(rawNumber)) fields.number = rawNumber
+
+    const rawCurrency = cleanText(values.currency, 20)
+    const currencyMap: Record<string, string> = { 人民币: 'CNY', 美元: 'USD', 港元: 'HKD', 港币: 'HKD', 欧元: 'EUR' }
+    const upperCurrency = currencyMap[rawCurrency] ?? rawCurrency.toUpperCase()
+    fields.currency = /^[A-Z]{3}$/.test(upperCurrency) ? upperCurrency : 'CNY'
+
+    const rawOpened = cleanText(values.openedOn, 20)
+      .replace(/^(\d{4})[年./](\d{1,2})[月./](\d{1,2})日?$/, (_, y: string, m: string, d: string) =>
+        `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`)
+    if (rawOpened && isCalendarDate(rawOpened) && rawOpened <= today) fields.openedOn = rawOpened
+
+    if (!fields.bank && !fields.number && !fields.openedOn) {
+      return refuse('DOCUMENT_EMPTY', '没有读到可核对的银行账户信息。可以换一份清晰资料，或直接在卡片上填写。')
+    }
+    return { accepted: true as const, fields }
+  }
+
   private incompleteBankCard(enterprise: Enterprise | undefined, today: string): CardContent | undefined {
     if (!enterprise || enterprise.bankStatus !== 'provided') return undefined
     if (!enterprise.accounts.length) return { kind: 'bank' }
@@ -1335,7 +1375,33 @@ export class CompanyOnboarding {
       const before = this.activeCard(record, sessionId)?.card
       if (!record.correction && (action === 'review-document' || action === 'fill')) {
         const document = this.documentCard(record)
-        if (action === 'review-document' || document) {
+        const today = todayInChina(this.now())
+        const canPreviewBank = (currentRecord: OnboardingRecord) =>
+          currentRecord.step === 1
+          && Boolean(currentRecord.mode)
+          && (currentRecord.mode !== 'scan' || Boolean(currentRecord.enterprise?.officialTax))
+          && !this.documentCard(currentRecord)
+          && !this.blockerCard(currentRecord)
+          && !availableFields(1, this.stepValues(currentRecord)).some(field => field.key === 'business')
+          && (!currentRecord.enterprise?.bankStatus || currentRecord.enterprise.bankStatus === 'provided' || before?.kind === 'bank')
+        const buildPrefilledBankCard = (currentRecord: OnboardingRecord, bankFields: Record<string, string>): CardContent => {
+          const incomplete = this.incompleteBankCard(currentRecord.enterprise, today)
+          const baseBank = incomplete && incomplete.kind === 'bank'
+            ? incomplete
+            : before?.kind === 'bank'
+              ? { kind: 'bank' as const, ...(before.accountId ? { accountId: before.accountId } : {}), ...(before.title ? { title: before.title } : {}), ...(before.message ? { message: before.message } : {}) }
+              : { kind: 'bank' as const }
+          const earlier = before?.kind === 'bank' ? before.initialValues : undefined
+          const baseInitial = 'initialValues' in baseBank ? baseBank.initialValues : undefined
+          return { ...baseBank, initialValues: { ...earlier, ...baseInitial, ...bankFields } }
+        }
+        if (action === 'review-document' && documentKind === 'bank') {
+          if (!canPreviewBank(record))
+            return refuse('DOCUMENT_STEP', '请先完成当前建档步骤，再核对这份资料。')
+          const reviewed = this.bankDocumentPreview(record, supplied)
+          if (!reviewed.accepted) return reviewed
+          content = buildPrefilledBankCard(record, reviewed.fields)
+        } else if (action === 'review-document' || document) {
           if (!document || (action === 'review-document' && documentKind !== document.documentKind))
             return refuse('DOCUMENT_STEP', '请先完成当前建档步骤，再核对这份资料。')
           const reviewed = this.documentPreview(record, document, supplied)
@@ -1354,9 +1420,32 @@ export class CompanyOnboarding {
           if (record.step === 4) return refuse('STEP_UNAVAILABLE', '请通过对话里的确认卡继续。')
           if (!record.mode || (record.mode === 'scan' && !record.enterprise?.officialTax))
             return refuse('DOCUMENT_STEP', '请先选择建档方式，或完成当前扫码步骤。')
-          const saved = this.saveFields(record, availableFields(record.step, this.stepValues(record)), values)
-          if (!saved.accepted) return saved
-          record = this.record()
+          const bankKeys = new Set(['holder', 'bank', 'number', 'accountNumber', 'currency', 'openedOn'])
+          const bankSupplied: Record<string, unknown> = {}
+          const otherSupplied: Record<string, unknown> = {}
+          for (const [k, v] of Object.entries(supplied)) {
+            if (record.step === 1 && bankKeys.has(k)) bankSupplied[k] = v
+            else otherSupplied[k] = v
+          }
+          const hasOther = Object.keys(otherSupplied).length > 0
+          const hasBank = Object.keys(bankSupplied).length > 0
+          if (hasOther || !hasBank) {
+            const saved = this.saveFields(record, availableFields(record.step, this.stepValues(record)), hasOther ? otherSupplied : values)
+            if (!saved.accepted) return saved
+            record = this.record()
+          }
+          if (hasBank) {
+            if (canPreviewBank(record)) {
+              const reviewed = this.bankDocumentPreview(record, bankSupplied)
+              if (!reviewed.accepted) {
+                if (!hasOther) return reviewed
+              } else {
+                content = buildPrefilledBankCard(record, reviewed.fields)
+              }
+            } else if (!hasOther) {
+              return refuse('DOCUMENT_STEP', '请先完成当前建档步骤，再核对这份资料。')
+            }
+          }
         }
       }
       const stored = this.activeCard(record, sessionId)?.card
@@ -1373,7 +1462,7 @@ export class CompanyOnboarding {
       const active = stored?.kind === 'source' || stored?.kind === 'upload' ? undefined : stored
       if (!active) content ??= this.nextCard(record)
       const card = content ? this.issueCard(sessionId, content) : active
-      const needsDocumentConfirmation = card?.kind === 'document' && Boolean(card.initialValues)
+      const needsDocumentConfirmation = (card?.kind === 'document' || card?.kind === 'bank') && Boolean(card.initialValues)
       const latest = this.record()
       const { enterprise, accounting, payroll } = latest
       const draftSummary = {

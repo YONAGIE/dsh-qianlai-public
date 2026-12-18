@@ -3,69 +3,28 @@ import { formatCents, type AccountingPackPayload } from '@moneycome/fintax-core'
 import { packParameter } from './entries.js'
 import type { LoadedPack } from './pack.js'
 import { balanceTransferItems } from './reports.js'
+import {
+  buildExecutiveCommentary,
+  type SankeyDrillItem,
+  type SankeyKpiItem,
+  type SankeyLinkData,
+  type SankeyNodeData,
+  type SankeyTone,
+  type WorkbenchSankeyModel,
+} from './sankey-trial.js'
 import type { BookStore } from './store.js'
+import type { VoucherRecord } from './store-types.js'
+
+export type {
+  SankeyDrillItem,
+  SankeyKpiItem,
+  SankeyLinkData,
+  SankeyNodeData,
+  SankeyTone,
+  WorkbenchSankeyModel,
+}
 
 const PROFIT_REPORT = 'report.profit'
-
-export type SankeyTone =
-  | 'income'
-  | 'income2'
-  | 'income3'
-  | 'hub'
-  | 'profit'
-  | 'net'
-  | 'cost'
-  | 'costWarm'
-  | 'costSoft'
-  | 'amber'
-  | 'muted'
-
-export interface SankeyKpiItem {
-  readonly label: string
-  readonly value: string
-  readonly sub: string
-  readonly tone: '' | 'profit' | 'loss'
-}
-
-export interface SankeyNodeData {
-  readonly id: string
-  readonly col: number
-  readonly label: string
-  readonly valueCents: number
-  readonly formattedAmount: string
-  readonly pctText: string
-  readonly tone: SankeyTone
-  readonly insight: string
-  readonly askPrompt: string
-  readonly dashed?: boolean
-  readonly accent?: boolean
-  readonly accentLoss?: boolean
-  readonly labelPos?: 'top' | 'bottom'
-}
-
-export interface SankeyLinkData {
-  readonly source: string
-  readonly target: string
-  readonly valueCents: number
-  readonly formattedAmount: string
-  readonly pctText: string
-  readonly tone: SankeyTone
-  readonly dashed?: boolean
-}
-
-export interface WorkbenchSankeyModel {
-  readonly mode: 'empty' | 'profit' | 'loss' | 'partial'
-  readonly badge: string
-  readonly badgeTone: 'green' | 'amber' | 'coral' | 'neutral'
-  readonly title: string
-  readonly emptyHeadline?: string
-  readonly emptyDetail?: string
-  readonly kpis: readonly SankeyKpiItem[]
-  readonly colTitles: readonly string[]
-  readonly baseTotalCents: number
-  readonly nodes: readonly SankeyNodeData[]
-  readonly links: readonly SankeyLinkData[]
-}
 
 function formatCny(cents: bigint, compactZeroCents = true): string {
   const negative = cents < 0n
@@ -118,6 +77,8 @@ interface SubjectSlice {
   readonly cents: bigint
   readonly lineId: string
   readonly subjectCode?: string
+  readonly voucherSummaryKey?: string
+  readonly mergedSubjectCodes?: readonly string[]
 }
 
 function extractSubjectSlices(
@@ -211,6 +172,7 @@ function expandSingleSubjectByVouchers(
       cents,
       lineId: target.lineId,
       subjectCode: targetCode,
+      voucherSummaryKey: label,
     })
   }
   if (entries.length > maxSlices) {
@@ -232,9 +194,111 @@ function expandSingleSubjectByVouchers(
 function capSlices(slices: readonly SubjectSlice[], maxCount: number, otherId: string, otherLabel: string, lineId: string): SubjectSlice[] {
   if (slices.length <= maxCount) return [...slices]
   const head = slices.slice(0, maxCount - 1)
-  const tailCents = slices.slice(maxCount - 1).reduce((sum, s) => sum + s.cents, 0n)
+  const tail = slices.slice(maxCount - 1)
+  const tailCents = tail.reduce((sum, s) => sum + s.cents, 0n)
   if (tailCents <= 0n) return head
-  return [...head, { id: otherId, label: otherLabel, cents: tailCents, lineId }]
+  const mergedSubjectCodes = [...new Set(tail.map(s => s.subjectCode).filter((c): c is string => Boolean(c)))]
+  return [...head, { id: otherId, label: otherLabel, cents: tailCents, lineId, ...(mergedSubjectCodes.length ? { mergedSubjectCodes } : {}) }]
+}
+
+function collectVouchersForCodes(
+  vouchers: readonly VoucherRecord[],
+  codes: ReadonlySet<string>,
+  normal: ReadonlyMap<string, string>,
+  summaryKey?: string,
+  category?: 'revenue' | 'direct_cost' | 'opex' | 'tax',
+): SankeyDrillItem[] {
+  if (codes.size === 0) return []
+  const items: SankeyDrillItem[] = []
+  for (const v of vouchers) {
+    if (summaryKey && cleanVoucherSummary(v.summary) !== summaryKey) continue
+    let delta = 0n
+    for (const leg of v.legs) {
+      if (!codes.has(leg.subjectCode)) continue
+      const isDebitNormal = normal.get(leg.subjectCode) === 'debit'
+      delta += (leg.direction === 'debit') === isDebitNormal ? leg.amountCents : -leg.amountCents
+    }
+    if (delta <= 0n) continue
+    items.push({
+      id: `${v.voucherNo}`,
+      voucherNo: v.voucherNo,
+      date: v.voucherDate,
+      title: v.summary,
+      amountCents: toSafeNumber(delta),
+      formattedAmount: formatCny(delta),
+      ...(category ? { category } : {}),
+    })
+  }
+  return items.sort((a, b) => b.amountCents - a.amountCents).slice(0, 12)
+}
+
+function attachDrillItems(
+  nodes: readonly SankeyNodeData[],
+  vouchers: readonly VoucherRecord[],
+  payload: AccountingPackPayload,
+  slices: readonly SubjectSlice[],
+  revenueLineIds: readonly string[],
+  expenseLineIds: readonly string[],
+): SankeyNodeData[] {
+  const normal = new Map(payload.catalogs[0]!.subjects.map(s => [s.subjectCode, s.normalBalance]))
+  const codesForLines = (lineIds: readonly string[]) => {
+    const out = new Set<string>()
+    for (const line of payload.reportLines) {
+      if (line.reportId === PROFIT_REPORT && lineIds.includes(line.lineId)) {
+        for (const c of line.subjectCodes) out.add(c)
+      }
+    }
+    return out
+  }
+  const sliceMap = new Map(slices.map(s => [s.id, s]))
+  const revCodes = codesForLines(revenueLineIds)
+  const costCodes = codesForLines(['line.cost'])
+  const taxCodes = codesForLines(['line.tax_surcharge', 'line.income_tax'])
+  const allExpCodes = codesForLines(expenseLineIds)
+  const periodCodes = new Set([...allExpCodes].filter(c => !costCodes.has(c) && !taxCodes.has(c)))
+
+  return nodes.map(node => {
+    if (node.dashed || node.drillItems?.length) return node
+    const slice = sliceMap.get(node.id)
+    if (slice) {
+      const codes = new Set<string>()
+      if (slice.subjectCode) codes.add(slice.subjectCode)
+      if (slice.mergedSubjectCodes) for (const c of slice.mergedSubjectCodes) codes.add(c)
+      if (codes.size === 0) {
+        for (const c of codesForLines([slice.lineId])) codes.add(c)
+      }
+      const cat = revenueLineIds.includes(slice.lineId)
+        ? 'revenue'
+        : slice.lineId === 'line.cost'
+          ? 'direct_cost'
+          : (slice.lineId === 'line.tax_surcharge' || slice.lineId === 'line.income_tax')
+            ? 'tax'
+            : 'opex'
+      const drill = collectVouchersForCodes(vouchers, codes, normal, slice.voucherSummaryKey, cat)
+      return drill.length > 0 ? { ...node, drillItems: drill } : node
+    }
+    if (node.id === 'rev_total') {
+      const drill = collectVouchersForCodes(vouchers, revCodes, normal, undefined, 'revenue')
+      return drill.length > 0 ? { ...node, drillItems: drill } : node
+    }
+    if (node.id === 'direct_cost') {
+      const drill = collectVouchersForCodes(vouchers, costCodes, normal, undefined, 'direct_cost')
+      return drill.length > 0 ? { ...node, drillItems: drill } : node
+    }
+    if (node.id === 'period_expense') {
+      const drill = collectVouchersForCodes(vouchers, periodCodes, normal, undefined, 'opex')
+      return drill.length > 0 ? { ...node, drillItems: drill } : node
+    }
+    if (node.id === 'expense_pool') {
+      const drill = collectVouchersForCodes(vouchers, allExpCodes, normal, undefined, 'opex')
+      return drill.length > 0 ? { ...node, drillItems: drill } : node
+    }
+    if (node.id === 'tax_total' || node.id === 'tax_other') {
+      const drill = collectVouchersForCodes(vouchers, taxCodes, normal, undefined, 'tax')
+      return drill.length > 0 ? { ...node, drillItems: drill } : node
+    }
+    return node
+  })
 }
 
 function expenseTone(lineId: string, index: number): SankeyTone {
@@ -300,6 +364,9 @@ export function buildWorkbenchSankey(
     }
   }
 
+  const excludeSet = new Set(exclude)
+  const activeVouchers = store.vouchers({ periodKey: activePeriod }).filter(v => !v.voided && !excludeSet.has(v.eventKind))
+
   // 若主营业务收入 / 主营业务成本在单一科目下包含多笔不同业务凭证，严格守恒地拆成细粒度业务线
   const revenueSlices = capSlices(
     expandSingleSubjectByVouchers(store, activePeriod, exclude, rawRevenueSlices, '6001', 'credit', 4, '其他主营收入'),
@@ -309,8 +376,9 @@ export function buildWorkbenchSankey(
     'line.revenue',
   )
   const expenseSlices = expandSingleSubjectByVouchers(store, activePeriod, exclude, rawExpenseSlices, '6401', 'debit', 3, '其他直接成本')
+  const allKnownSlices = [...revenueSlices, ...expenseSlices]
 
-  // B. 仅有收入、尚无支出：半边真实收入 + 右侧待补虚线占位
+  // B. 仅有收入、尚无支出：半边真实收入 + 右侧待补虚线占位（不编造假预估金额）
   if (totalRevenue > 0n && totalExpense === 0n) {
     const estCost = (totalRevenue * 55n) / 100n
     const estNet = totalRevenue - estCost
@@ -341,10 +409,10 @@ export function buildWorkbenchSankey(
       {
         id: 'wait_net',
         col: 2,
-        label: '预估经营净利（待补）',
+        label: '经营净利（待补支出）',
         valueCents: toSafeNumber(estNet),
-        formattedAmount: formatCny(estNet),
-        pctText: formatPct(estNet, totalRevenue),
+        formattedAmount: '待核算',
+        pctText: '补支出即算',
         tone: 'net',
         dashed: true,
         insight: '补齐本月成本与费用票据后，将按真实凭证精确计算净利润。',
@@ -355,8 +423,8 @@ export function buildWorkbenchSankey(
         col: 2,
         label: '成本与费用（待补）',
         valueCents: toSafeNumber(estCost),
-        formattedAmount: formatCny(estCost),
-        pctText: formatPct(estCost, totalRevenue),
+        formattedAmount: '待补录',
+        pctText: '发票据即补齐',
         tone: 'muted',
         dashed: true,
         insight: '把本月进项发票、银行对账单或工资表发给张姐，右侧流向马上自动补全。',
@@ -377,8 +445,8 @@ export function buildWorkbenchSankey(
         source: 'rev_total',
         target: 'wait_net',
         valueCents: toSafeNumber(estNet),
-        formattedAmount: formatCny(estNet),
-        pctText: formatPct(estNet, totalRevenue),
+        formattedAmount: '待核算',
+        pctText: '待补',
         tone: 'net',
         dashed: true,
       },
@@ -386,8 +454,8 @@ export function buildWorkbenchSankey(
         source: 'rev_total',
         target: 'wait_cost',
         valueCents: toSafeNumber(estCost),
-        formattedAmount: formatCny(estCost),
-        pctText: formatPct(estCost, totalRevenue),
+        formattedAmount: '待补录',
+        pctText: '待补',
         tone: 'muted',
         dashed: true,
       },
@@ -398,14 +466,21 @@ export function buildWorkbenchSankey(
       badge: `${periodLabel} · 已录收入，支出待补`,
       badgeTone: 'amber',
       title: '已画出本月收入，补齐支出即算真实净利',
+      commentary: buildExecutiveCommentary({
+        periodLabel,
+        totalRevenueCents: toSafeNumber(totalRevenue),
+        directCostCents: 0,
+        periodExpenseCents: 0,
+        taxCents: 0,
+      }),
       kpis: [
         { label: '已入账收入', value: formatCny(totalRevenue), sub: `${revenueSlices.length} 项来源`, tone: '' },
         { label: '成本与费用', value: '待补录', sub: '发发票或流水即刻更新', tone: '' },
         { label: '本月净利润', value: '待核算', sub: '补齐支出后实时算出', tone: '' },
       ],
-      colTitles: ['收入来源', '已确认总收入', '去向预估（待补）'],
+      colTitles: ['收入来源', '已确认总收入', '去向（待补）'],
       baseTotalCents: toSafeNumber(totalRevenue),
-      nodes,
+      nodes: attachDrillItems(nodes, activeVouchers, payload, allKnownSlices, revenueIds, expenseIds),
       links,
     }
   }
@@ -418,6 +493,92 @@ export function buildWorkbenchSankey(
   const directTotal = directCostsAll.reduce((sum, s) => sum + s.cents, 0n)
   const taxTotal = taxExpensesAll.reduce((sum, s) => sum + s.cents, 0n)
   const periodTotal = periodExpensesAll.reduce((sum, s) => sum + s.cents, 0n)
+  const topExpenseSlice = [...expenseSlices].sort((a, b) => (b.cents > a.cents ? 1 : b.cents < a.cents ? -1 : 0))[0]
+
+  // B2. 仅有支出、尚无收入：左侧虚线占位「本月收入（待补）」+ 右侧真实支出明细（不误判为经营亏损）
+  if (totalRevenue === 0n && totalExpense > 0n) {
+    const flatExpenses = capSlices(expenseSlices, 6, 'exp_other', '其他支出', 'line.admin')
+    const nodes: SankeyNodeData[] = [
+      {
+        id: 'wait_rev',
+        col: 0,
+        label: '本月收入（待补）',
+        valueCents: toSafeNumber(totalExpense),
+        formattedAmount: '待补录',
+        pctText: '补收入即算净利',
+        tone: 'income',
+        dashed: true,
+        insight: `${periodLabel}尚未录销项收入，把销项发票或回款流水发给张姐后即可精确核算盈亏。`,
+        askPrompt: `${activePeriod} 已经录了支出，帮我核对还差哪些销项收入没入账？`,
+      },
+      {
+        id: 'expense_pool',
+        col: 1,
+        label: '已入账总支出',
+        valueCents: toSafeNumber(totalExpense),
+        formattedAmount: formatCny(totalExpense),
+        pctText: '100.0%',
+        tone: 'hub',
+        labelPos: 'top',
+        insight: `${periodLabel}已入账支出合计 ${formatCny(totalExpense)}（${expenseSlices.length} 项）。`,
+        askPrompt: `帮我汇总 ${activePeriod} 已入账的各项支出明细`,
+      },
+      ...flatExpenses.map((s, idx) => ({
+        id: s.id,
+        col: 2,
+        label: s.label,
+        valueCents: toSafeNumber(s.cents),
+        formattedAmount: formatCny(s.cents),
+        pctText: formatPct(s.cents, totalExpense),
+        tone: expenseTone(s.lineId, idx),
+        insight: `占本月已录支出 ${formatPct(s.cents, totalExpense)}。`,
+        askPrompt: `帮我拆解 ${activePeriod}「${s.label}（${formatCny(s.cents)}）」的明细凭证`,
+      })),
+    ]
+    const links: SankeyLinkData[] = [
+      {
+        source: 'wait_rev',
+        target: 'expense_pool',
+        valueCents: toSafeNumber(totalExpense),
+        formattedAmount: '待补录',
+        pctText: '待补',
+        tone: 'income',
+        dashed: true,
+      },
+      ...flatExpenses.map((s, idx) => ({
+        source: 'expense_pool',
+        target: s.id,
+        valueCents: toSafeNumber(s.cents),
+        formattedAmount: formatCny(s.cents),
+        pctText: formatPct(s.cents, totalExpense),
+        tone: expenseTone(s.lineId, idx),
+      })),
+    ]
+    return {
+      mode: 'partial_expense',
+      badge: `${periodLabel} · 已录支出，收入待补`,
+      badgeTone: 'amber',
+      title: '已画出本月支出，补齐收入即算真实净利',
+      commentary: buildExecutiveCommentary({
+        periodLabel,
+        totalRevenueCents: 0,
+        directCostCents: toSafeNumber(directTotal),
+        periodExpenseCents: toSafeNumber(periodTotal),
+        taxCents: toSafeNumber(taxTotal),
+        topExpenseLabel: topExpenseSlice?.label,
+        topExpenseCents: topExpenseSlice ? toSafeNumber(topExpenseSlice.cents) : 0,
+      }),
+      kpis: [
+        { label: '本月总营收', value: '待补录', sub: '发销项发票或流水即更新', tone: '' },
+        { label: '已入账支出', value: formatCny(totalExpense), sub: `${expenseSlices.length} 项支出`, tone: '' },
+        { label: '本月净利润', value: '待核算', sub: '补齐收入后实时算出', tone: '' },
+      ],
+      colTitles: ['收入（待补）', '已入账总支出', '支出明细'],
+      baseTotalCents: toSafeNumber(totalExpense),
+      nodes: attachDrillItems(nodes, activeVouchers, payload, [...allKnownSlices, ...flatExpenses], revenueIds, expenseIds),
+      links,
+    }
+  }
 
   // C. 经营亏损态（支出 > 收入）：左侧虚线自动补齐「经营亏损缺口」
   if (totalExpense > totalRevenue) {
@@ -576,6 +737,15 @@ export function buildWorkbenchSankey(
       badge: `${periodLabel} · 支出超过营收（自动补口）`,
       badgeTone: 'coral',
       title: '本月支出超过营收，资金缺口流去了哪里？',
+      commentary: buildExecutiveCommentary({
+        periodLabel,
+        totalRevenueCents: toSafeNumber(totalRevenue),
+        directCostCents: toSafeNumber(directTotal),
+        periodExpenseCents: toSafeNumber(periodTotal),
+        taxCents: toSafeNumber(taxTotal),
+        topExpenseLabel: topExpenseSlice?.label,
+        topExpenseCents: topExpenseSlice ? toSafeNumber(topExpenseSlice.cents) : 0,
+      }),
       kpis: [
         { label: '本月营收', value: formatCny(totalRevenue), sub: `覆盖支出 ${formatPct(totalRevenue, base)}`, tone: '' },
         { label: '总成本与费用', value: formatCny(totalExpense), sub: `${expenseSlices.length} 项支出`, tone: '' },
@@ -583,7 +753,7 @@ export function buildWorkbenchSankey(
       ],
       colTitles: useFourCols ? ['资金来源与补口', '总资金池', '成本与费用', '支出明细'] : ['资金来源与补口', '总资金池', '支出明细'],
       baseTotalCents: toSafeNumber(base),
-      nodes,
+      nodes: attachDrillItems(nodes, activeVouchers, payload, [...allKnownSlices, ...directCosts, ...otherExpenses], revenueIds, expenseIds),
       links,
     }
   }
@@ -967,6 +1137,15 @@ export function buildWorkbenchSankey(
     badge: `${periodLabel} · 本机账本实时驱动`,
     badgeTone: 'green',
     title: '钱从哪来，又流去了哪？',
+    commentary: buildExecutiveCommentary({
+      periodLabel,
+      totalRevenueCents: toSafeNumber(totalRevenue),
+      directCostCents: toSafeNumber(directTotal),
+      periodExpenseCents: toSafeNumber(periodTotal),
+      taxCents: toSafeNumber(taxTotal),
+      topExpenseLabel: topExpenseSlice?.label,
+      topExpenseCents: topExpenseSlice ? toSafeNumber(topExpenseSlice.cents) : 0,
+    }),
     kpis: [
       { label: '本月总营收', value: formatCny(totalRevenue), sub: `${revenueSlices.length} 项收入`, tone: '' },
       { label: '成本与费用', value: formatCny(totalExpense), sub: `占比 ${formatPct(totalExpense, base)}`, tone: '' },
@@ -979,7 +1158,7 @@ export function buildWorkbenchSankey(
     ],
     colTitles,
     baseTotalCents: toSafeNumber(base),
-    nodes,
+    nodes: attachDrillItems(nodes, activeVouchers, payload, allKnownSlices, revenueIds, expenseIds),
     links,
   }
 }

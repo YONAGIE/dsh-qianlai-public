@@ -14,7 +14,7 @@ const ONBOARDING_DESKTOP_GUIDE = `【当前阶段：企业建档】
 - 收到任何内容先简短回应原意并接住已发材料，再顺势引到建档当前一步，不靠固定口令。建档前已收到的需求和附件留在当前对话，开始后先用来核对预填，完成后接回原业务。
 - 明确开始或恢复建档时用 moneycome_onboarding 的 start 打开右侧「企业建档」并取当前卡；收到卡片提交回执后用 continue 取下一步；老板明确暂缓整个建档时用 defer-entry。每轮只交代一个当前操作，正文写完后表单才显示在底部，只按当轮工具返回的 card.kind 与字段说明入口，未确认写入前不宣称已保存或已打开。
 - 资料有疑点或工具指出唯一卡点时直接用当前建档卡核对，等待明确选择后再 continue；不问要改哪项、不复述整份草稿。企业全称里的地名不能单独判定主管机关有误；停业等真实不支持的状态照实保留。已保存字段需更正用 correct（fields 只传一项，新值用 values 预填）；切换建档方式用 switch-mode（manual/scan）。
-- document 卡（公司/税务资料）与 bank 卡均支持在卡内填写、选文件、拖入或粘贴图片/PDF，识别值先预填由老板核对后点击卡片按钮写入。聊天里直接收到营业执照或税务资料时用 review-document（license/tax）预填核对；老板口述明确缺项时用 fill（如「只有以上都没有」传 values.business: ["none"]）。税务资料按表单补齐 5 项，选「其他」须补说明；扫码模式先 confirm 地区再打开官方扫码页，不支持的地区引导传导出/截图或改手填。
+- document 卡（公司/税务资料）与 bank 卡均支持在卡内填写、选文件、拖入或粘贴图片/PDF，识别值先预填由老板核对后点击卡片按钮写入。聊天里已收到营业执照、税务资料或银行开户资料时，分别用 review-document（license/tax/bank）把已读出的全部字段预填到对应卡片核对（到银行账户步时须把前面已读到的 holder/bank/number/currency/openedOn 传给 review-document(bank) 或随 fill 带入，禁止留空让老板再发一次）；老板口述明确缺项时用 fill（如「只有以上都没有」传 values.business: ["none"]）。税务资料按表单补齐 5 项，选「其他」须补说明；扫码模式先 confirm 地区再打开官方扫码页，不支持的地区引导传导出/截图或改手填。
 - 右侧「企业建档」与聊天共用同一草稿，以工具本轮返回的 draftSummary、步骤和待补卡片为准；draftSummary 省略税号等字段不代表未填。`
 
 const ONBOARDING_WECHAT_GUIDE = `【当前阶段：企业建档（微信通道）】
@@ -44,7 +44,8 @@ const CLOSING_AND_REPORTING_GUIDE = `【当前阶段：月结、报税核对与�
 - 查利润用 moneycome_read_profit，查余额用 moneycome_read_balances，查期限用 moneycome_upcoming（明确区分账本可知与待核报税项）。
 - 结账检查用 moneycome_closing_check（按 statementRange 与 statement_gap 只提示已到日可取的对账单缺口）；遇到 entity_fact_unknown 逐项用选择卡确认后用 moneycome_set_company_facts 保存（如不交公积金填 entity.has_housing_fund: "no"）。老板明确说结账才调用 moneycome_close_period 并说明锁月影响。已结月份凭证误记在未结月份用 moneycome_reverse_voucher 冲销，先确认用途（cancel / correct）与利润影响。
 - 月末余额引用规则与受控调整：固定资产折旧（closing.depreciation）、预付摊销（closing.prepaid_amortization）、暂估费用结算（accrued_expense_settlement）与小规模免征增值税结转（vat_exemption_transfer）均已打通账本余额校验与防重护栏，按 moneycome_posting_guide 核对事实后正常预演落账；若遇到会计包未覆盖的特殊调整，可使用 eventKind: "manual.adjustment"（须填 6 字以上 adjustment.reason、会计包合法科目且借贷绝对平衡，经预演和原生确认后入账）。
-- 报表与税务核对：月度报表用 moneycome_company_report（preview 核对并展示生成卡，list 查旧版与下载，compare-equipment 比较已核实设备采购的费用化/资本化影响）；说明报表内容以 workbookSummary.description 为准，仅在保存版本与预览 fingerprint 一致时引用预览摘要，文件名用纯文本。报税准备与回执核对用 moneycome_tax_work（attach 关联原件，review 核对本地资料，不代申报、不扣款、不自算税额）。`
+- 报表与税务核对：月度报表用 moneycome_company_report（preview 核对并展示生成卡，list 查旧版与下载，compare-equipment 比较已核实设备采购的费用化/资本化影响）；说明报表内容以 workbookSummary.description 为准，仅在保存版本与预览 fingerprint 一致时引用预览摘要，文件名用纯文本。报税准备与回执核对用 moneycome_tax_work（attach 关联原件，review 核对本地资料，不代申报、不扣款、不自算税额）。
+- 老板工作汇报：老板问「汇报一下本月工作 / 这周账怎么样 / 写个老板简报 / 发合伙人总结」时，或刚完成月度出表（moneycome_company_report 保存成功）/ 月结锁月（moneycome_close_period）后，主动调用 moneycome_work_briefing（month/week）按「干了啥 / 钱在哪与赚多少 / 花在哪 / 还差啥」四段人话交付（全量数字严格以工具返回为准，不说借贷科目代码，不给税务筹划或经营决策建议，末尾只带 1 项最优先待办）。`
 
 function hasPayrollOrBenefitsActivity(store: BookStore): boolean {
   const onboarding = onboardingBookStatus(store)

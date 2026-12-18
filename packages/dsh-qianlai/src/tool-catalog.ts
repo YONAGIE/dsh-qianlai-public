@@ -59,6 +59,7 @@ import {
 } from './tool-schemas.js'
 import { materialSource, parseReferencedUpload, readUpload, type MaterialSource, type UploadOptions, type UploadResult } from './uploads.js'
 import { isIntroductionSession, isWechatSession, loginControl, type LoginAction } from './wechat/control.js'
+import { readWorkBriefing, type WorkBriefingScope } from './work-briefing.js'
 import { readWorkMatter, saveWorkMatter, saveWorkNote, workProgress } from './work-progress.js'
 
 export interface UserQuestionAnswer {
@@ -140,15 +141,15 @@ function registerOnboardingAndWorkTools(deps: ToolCatalogDeps): (() => void)[] {
   return [
     tool(
       'moneycome_onboarding',
-      '企业建档与档案维护（桌面/网页）。建档中：start 开始/恢复，continue 下一步，defer-entry 暂缓，review-document（license/tax）预填，fill 填口述明确项，correct 单项更正，switch-mode（manual/scan）切方式。建档后：read-profile/edit-profile 查改单项（银行尾号改 accountTail 留前导零），add-bank-account 补登记对公户，review-handoff 确认历史交接。仅卡片保存后写入，不推断缺项、不收集密码或验证码。',
+      '企业建档与档案维护（桌面/网页）。建档中：start 开始/恢复，continue 下一步，defer-entry 暂缓，review-document（license/tax/bank）预填，fill 填口述明确项，correct 单项更正，switch-mode（manual/scan）切方式。建档后：read-profile/edit-profile 查改单项（银行尾号改 accountTail 留前导零），add-bank-account 补登记对公户，review-handoff 确认历史交接。仅卡片保存后写入，不推断缺项、不收集密码或验证码。',
       {
         action: { type: 'string', enum: ['start', 'continue', 'defer-entry', 'fill', 'review-document', 'switch-mode', 'correct', 'read-profile', 'edit-profile', 'add-bank-account', 'review-handoff'] },
         mode: { type: 'string', enum: ['scan', 'manual'], description: 'switch-mode 目标方式' },
-        documentKind: { type: 'string', enum: ['license', 'tax'], description: 'review-document 证件类型' },
+        documentKind: { type: 'string', enum: ['license', 'tax', 'bank'], description: 'review-document 证件类型' },
         fields: { type: 'array', items: { type: 'string' }, description: '单项字段名：companyName/taxId/establishedOn/business/taxAuthority/taxpayerIdentity/taxStatus/incomeMethod/accountingSystem/bankAccounts/bankStatus/accountTail/holder/bank/currency/openedOn/history/lastMonth/startMonth/payroll/payday/social' },
         currentAccountTail: str('银行档案查改时的现尾号（4位，勿传新尾号）'),
         values: {
-          ...stringMap('明确字段值（日期 YYYY-MM-DD，月 YYYY-MM，accountTail 4位留前导零，扫码区传 province/city，review-handoff 传 handoffId）'),
+          ...stringMap('明确字段值（日期 YYYY-MM-DD，月 YYYY-MM，bank 预填传 holder/bank/number/currency/openedOn，accountTail 4位留前导零，扫码区传 province/city，review-handoff 传 handoffId）'),
           properties: {
             business: {
               type: 'array',
@@ -1036,6 +1037,25 @@ function registerStatementAndClosingTools(deps: ToolCatalogDeps): (() => void)[]
       periodKey,
       ['periodKey'],
       (a) => closePeriod(store, pack, String(a.periodKey ?? ''), new Date()),
+    ),
+    tool(
+      'moneycome_work_briefing',
+      '只读生成老板月度/周度财务工作汇报（四段确定性汇总与可转发纯文本，不含科目代码）。',
+      {
+        scope: { type: 'string', enum: ['month', 'week'], description: 'month 月报 / week 周报' },
+        periodKey: str('可选 YYYY-MM'),
+      },
+      [],
+      (a) =>
+        readWorkBriefing(
+          store,
+          pack,
+          {
+            ...(a.scope === 'week' || a.scope === 'month' ? { scope: a.scope as WorkBriefingScope } : {}),
+            ...(typeof a.periodKey === 'string' && a.periodKey.trim() ? { periodKey: a.periodKey.trim() } : {}),
+          },
+          new Date(),
+        ),
     ),
   ]
 }

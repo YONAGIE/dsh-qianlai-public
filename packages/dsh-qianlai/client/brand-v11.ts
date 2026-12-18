@@ -348,6 +348,71 @@ const GLOBAL_CSS = `
 @container (max-width: 500px) {
   .ql-wb-dock { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+/* 宽栏与全屏放大模式：顶部与底部内容随桑基图 SVG 同比例放大，避免全屏时下方字号显得过小 */
+@container (min-width: 960px) {
+  .ql-wb-header { padding-bottom: 6px !important; gap: 12px !important; }
+  .ql-wb-company { font-size: 17.5px !important; }
+  .ql-wb-meta { font-size: 13px !important; }
+  .ql-wb-header .ql-pill-tab, .ql-wb-header button { font-size: 13px !important; padding: 5px 12px !important; }
+  .ql-sankey-title { font-size: 17.5px !important; }
+  .ql-sankey-badge { font-size: 12.5px !important; padding: 3px 10px !important; }
+  .ql-sankey-hint { font-size: 12.5px !important; }
+  .ql-sankey-action { font-size: 13px !important; padding: 5px 12px !important; }
+  .ql-sankey-kpi { padding: 10px 20px !important; gap: 24px !important; }
+  .ql-sankey-kpi-label { font-size: 13px !important; }
+  .ql-sankey-kpi-val { font-size: 18px !important; }
+  .ql-sankey-kpi-sub { font-size: 12.5px !important; }
+  .ql-sankey-drill { padding: 13px 20px !important; gap: 10px !important; }
+  .ql-drill-title { font-size: 15px !important; }
+  .ql-drill-amt { font-size: 14.5px !important; }
+  .ql-drill-insight { font-size: 13.5px !important; }
+  .ql-drill-row { padding: 8px 14px !important; font-size: 13.5px !important; border-radius: 10px !important; }
+  .ql-drill-meta { font-size: 12.5px !important; }
+  .ql-drill-btn { font-size: 13px !important; padding: 5px 13px !important; }
+  .ql-sankey-commentary { padding: 11px 20px !important; font-size: 13.5px !important; gap: 10px !important; }
+  .ql-wb-hero { padding: 12px 18px !important; gap: 12px !important; }
+  .ql-wb-hero > div:first-child > span:first-child { font-size: 13px !important; padding: 4px 11px !important; }
+  .ql-wb-hero-title { font-size: 15px !important; }
+  .ql-wb-hero-meta { font-size: 13px !important; }
+  .ql-wb-hero-btn { font-size: 13.5px !important; padding: 7px 14px !important; }
+  .ql-wb-dock { gap: 12px !important; }
+  .ql-menu-card { padding: 13px 16px !important; gap: 6px !important; }
+  .ql-menu-title { font-size: 14px !important; gap: 7px !important; }
+  .ql-menu-value { font-size: 17px !important; }
+  .ql-menu-sub { font-size: 12.5px !important; }
+}
+@container (min-width: 1260px) {
+  .ql-wb-header { padding-bottom: 8px !important; gap: 14px !important; }
+  .ql-wb-company { font-size: 20px !important; }
+  .ql-wb-meta { font-size: 14px !important; }
+  .ql-wb-header .ql-pill-tab, .ql-wb-header button { font-size: 14px !important; padding: 6px 14px !important; }
+  .ql-sankey-title { font-size: 19px !important; }
+  .ql-sankey-badge { font-size: 13.5px !important; padding: 4px 12px !important; }
+  .ql-sankey-hint { font-size: 13.5px !important; }
+  .ql-sankey-action { font-size: 14px !important; padding: 6px 14px !important; }
+  .ql-sankey-kpi { padding: 12px 24px !important; gap: 30px !important; }
+  .ql-sankey-kpi-label { font-size: 14.5px !important; }
+  .ql-sankey-kpi-val { font-size: 21px !important; }
+  .ql-sankey-kpi-sub { font-size: 13.5px !important; }
+  .ql-sankey-drill { padding: 16px 24px !important; gap: 12px !important; }
+  .ql-drill-title { font-size: 17px !important; }
+  .ql-drill-amt { font-size: 16px !important; }
+  .ql-drill-insight { font-size: 15px !important; }
+  .ql-drill-row { padding: 10px 16px !important; font-size: 15px !important; }
+  .ql-drill-meta { font-size: 13.5px !important; }
+  .ql-drill-btn { font-size: 14.5px !important; padding: 6px 16px !important; }
+  .ql-sankey-commentary { padding: 13px 24px !important; font-size: 15px !important; gap: 11px !important; }
+  .ql-wb-hero { padding: 14px 22px !important; gap: 14px !important; }
+  .ql-wb-hero > div:first-child > span:first-child { font-size: 14px !important; padding: 5px 12px !important; }
+  .ql-wb-hero-title { font-size: 16.5px !important; }
+  .ql-wb-hero-meta { font-size: 14px !important; }
+  .ql-wb-hero-btn { font-size: 14.5px !important; padding: 8px 18px !important; }
+  .ql-wb-dock { gap: 14px !important; }
+  .ql-menu-card { padding: 16px 20px !important; gap: 8px !important; }
+  .ql-menu-title { font-size: 15.5px !important; gap: 8px !important; }
+  .ql-menu-value { font-size: 20px !important; }
+  .ql-menu-sub { font-size: 14px !important; }
+}
 :has(> * > [data-qianlai-header-actions]) {
   flex: 0 0 auto !important;
   min-width: 0 !important;

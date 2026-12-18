@@ -1,10 +1,13 @@
-import { inspectZhangjie, type OnboardingSessions } from './onboarding-rpc.js'
 import { dismissOnboardingBrief } from './onboarding-brief.js'
+import { inspectZhangjie, type OnboardingHostServices, type OnboardingSessions } from './onboarding-rpc.js'
 import type { LoadedPack } from './pack.js'
 import { PERIOD_KEY, refuse } from './period.js'
 import { isReportKind, MAX_REPORT_BYTES } from './report-export.js'
+import type { SankeyTrialItem } from './sankey-trial.js'
+import { extractSankeyTrial } from './sankey-trial-extract.js'
 import type { BookStore } from './store.js'
 import { isIntroductionSession, isWechatSession, type RpcConnection } from './wechat/control.js'
+import { readWorkBriefing, type WorkBriefingScope } from './work-briefing.js'
 import { readWorkbench } from './workbench.js'
 
 const METHOD = 'qianlai/workbench'
@@ -20,6 +23,7 @@ export function registerWorkbench(
   pack: LoadedPack,
   sessions?: OnboardingSessions,
   now: () => Date = () => new Date(),
+  services: () => OnboardingHostServices = () => ({}),
 ) {
   return connection.fetch.register({
     path: '/api/qianlai/workbench',
@@ -60,6 +64,40 @@ export function registerWorkbench(
       }
       if (action === 'dismiss-brief') {
         return reply(dismissOnboardingBrief(store, now()))
+      }
+      if (action === 'briefing') {
+        const scope: WorkBriefingScope = payload.scope === 'week' ? 'week' : 'month'
+        const reqPeriod = typeof payload.periodKey === 'string' && PERIOD_KEY.test(payload.periodKey) ? payload.periodKey : undefined
+        return reply(readWorkBriefing(store, pack, { scope, ...(reqPeriod ? { periodKey: reqPeriod } : {}) }, now()))
+      }
+      if (action === 'sankey-trial') {
+        const rawFile = payload.file && typeof payload.file === 'object' && !Array.isArray(payload.file)
+          ? record(payload.file)
+          : undefined
+        const file = rawFile && typeof rawFile.base64 === 'string'
+          ? {
+              name: typeof rawFile.name === 'string' ? rawFile.name : '上传材料',
+              ...(typeof rawFile.mimeType === 'string' ? { mimeType: rawFile.mimeType } : {}),
+              base64: rawFile.base64,
+            }
+          : undefined
+        const existingItems = Array.isArray(payload.existingItems)
+          ? (payload.existingItems as SankeyTrialItem[])
+          : undefined
+        const hostServices = services()
+        let route
+        try { route = hostServices.agentDefaultModel?.currentSelection() } catch { route = undefined }
+        return reply(await extractSankeyTrial(
+          {
+            sessionId,
+            ...(typeof payload.prose === 'string' ? { prose: payload.prose } : {}),
+            ...(existingItems ? { existingItems } : {}),
+            ...(file ? { file } : {}),
+          },
+          route,
+          hostServices,
+          request.signal,
+        ))
       }
       if (action !== 'snapshot') {
         return reply(refuse('WORKBENCH_ACTION_INVALID', '不支持的工作台请求。'))

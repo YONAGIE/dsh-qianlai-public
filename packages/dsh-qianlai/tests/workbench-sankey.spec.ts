@@ -4,6 +4,14 @@ import { computeSankeyGeometry, createWorkbenchSankeyComponent } from '../client
 import { CompanyOnboarding } from '../src/company-onboarding.js'
 import { recordEntry } from '../src/entries.js'
 import { loadPack } from '../src/pack.js'
+import {
+  buildTrialSankeyModel,
+  buildTrialSeedFromFormalModel,
+  DEFAULT_TRIAL_LEVERS,
+  parseQuickProseTrial,
+  SAMPLE_SANKEY_TRIAL,
+} from '../src/sankey-trial.js'
+import { extractSankeyTrial } from '../src/sankey-trial-extract.js'
 import { BookStore } from '../src/store.js'
 import { buildWorkbenchSankey } from '../src/workbench-sankey.js'
 import { readWorkbench } from '../src/workbench.js'
@@ -192,7 +200,7 @@ describe('一体工作台 · 100% 真账驱动浅白流光桑基图（零模拟�
     expect(snap.sankey?.baseTotalCents).toBe(0)
   })
 
-  it('仅有收入、尚未录支出时自动进入半边容错态，不报错', () => {
+  it('仅有收入、尚未录支出时自动进入半边容错态，虚线占位不显示假预估金额', () => {
     const store = onboarded()
     post(store, {
       date: '2026-11-12',
@@ -203,7 +211,26 @@ describe('一体工作台 · 100% 真账驱动浅白流光桑基图（零模拟�
     })
     const model = buildWorkbenchSankey(store, pack, '2026-11')
     expect(model.mode).toBe('partial')
-    expect(model.nodes.some(n => n.dashed && n.id === 'wait_cost')).toBe(true)
+    expect(model.commentary).toContain('张姐点评')
+    const waitCost = model.nodes.find(n => n.id === 'wait_cost')
+    expect(waitCost?.dashed).toBe(true)
+    expect(waitCost?.formattedAmount).toBe('待补录')
+  })
+
+  it('仅有支出、尚未录收入时进入 partial_expense 半边容错态（左侧虚线占位收入待补，不误判为亏损）', () => {
+    const store = onboarded()
+    post(store, {
+      date: '2026-11-08',
+      summary: '11月办公场地房租',
+      eventKind: 'rent',
+      facts: { 'settlement.method': 'bank', 'cost.timing': 'current' },
+      amounts: { ...alloc('admin', '12000.00'), invoice_total: '12000.00' },
+    })
+    const model = buildWorkbenchSankey(store, pack, '2026-11')
+    expect(model.mode).toBe('partial_expense')
+    expect(model.nodes.find(n => n.id === 'wait_rev')?.dashed).toBe(true)
+    expect(model.nodes.some(n => n.id === 'loss_gap')).toBe(false)
+    expect(model.commentary).toContain('租赁费')
   })
 
   it('真实账本具备收入+直接成本+期间费用+税费时，自动按真实利润表展开完整 5 列流光桑基图且零交叉、全列守恒', () => {
@@ -226,6 +253,12 @@ describe('一体工作台 · 100% 真账驱动浅白流光桑基图（零模拟�
     const netNode = model.nodes.find(n => n.id === 'net_profit')!
     expect(netNode.accent).toBe(true)
     expect(netNode.valueCents).toBe(4_680_000)
+    expect(model.commentary).toContain('张姐点评')
+    expect(model.commentary).toContain('31.2%')
+    // 凭证下钻：收入总枢与直接业务成本节点均携带真实凭证号明细
+    const revHub = model.nodes.find(n => n.id === 'rev_total')!
+    expect(revHub.drillItems?.length).toBeGreaterThanOrEqual(3)
+    expect(revHub.drillItems?.[0]?.voucherNo).toMatch(/^PZ-202611-/)
 
     // 几何零交叉断言：期间费用（含下方标签）整体位于直接业务成本上方
     const geom = computeSankeyGeometry(model)
@@ -289,39 +322,135 @@ describe('一体工作台 · 100% 真账驱动浅白流光桑基图（零模拟�
     expect(col0Sum).toBe(pool.valueCents)
   })
 
-  it('WorkbenchSankeyCard 空态呈现纯净无假数字上传引导，真账态点击节点直连张姐测算', () => {
+  it('WorkbenchSankeyCard 空态提供建档甜枣「桑基图玩一玩」双轨入口，真账态支持点击节点展开下钻并向张姐测算', () => {
     const jsx = (type: unknown, props: Record<string, unknown>, key?: string | number) => ({ type, props, key })
-    const useState = <S>(initial: S | (() => S)): [S, (next: S | ((prev: S) => S)) => void] => [
-      typeof initial === 'function' ? (initial as () => S)() : initial,
-      vi.fn(),
-    ]
-    const Card = createWorkbenchSankeyComponent({ jsx, useState })
+    const makeStatefulCard = () => {
+      const states: unknown[] = []
+      let idx = 0
+      const useState = <S>(initial: S | (() => S)): [S, (next: S | ((prev: S) => S)) => void] => {
+        const slot = idx++
+        if (!(slot in states)) states[slot] = typeof initial === 'function' ? (initial as () => S)() : initial
+        const setState = (next: S | ((prev: S) => S)) => {
+          states[slot] = typeof next === 'function' ? (next as (prev: S) => S)(states[slot] as S) : next
+        }
+        return [states[slot] as S, setState]
+      }
+      const Card = createWorkbenchSankeyComponent({ jsx, useState })
+      return (props: Parameters<typeof Card>[0]) => {
+        idx = 0
+        return Card(props)
+      }
+    }
 
-    // 1. 空账态：无任何示例假数据、无冗余工具栏按钮，提供上传材料 CTA
+    // 1. 空账态：呈现甜枣双轨入口（「用示例 3 秒体验」+「发我的截图 / 口述试试」+ 正式上传链接）
+    const renderEmpty = makeStatefulCard()
     const emptyStore = onboarded()
     const emptyModel = buildWorkbenchSankey(emptyStore, pack, '2026-11')
     const onPickFiles = vi.fn()
     const onAskEmpty = vi.fn()
-    const emptyTree = Card({ model: emptyModel, onAskNode: onAskEmpty, onPickFiles })
+    const emptyTree = renderEmpty({ model: emptyModel, onAskNode: onAskEmpty, onPickFiles })
     const emptyTxt = collectText(emptyTree)
-    expect(emptyTxt).toContain('还没有已入账的收入与支出')
-    expect(emptyTxt).not.toContain('示例')
-    expect(emptyTxt).not.toContain('150,000')
-    expect(emptyTxt).not.toContain('导出 PNG')
-    const uploadBtns = collectNodes(emptyTree, n => n.type === 'button' && (n.props as { children?: unknown })?.children === '上传本月材料')
+    expect(emptyTxt).toContain('建档完成 · 先玩一玩桑基图')
+    expect(emptyTxt).toContain('用示例 3 秒体验')
+    expect(emptyTxt).toContain('发我的截图 / 口述试试')
+    const uploadBtns = collectNodes(emptyTree, n => Boolean((n.props as Record<string, unknown> | undefined)?.['data-qianlai-sankey-upload-formal']))
     expect(uploadBtns).toHaveLength(1)
     ;(uploadBtns[0]!.props as { onClick?: () => void }).onClick?.()
     expect(onPickFiles).toHaveBeenCalledTimes(1)
 
-    // 2. 真实 5 列盈利态：点击「净利润」节点直连张姐测算真实账务
+    // 点击「用示例 3 秒体验」：进入严格隔离的试玩沙盘，含推演筹码与示例存疑标黄节点
+    const sampleBtn = collectNodes(emptyTree, n => Boolean((n.props as Record<string, unknown> | undefined)?.['data-qianlai-sankey-try-sample']))[0]!
+    ;(sampleBtn.props as { onClick?: () => void }).onClick?.()
+    const trialTree = renderEmpty({ model: emptyModel, onAskNode: onAskEmpty, onPickFiles })
+    const trialTxt = collectText(trialTree)
+    expect(trialTxt).toContain('独立试玩沙盘')
+    expect(trialTxt).toContain('不写入正式账本')
+    expect(trialTxt).toContain('+ 多招 2 人')
+    // 绝不把示例误标成正规原件出现「存入公司正式账本」按钮
+    expect(collectNodes(trialTree, n => Boolean((n.props as Record<string, unknown> | undefined)?.['data-qianlai-sankey-formal-bridge']))).toHaveLength(0)
+
+    // 2. 真实 5 列盈利态：点击「净利润」节点先展开下钻抽屉，再点「让张姐深度测算 →」直连张姐测算
+    const renderReal = makeStatefulCard()
     const realStore = onboarded()
     populateFullFiveColBook(realStore)
     const realModel = buildWorkbenchSankey(realStore, pack, '2026-11')
     const onAskReal = vi.fn()
-    const realTree = Card({ model: realModel, onAskNode: onAskReal })
-    const realNetNodes = collectNodes(realTree, n => (n.props as Record<string, unknown> | undefined)?.['data-qianlai-sankey-node'] === 'net_profit')
+    const realTree1 = renderReal({ model: realModel, onAskNode: onAskReal })
+    expect(collectText(realTree1)).toContain('张姐点评')
+    const realNetNodes = collectNodes(realTree1, n => (n.props as Record<string, unknown> | undefined)?.['data-qianlai-sankey-node'] === 'net_profit')
     expect(realNetNodes).toHaveLength(1)
     ;(realNetNodes[0]!.props as { onClick?: () => void }).onClick?.()
+    expect(onAskReal).not.toHaveBeenCalled()
+
+    const realTree2 = renderReal({ model: realModel, onAskNode: onAskReal })
+    const askBtn = collectNodes(realTree2, n => (n.props as Record<string, unknown> | undefined)?.['data-qianlai-sankey-drill-ask'] === 'net_profit')
+    expect(askBtn).toHaveLength(1)
+    ;(askBtn[0]!.props as { onClick?: () => void }).onClick?.()
     expect(onAskReal).toHaveBeenCalledWith(expect.stringContaining('¥46,800'), '净利润')
+  })
+
+  it('沙盘推演、口述容错与无状态文件分类：零写入账本、存疑标黄、无关图人话接住、正规原件识别转正', async () => {
+    // 1. 试玩示例 + 推演筹码（+2人成本+3万，净利润精确减少 3 万）
+    const baseTrial = buildTrialSankeyModel(SAMPLE_SANKEY_TRIAL, DEFAULT_TRIAL_LEVERS)
+    expect(baseTrial.mode).toBe('profit')
+    expect(baseTrial.nodes.some(n => n.uncertain && n.label.includes('差旅'))).toBe(true)
+    const baseNet = baseTrial.nodes.find(n => n.id === 'net_profit')!.valueCents
+
+    const hiredTrial = buildTrialSankeyModel(SAMPLE_SANKEY_TRIAL, { ...DEFAULT_TRIAL_LEVERS, extraHeadcount: 2 })
+    const hiredNet = hiredTrial.nodes.find(n => n.id === 'net_profit')!.valueCents
+    expect(baseNet - hiredNet).toBe(3_000_000)
+
+    // 2. 克隆真实正式账本进入沙盘推演
+    const realStore = onboarded()
+    populateFullFiveColBook(realStore)
+    const realSeed = buildTrialSeedFromFormalModel(buildWorkbenchSankey(realStore, pack, '2026-11'))
+    expect(realSeed?.items.length).toBeGreaterThan(4)
+    expect(realSeed?.documentClass).toBe('informal_draft')
+
+    // 3. 口述解析：先只说收入（partial），再补一句支出（自动合成完整 profit）+ 标黄存疑数字
+    const revOnly = parseQuickProseTrial('本月收入 18 万，其中技术开发 12 万、咨询 6 万')
+    expect(revOnly.status).toBe('ok')
+    expect(revOnly.documentClass).toBe('informal_draft')
+    const revOnlyModel = buildTrialSankeyModel({
+      title: '试算', sourceLabel: '口述', documentClass: 'informal_draft', items: revOnly.items,
+    })
+    expect(revOnlyModel.mode).toBe('partial')
+
+    const merged = parseQuickProseTrial('加一笔房租 1.2 万，工资 6 万，餐费大概 2000？', revOnly.items)
+    expect(merged.status).toBe('ok')
+    expect(merged.items.some(i => i.uncertain && i.amountCents === 200_000)).toBe(true)
+    const fullTrialModel = buildTrialSankeyModel({
+      title: '试算', sourceLabel: '口述', documentClass: 'informal_draft', items: merged.items,
+    })
+    expect(fullTrialModel.mode).toBe('profit')
+
+    // 4. 无状态提取器：营业执照等无关文件人话接住；正规数电发票文本识别为 formal_compliant
+    const licenseRes = await extractSankeyTrial(
+      {
+        sessionId: 'test-session',
+        file: {
+          name: '营业执照.txt',
+          base64: Buffer.from('营业执照 统一社会信用代码 91330106MA2K880099 法定代表人 张三 注册资本 100万元', 'utf8').toString('base64'),
+        },
+      },
+      undefined,
+      {},
+      new AbortController().signal,
+    )
+    expect(licenseRes).toMatchObject({ accepted: true, status: 'irrelevant' })
+
+    const formalRes = await extractSankeyTrial(
+      {
+        sessionId: 'test-session',
+        file: {
+          name: '2026-11_销项发票汇总.txt',
+          base64: Buffer.from('电子发票（数电票）发票号码 26332000002611000001 技术开发服务收入 价税合计 92000元', 'utf8').toString('base64'),
+        },
+      },
+      undefined,
+      {},
+      new AbortController().signal,
+    )
+    expect(formalRes).toMatchObject({ accepted: true, status: 'ok', documentClass: 'formal_compliant' })
   })
 })

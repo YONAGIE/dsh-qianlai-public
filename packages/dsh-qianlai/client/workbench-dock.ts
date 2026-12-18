@@ -25,6 +25,7 @@ export function createWorkbenchClient({ getConnection, openSidebar, toggleSideba
         briefOpen: false,
         briefMode: 'steps',
         briefAutoShown: false,
+        trialLaunch: null as null | { readonly mode: 'sample' | 'input'; readonly seq: number },
       }
       states.set(sessionId, entry)
     }
@@ -165,6 +166,56 @@ export function createWorkbenchClient({ getConnection, openSidebar, toggleSideba
     return response?.ok ? response.value : { accepted: false, message: '报表暂时无法下载，请重试。' }
   }
 
+  async function fetchBriefing(sessionId, { scope = 'month', periodKey }: { scope?: 'month' | 'week'; periodKey?: string } = {}) {
+    const conn = getConnection()
+    if (!sessionId || !conn?.rpc?.call) {
+      return { accepted: false, message: '服务暂未就绪，请稍后重试。' }
+    }
+    try {
+      const response = await conn.rpc.call('/api', 'qianlai/workbench', {
+        action: 'briefing',
+        sessionId,
+        scope,
+        ...(periodKey ? { periodKey } : {}),
+      }, AbortSignal.timeout(15_000))
+      return response?.ok ? response.value : { accepted: false, message: '老板简报暂时读取失败，请重试。' }
+    } catch {
+      return { accepted: false, message: '老板简报读取超时，请稍后重试。' }
+    }
+  }
+
+  async function runSankeyTrial(sessionId, payload) {
+    const conn = getConnection()
+    if (!sessionId || !conn?.rpc?.call) {
+      return { accepted: false, message: '当前连接未就绪，请稍后重试。' }
+    }
+    try {
+      const response = await conn.rpc.call('/api', 'qianlai/workbench', {
+        action: 'sankey-trial',
+        sessionId,
+        ...payload,
+      }, AbortSignal.timeout(45_000))
+      return response?.ok ? response.value : { accepted: false, message: '试算解析暂时未响应，请重试。' }
+    } catch {
+      return { accepted: false, message: '试算解析超时，可以换一张更清晰的图或直接打字口述试试。' }
+    }
+  }
+
+  function openSankeyTrial(sessionId, mode: 'sample' | 'input' = 'sample') {
+    const entry = ensure(sessionId)
+    entry.subpage = 'home'
+    entry.trialLaunch = { mode, seq: (entry.trialLaunch?.seq ?? 0) + 1 }
+    openSidebar(sessionId)
+    notify(sessionId)
+  }
+
+  function clearTrialLaunch(sessionId) {
+    const entry = ensure(sessionId)
+    if (!entry.trialLaunch) return
+    entry.trialLaunch = null
+    notify(sessionId)
+  }
+
   function runAction(sessionId, action) {
     if (!action || !sessionId) return false
     if (action.intent === 'pick-files') {
@@ -196,6 +247,10 @@ export function createWorkbenchClient({ getConnection, openSidebar, toggleSideba
     openBrief,
     dismissBrief,
     downloadReport,
+    fetchBriefing,
+    runSankeyTrial,
+    openSankeyTrial,
+    clearTrialLaunch,
     runAction,
   }
 }

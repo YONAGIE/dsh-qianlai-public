@@ -631,4 +631,99 @@ describe('已完成的企业档案', () => {
       view: { step: 2, enterprise: { bankStatus: 'none', accounts: [] } },
     })
   })
+
+  it('聊天开局三份材料里的银行开户资料支持 review-document(bank) 与 fill 预填银行卡（未点保存不入草稿）', () => {
+    const first = setup()
+    const manual = accepted(first.wizard.setMode(0, 'manual'))
+    accepted(first.wizard.save(1, manual.revision, {
+      companyName: '杭州云岫数字科技有限公司',
+      taxId: '91330106MA2K880099',
+      establishedOn: '2025-01-08',
+      taxpayerIdentity: 'small-scale',
+      taxStatus: '正常',
+      taxAuthority: '国家税务总局杭州市西湖区税务局',
+      incomeMethod: '查账征收',
+      accountingSystem: '小企业会计准则',
+      business: ['none'],
+    }, false))
+
+    // 1. 户名不匹配直接拒绝
+    const mismatch = first.wizard.guide('owner-chat', 'review-document', undefined, {
+      holder: '别的公司有限公司',
+      bank: '招商银行杭州高新支行',
+      number: '5719 0000 1234 5678',
+    }, undefined, 'bank')
+    expect(mismatch).toMatchObject({ accepted: false, code: 'DOCUMENT_SUBJECT_MISMATCH' })
+
+    // 2. review-document(bank) 把已读字段预填进银行卡，且点保存前 accounts 仍为空
+    const preview = first.wizard.guide('owner-chat', 'review-document', undefined, {
+      holder: '杭州云岫数字科技有限公司',
+      bank: '招商银行杭州高新支行',
+      number: '5719 0000 1234 5678',
+      currency: '人民币',
+      openedOn: '2025-01-20',
+    }, undefined, 'bank')
+    expect(preview).toMatchObject({
+      accepted: true,
+      needsDocumentConfirmation: true,
+      card: {
+        kind: 'bank',
+        initialValues: {
+          holder: '杭州云岫数字科技有限公司',
+          bank: '招商银行杭州高新支行',
+          number: '5719000012345678',
+          currency: 'CNY',
+          openedOn: '2025-01-20',
+        },
+      },
+    })
+    expect(first.wizard.status().enterprise?.accounts).toEqual([])
+
+    if (!preview.accepted || !('card' in preview) || preview.card?.kind !== 'bank') throw Error('Expected bank card')
+    const submitted = first.wizard.submitCard('owner-chat', preview.card.id, preview.card.revision, undefined, preview.card.initialValues)
+    expect(submitted).toMatchObject({
+      accepted: true,
+      view: {
+        enterprise: {
+          bankStatus: 'provided',
+          accounts: [expect.objectContaining({ bank: '招商银行杭州高新支行', maskedNumber: '尾号 5678', openedOn: '2025-01-20' })],
+        },
+      },
+    })
+
+    // 3. fill 同时带 bankStatus 与 bank/number/openedOn 也能直接预填银行卡
+    const second = setup()
+    const manual2 = accepted(second.wizard.setMode(0, 'manual'))
+    accepted(second.wizard.save(1, manual2.revision, {
+      companyName: '杭州云岫数字科技有限公司',
+      taxId: '91330106MA2K880099',
+      establishedOn: '2025-01-08',
+      taxpayerIdentity: 'small-scale',
+      taxStatus: '正常',
+      taxAuthority: '国家税务总局杭州市西湖区税务局',
+      incomeMethod: '查账征收',
+      accountingSystem: '小企业会计准则',
+      business: ['none'],
+    }, false))
+    const viaFill = second.wizard.guide('owner-chat', 'fill', undefined, {
+      bankStatus: 'provided',
+      bank: '招商银行杭州高新支行',
+      number: '5719-0000-1234-5678',
+      openedOn: '2025-01-20',
+    })
+    expect(viaFill).toMatchObject({
+      accepted: true,
+      needsDocumentConfirmation: true,
+      card: {
+        kind: 'bank',
+        initialValues: {
+          holder: '杭州云岫数字科技有限公司',
+          bank: '招商银行杭州高新支行',
+          number: '5719000012345678',
+          currency: 'CNY',
+          openedOn: '2025-01-20',
+        },
+      },
+    })
+  })
 })

@@ -81,5 +81,24 @@ export function compactWechatWorkResult(tool: string, value: unknown): unknown {
       } } : currentWork,
     } : {}) }
   }
+  if (tool === 'moneycome_work_briefing') {
+    return {
+      accepted: true,
+      scope: result.scope,
+      scopeLabel: result.scopeLabel,
+      company: result.company,
+      periodKey: result.periodKey,
+      dateRange: result.dateRange,
+      hasActivity: result.hasActivity,
+      ...(result.quietNote ? { quietNote: result.quietNote } : {}),
+      headline: result.headline,
+      workDone: result.workDone,
+      cashAndProfit: result.cashAndProfit,
+      topExpenses: result.topExpenses,
+      attention: result.attention,
+      boundaryNote: result.boundaryNote,
+      copyText: result.copyText,
+    }
+  }
   return value
 }

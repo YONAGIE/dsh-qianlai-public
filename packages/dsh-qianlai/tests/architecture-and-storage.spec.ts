@@ -209,7 +209,7 @@ describe('M3 架构重构：会计包元数据回流、WAL 非阻塞只读事务
     expect(Buffer.from(store.workMaterialOriginal(matLegacy.id)!).equals(legacyBytes)).toBe(true)
   })
 
-  it('36 工具目录完整注册且描述与 Schema 总字符预算收敛（防回归膨胀）', () => {
+  it('37 工具目录完整注册且描述与 Schema 总字符预算收敛（防回归膨胀）', () => {
     const tools: { name: string; description: string; parameters: object }[] = []
     let dispose = () => {}
     try {
@@ -221,8 +221,8 @@ describe('M3 架构重构：会计包元数据回流、WAL 非阻塞只读事务
       dispose()
     }
 
-    expect(tools).toHaveLength(36)
-    expect(new Set(tools.map(t => t.name)).size).toBe(36)
+    expect(tools).toHaveLength(37)
+    expect(new Set(tools.map(t => t.name)).size).toBe(37)
     const descChars = tools.reduce((sum, t) => sum + t.description.length, 0)
     const schemaChars = tools.reduce((sum, t) => sum + JSON.stringify(t.parameters).length, 0)
     expect(descChars).toBeLessThan(3_500)
