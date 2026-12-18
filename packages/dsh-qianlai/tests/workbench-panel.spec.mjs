@@ -248,4 +248,36 @@ describe('C-8 右侧栏「张姐工作台」极简首页与二级子页轻跳转
     expect(collectText(profileTree)).toContain('合成银行（尾号 4321）')
     expect(collectText(profileTree)).toContain('无需重新建档')
   })
+
+  it('首页顶栏与报表子页双入口可拉起老板工作汇报（月度/周度）', () => {
+    const fetchBriefing = vi.fn(async () => ({ accepted: true }))
+    const workbenchClient = {
+      refresh: vi.fn(async () => sampleSnapshot),
+      setSubpage: vi.fn(),
+      runAction: vi.fn(),
+      downloadReport: vi.fn(),
+      fetchBriefing,
+    }
+    const jsx = (type, props, key) => ({ type, props, key })
+    const useState = initial => [typeof initial === 'function' ? initial() : initial, vi.fn()]
+    const { ZhangjieWorkbenchPanel } = createWorkbenchPanelComponents({ jsx, useState, workbenchClient })
+
+    const homeTree = renderTree(ZhangjieWorkbenchPanel({
+      sessionId: 'sess-brief',
+      state: { snapshot: sampleSnapshot, subpage: 'home', loading: false },
+    }))
+    const homeBtn = collectButtons(homeTree).find(b => b.props['data-qianlai-open-briefing'] === 'home')
+    expect(homeBtn).toBeDefined()
+    homeBtn.props.onClick()
+    expect(fetchBriefing).toHaveBeenCalledWith('sess-brief', { scope: 'month', periodKey: '2026-11' })
+
+    const reportsTree = renderTree(ZhangjieWorkbenchPanel({
+      sessionId: 'sess-brief',
+      state: { snapshot: sampleSnapshot, subpage: 'reports', loading: false },
+    }))
+    const reportsBtn = collectButtons(reportsTree).find(b => b.props['data-qianlai-open-briefing'] === 'reports')
+    expect(reportsBtn).toBeDefined()
+    reportsBtn.props.onClick()
+    expect(fetchBriefing).toHaveBeenCalledTimes(2)
+  })
 })

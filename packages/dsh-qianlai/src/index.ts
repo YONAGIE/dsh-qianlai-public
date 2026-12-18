@@ -159,7 +159,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         const stopCompany = registerCompanyOnboarding(connection, onboarding, sessions, services)
         const stopReport = registerCompanyReport(connection, store, pack, sessions)
         const stopArchive = registerMaterialArchive(connection, store, sessions)
-        const stopWorkbench = registerWorkbench(connection, store, pack, sessions)
+        const stopWorkbench = registerWorkbench(connection, store, pack, sessions, undefined, services)
         const stopTax = registerTaxOnboarding(connection, dshHome(), companyTaxDraftAccess(onboarding, sessions), services)
         return () => { stopTax(); stopWorkbench(); stopArchive(); stopReport(); stopCompany(); store.close() }
       })

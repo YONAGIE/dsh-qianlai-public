@@ -4,12 +4,18 @@ import {
   V11,
   V11_GHOST_BUTTON,
   V11_PRIMARY_BUTTON,
+  V11_SOFT_GREEN_BUTTON,
   v11BadgeStyle,
   v11DotColor,
   type QlIconName,
   type V11BadgeTone,
 } from './brand-v11.js'
+import type { WorkBriefingResult, WorkBriefingScope } from './rpc-contracts.js'
+import { createWorkBriefingModal } from './work-briefing-modal.js'
 import { createWorkbenchSankeyComponent } from './workbench-sankey.js'
+
+const noopEffect = (_effect: () => void | (() => void), _deps?: readonly unknown[]): void => {}
+const fallbackRef = <T>(initial: T): { current: T } => ({ current: initial })
 
 const WORKBENCH_SUBPAGE_TITLES = {
   home: '张姐工作台',
@@ -40,12 +46,19 @@ export function workbenchTabLabel(state) {
   return '张姐工作台 · ' + WORKBENCH_SUBPAGE_TITLES[subpage]
 }
 
-export function createWorkbenchPanelComponents({ jsx, useState, useEffect, useRef, workbenchClient }) {
+export function createWorkbenchPanelComponents({
+  jsx,
+  useState,
+  useEffect = noopEffect,
+  useRef = fallbackRef,
+  workbenchClient,
+}) {
   const muted = 'var(--dsw-alias-label-secondary, #5F665D)'
   const primary = 'var(--dsw-alias-label-primary, #1A1C1A)'
   const border = `1px solid ${V11.line}`
   const surface = 'var(--dsw-alias-fill-primary, #FFFFFF)'
   const WorkbenchSankeyCard = createWorkbenchSankeyComponent({ jsx, useState, useEffect, useRef })
+  const WorkBriefingModal = createWorkBriefingModal({ jsx, useState, useEffect })
 
   const pillButton = (active = false) => ({
     font: 'inherit',
@@ -113,7 +126,7 @@ export function createWorkbenchPanelComponents({ jsx, useState, useEffect, useRe
     })
   }
 
-  function HomeView({ sessionId, snapshot, loading }) {
+  function HomeView({ sessionId, snapshot, loading, trialLaunch, onOpenBriefing }) {
     const hero = snapshot.hero
     const periods = snapshot.periods || []
     const menu = snapshot.menu || []
@@ -136,8 +149,9 @@ export function createWorkbenchPanelComponents({ jsx, useState, useEffect, useRe
         containerType: 'inline-size',
       },
       children: [
-        // 第 1 层：极简单行企业头 + 账期切换胶囊 + 企业档案入口
+        // 第 1 层：极简单行企业头 + 账期切换胶囊 + 老板简报 + 企业档案入口
         jsx('header', {
+          className: 'ql-wb-header',
           style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingBottom: 4, flexShrink: 0 },
           children: [
             jsx('div', {
@@ -146,8 +160,9 @@ export function createWorkbenchPanelComponents({ jsx, useState, useEffect, useRe
                 jsx('div', {
                   style: { display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap', minWidth: 0 },
                   children: [
-                    jsx('strong', { style: { fontSize: 15, fontWeight: 800, color: primary, lineHeight: 1.3 }, children: snapshot.company?.name || '张姐工作台' }),
+                    jsx('strong', { className: 'ql-wb-company', style: { fontSize: 15, fontWeight: 800, color: primary, lineHeight: 1.3 }, children: snapshot.company?.name || '张姐工作台' }),
                     snapshot.company?.taxpayerIdentity ? jsx('span', {
+                      className: 'ql-wb-meta',
                       style: { fontSize: 11.5, color: muted },
                       children: [snapshot.company.taxpayerIdentity, snapshot.company.accountingSystem].filter(Boolean).join(' · '),
                     }) : null,
@@ -188,28 +203,49 @@ export function createWorkbenchPanelComponents({ jsx, useState, useEffect, useRe
                 }) : null,
               ],
             }),
-            jsx('button', {
-              type: 'button',
-              className: 'ql-btn-ghost',
-              'data-qianlai-nav': 'profile',
-              onClick: () => workbenchClient.setSubpage(sessionId, 'profile'),
-              style: { ...V11_GHOST_BUTTON, padding: '4px 10px', fontSize: 11.5 },
-              children: '企业档案 ›',
+            jsx('div', {
+              style: { display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0 },
+              children: [
+                typeof onOpenBriefing === 'function' ? jsx('button', {
+                  type: 'button',
+                  className: 'ql-btn-soft',
+                  'data-qianlai-open-briefing': 'home',
+                  onClick: () => onOpenBriefing('month'),
+                  style: { ...V11_SOFT_GREEN_BUTTON, padding: '4px 10px', fontSize: 11.5, display: 'inline-flex', alignItems: 'center', gap: 4 },
+                  children: [qlIcon(jsx, 'brief', 13), '老板简报'],
+                }) : null,
+                jsx('button', {
+                  type: 'button',
+                  className: 'ql-btn-ghost',
+                  'data-qianlai-nav': 'profile',
+                  onClick: () => workbenchClient.setSubpage(sessionId, 'profile'),
+                  style: { ...V11_GHOST_BUTTON, padding: '4px 10px', fontSize: 11.5 },
+                  children: '企业档案 ›',
+                }),
+              ],
             }),
           ],
         }),
 
-        // 第 2 层（绝对 C 位）：真账驱动浅白汇报 60fps 动态流光桑基图（自动拉伸铺满剩余视口高度）
+        // 第 2 层（绝对 C 位）：真账驱动浅白汇报 60fps 动态流光桑基图（自动拉伸铺满剩余视口高度，支持独立试玩沙盘与下钻）
         snapshot.sankey ? jsx(WorkbenchSankeyCard, {
           model: snapshot.sankey,
           onAskNode: (prompt, label) => workbenchClient.runAction(sessionId, { label, intent: 'send-prompt', prompt }),
           onPickFiles: () => workbenchClient.runAction(sessionId, { label: '上传材料', intent: 'pick-files' }),
+          ...(typeof workbenchClient.runSankeyTrial === 'function'
+            ? { onRunTrial: payload => workbenchClient.runSankeyTrial(sessionId, payload) }
+            : {}),
+          trialLaunch,
+          ...(typeof workbenchClient.clearTrialLaunch === 'function'
+            ? { onConsumeTrialLaunch: () => workbenchClient.clearTrialLaunch(sessionId) }
+            : {}),
         }) : null,
 
         // 第 3 层：纤细一行「本月下一步行动条」（取代原大块文字进度卡）
         jsx('section', {
           'aria-label': '本月状态结论',
           'data-qianlai-workbench-hero': true,
+          className: 'ql-wb-hero',
           style: {
             border: heroAttention ? `1px solid ${V11.coralBorder}` : `1px solid ${V11.greenBorder}`,
             borderLeft: `4px solid ${heroAttention ? V11.coral : V11.green}`,
@@ -230,11 +266,12 @@ export function createWorkbenchPanelComponents({ jsx, useState, useEffect, useRe
               children: [
                 badge(heroAttention ? 'attention' : 'done', hero.badge),
                 jsx('strong', {
+                  className: 'ql-wb-hero-title',
                   style: { fontSize: 13, fontWeight: 700, color: primary, lineHeight: 1.35 },
                   children: hero.headline,
                 }),
                 jsx('span', {
-                  className: 'ql-num',
+                  className: 'ql-num ql-wb-hero-meta',
                   style: { fontSize: 11.5, color: muted },
                   children: `${hero.completedSteps}/${hero.totalSteps} 项完成`,
                 }),
@@ -245,7 +282,7 @@ export function createWorkbenchPanelComponents({ jsx, useState, useEffect, useRe
               children: [
                 jsx('button', {
                   type: 'button',
-                  className: 'ql-btn-primary',
+                  className: 'ql-btn-primary ql-wb-hero-btn',
                   onClick: () => workbenchClient.runAction(sessionId, {
                     label: hero.ctaLabel,
                     intent: hero.ctaIntent,
@@ -257,7 +294,7 @@ export function createWorkbenchPanelComponents({ jsx, useState, useEffect, useRe
                 }),
                 jsx('button', {
                   type: 'button',
-                  className: 'ql-btn-ghost',
+                  className: 'ql-btn-ghost ql-wb-hero-btn',
                   onClick: () => workbenchClient.setSubpage(sessionId, 'progress'),
                   style: attentionCount > 0
                     ? { ...V11_GHOST_BUTTON, padding: '5px 10px', fontSize: 11.5, borderColor: V11.coralBorder, background: V11.coralTint, color: '#B42318', fontWeight: 700 }
@@ -308,6 +345,7 @@ export function createWorkbenchPanelComponents({ jsx, useState, useEffect, useRe
                   style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 },
                   children: [
                     jsx('span', {
+                      className: 'ql-menu-title',
                       style: { display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5, fontWeight: 700, color: primary },
                       children: [
                         jsx('span', { 'aria-hidden': true, style: { width: 7, height: 7, borderRadius: '50%', background: dotColor, flexShrink: 0 } }),
@@ -318,12 +356,12 @@ export function createWorkbenchPanelComponents({ jsx, useState, useEffect, useRe
                   ],
                 }),
                 jsx('div', {
-                  className: 'ql-num',
+                  className: 'ql-num ql-menu-value',
                   style: { fontSize: 14, fontWeight: 800, color: vis.badgeTone === 'attention' ? '#C53030' : primary, letterSpacing: '-0.02em' },
                   children: formatMoney(row.badge),
                 }),
                 jsx('div', {
-                  className: 'ql-num',
+                  className: 'ql-num ql-menu-sub',
                   style: { fontSize: 11, color: muted, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
                   children: row.subtitle.replace(/¥(\d[\d.]*)/g, (_, n) => formatMoney('¥' + n)),
                 }),
@@ -526,7 +564,7 @@ export function createWorkbenchPanelComponents({ jsx, useState, useEffect, useRe
     })
   }
 
-  function ReportsSubpage({ sessionId, snapshot }) {
+  function ReportsSubpage({ sessionId, snapshot, onOpenBriefing }) {
     const data = snapshot.subpages.reports
     const [dlMsg, setDlMsg] = useState('')
     const [busyId, setBusyId] = useState('')
@@ -556,6 +594,103 @@ export function createWorkbenchPanelComponents({ jsx, useState, useEffect, useRe
       style: { display: 'grid', gap: 12 },
       children: [
         jsx(SubpageHeader, { sessionId, title: WORKBENCH_SUBPAGE_TITLES.reports, periodLabel: activePeriodLabel }),
+        snapshot.sankey ? jsx('section', {
+          'aria-label': '老板经营视图（动态桑基图）',
+          'data-qianlai-reports-sankey-layer': snapshot.sankey.mode,
+          style: {
+            border: `1px solid ${V11.greenBorder}`,
+            borderRadius: 12,
+            padding: '12px 14px',
+            background: 'linear-gradient(90deg, #F5FCEB 0%, #FFFFFF 100%)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 12,
+            flexWrap: 'wrap',
+          },
+          children: [
+            jsx('div', {
+              style: { display: 'grid', gap: 4, flex: '1 1 240px', minWidth: 0 },
+              children: [
+                jsx('div', {
+                  style: { display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' },
+                  children: [
+                    jsx('strong', { style: { fontSize: 13.5, fontWeight: 750, color: primary }, children: '老板经营视图 · 动态收支桑基图' }),
+                    badge(snapshot.sankey.mode === 'empty' ? 'neutral' : 'done', snapshot.sankey.mode === 'empty' ? '待入账点亮' : '实时同步'),
+                  ],
+                }),
+                jsx('p', {
+                  style: { margin: 0, fontSize: 12.5, color: muted, lineHeight: 1.55 },
+                  children: snapshot.sankey.mode === 'empty'
+                    ? '正式记账后每月自动更新经营桑基图，下方资产负债表/利润表作为专业明细层；手边还没票，可以先 3 秒试玩看看效果。'
+                    : (snapshot.sankey.commentary || '正式账本实时驱动的资金流向视图，下方保留资产负债表与利润表 XLSX 专业明细。'),
+                }),
+              ],
+            }),
+            jsx('div', {
+              style: { display: 'inline-flex', alignItems: 'center', gap: 7, flexShrink: 0, flexWrap: 'wrap' },
+              children: [
+                typeof onOpenBriefing === 'function' ? jsx('button', {
+                  type: 'button',
+                  className: 'ql-btn-soft',
+                  'data-qianlai-open-briefing': 'reports',
+                  onClick: () => onOpenBriefing('month'),
+                  style: { ...V11_SOFT_GREEN_BUTTON, padding: '6px 12px', fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 5 },
+                  children: [qlIcon(jsx, 'brief', 13), '生成老板工作汇报'],
+                }) : null,
+                snapshot.sankey.mode === 'empty' && typeof workbenchClient.openSankeyTrial === 'function'
+                  ? jsx('button', {
+                    type: 'button',
+                    className: 'ql-btn-primary',
+                    'data-qianlai-reports-try-sankey': true,
+                    onClick: () => workbenchClient.openSankeyTrial(sessionId, 'sample'),
+                    style: { ...V11_PRIMARY_BUTTON, padding: '6px 13px', fontSize: 12 },
+                    children: '用示例 3 秒玩一玩 ›',
+                  })
+                  : jsx('button', {
+                    type: 'button',
+                    className: 'ql-btn-primary',
+                    onClick: () => workbenchClient.setSubpage(sessionId, 'home'),
+                    style: { ...V11_PRIMARY_BUTTON, padding: '6px 13px', fontSize: 12 },
+                    children: '查看动态资金流向图 ›',
+                  }),
+              ],
+            }),
+          ],
+        }) : typeof onOpenBriefing === 'function' ? jsx('section', {
+          'aria-label': '老板工作汇报',
+          style: {
+            border: `1px solid ${V11.greenBorder}`,
+            borderRadius: 12,
+            padding: '12px 14px',
+            background: 'linear-gradient(90deg, #F5FCEB 0%, #FFFFFF 100%)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 12,
+            flexWrap: 'wrap',
+          },
+          children: [
+            jsx('div', {
+              style: { display: 'grid', gap: 4, flex: '1 1 220px', minWidth: 0 },
+              children: [
+                jsx('strong', { style: { fontSize: 13.5, fontWeight: 750, color: primary }, children: '老板工作汇报 · 30 秒看完本月经营' }),
+                jsx('p', {
+                  style: { margin: 0, fontSize: 12.5, color: muted, lineHeight: 1.55 },
+                  children: '除下方会计 XLSX 报表外，可一键生成给老板和合伙人看的月度/周度简报并直接复制转发微信群。',
+                }),
+              ],
+            }),
+            jsx('button', {
+              type: 'button',
+              className: 'ql-btn-soft',
+              'data-qianlai-open-briefing': 'reports',
+              onClick: () => onOpenBriefing('month'),
+              style: { ...V11_SOFT_GREEN_BUTTON, padding: '6px 12px', fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 5 },
+              children: [qlIcon(jsx, 'brief', 13), '生成老板工作汇报'],
+            }),
+          ],
+        }) : null,
         data.stale ? jsx('div', {
           style: { border: `1px solid ${V11.coralBorder}`, borderRadius: 12, padding: '12px 14px', background: V11.coralTint, display: 'grid', gap: 8 },
           children: [
@@ -763,6 +898,53 @@ export function createWorkbenchPanelComponents({ jsx, useState, useEffect, useRe
   function ZhangjieWorkbenchPanel({ sessionId, state }) {
     const snapshot = state.snapshot
     const subpage = state.subpage || 'home'
+    const canOpenBriefing = typeof workbenchClient.fetchBriefing === 'function'
+    const [briefingOpen, setBriefingOpen] = useState(false)
+    const [briefingScope, setBriefingScope] = useState('month' as WorkBriefingScope)
+    const [briefingLoading, setBriefingLoading] = useState(false)
+    const [briefingError, setBriefingError] = useState('')
+    const [briefingData, setBriefingData] = useState(null as WorkBriefingResult | null)
+    const briefingSeq = useRef(0)
+
+    const loadBriefing = async (nextScope: WorkBriefingScope) => {
+      if (!canOpenBriefing) return
+      const reqSeq = ++briefingSeq.current
+      setBriefingOpen(true)
+      setBriefingScope(nextScope)
+      setBriefingLoading(true)
+      setBriefingError('')
+      try {
+        const res = await workbenchClient.fetchBriefing(sessionId, {
+          scope: nextScope,
+          ...(snapshot?.activePeriod ? { periodKey: snapshot.activePeriod } : {}),
+        })
+        if (reqSeq !== briefingSeq.current) return
+        if (res && res.accepted) {
+          setBriefingData(res)
+        } else {
+          setBriefingData(null)
+          setBriefingError(res?.message || '暂时无法生成老板工作汇报，请稍后重试。')
+        }
+      } catch {
+        if (reqSeq !== briefingSeq.current) return
+        setBriefingData(null)
+        setBriefingError('老板工作汇报读取异常，请稍后重试。')
+      } finally {
+        if (reqSeq === briefingSeq.current) setBriefingLoading(false)
+      }
+    }
+
+    const onOpenBriefing = canOpenBriefing
+      ? (targetScope: WorkBriefingScope = 'month') => void loadBriefing(targetScope)
+      : undefined
+
+    const activeView = subpage === 'progress' ? jsx(ProgressSubpage, { sessionId, snapshot })
+      : subpage === 'funds' ? jsx(FundsSubpage, { sessionId, snapshot })
+      : subpage === 'reports' ? jsx(ReportsSubpage, { sessionId, snapshot, onOpenBriefing })
+      : subpage === 'archive' ? jsx(ArchiveSubpage, { sessionId, snapshot })
+      : subpage === 'profile' ? jsx(ProfileSubpage, { sessionId, snapshot })
+      : jsx(HomeView, { sessionId, snapshot, loading: state.loading, trialLaunch: state.trialLaunch, onOpenBriefing })
+
     return jsx('section', {
       'aria-label': '张姐工作台',
       'data-qianlai-workbench': true,
@@ -778,12 +960,19 @@ export function createWorkbenchPanelComponents({ jsx, useState, useEffect, useRe
         display: 'flex',
         flexDirection: 'column',
       },
-      children: subpage === 'progress' ? jsx(ProgressSubpage, { sessionId, snapshot })
-        : subpage === 'funds' ? jsx(FundsSubpage, { sessionId, snapshot })
-        : subpage === 'reports' ? jsx(ReportsSubpage, { sessionId, snapshot })
-        : subpage === 'archive' ? jsx(ArchiveSubpage, { sessionId, snapshot })
-        : subpage === 'profile' ? jsx(ProfileSubpage, { sessionId, snapshot })
-        : jsx(HomeView, { sessionId, snapshot, loading: state.loading }),
+      children: [
+        activeView,
+        canOpenBriefing ? jsx(WorkBriefingModal, {
+          open: briefingOpen,
+          scope: briefingScope,
+          loading: briefingLoading,
+          error: briefingError,
+          briefing: briefingData,
+          onChangeScope: next => void loadBriefing(next),
+          onClose: () => setBriefingOpen(false),
+          onActionPrompt: (prompt, label) => workbenchClient.runAction(sessionId, { label, intent: 'send-prompt', prompt }),
+        }) : null,
+      ],
     })
   }
 

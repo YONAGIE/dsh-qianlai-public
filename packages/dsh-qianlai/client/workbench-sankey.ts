@@ -1,10 +1,21 @@
 /**
  * 钱来张姐 · 浅白汇报 60fps 动态流光桑基图（纯 SVG 多缕丝绸 + Canvas 流体尾迹，零外部图表库依赖）。
- * 100% 由本机真实账本驱动（绝无写死模拟假数据）：
- * - 空账期展示干净克制的无假数字引导态；
- * - 有真实凭证后按利润表层级自然展开 3 / 4 / 5 列动态流光，支持悬停亮路径与点击节点直接向张姐追问测算。
+ * 严格隔离双态设计：
+ * - 正式账本态：100% 由本机 SQLite 真实账本驱动，支持 3/4/5 列自然展开、仅收入/仅支出半边虚线容错、整图经营点评与图内凭证下钻；
+ * - 建档后「桑基图玩一玩」沙盘态：纯内存隔离，绝不写 book.sqlite、绝不污染对话记忆；支持 3 秒示例体验、口述/截图/手写拍照试算、
+ *   经营假设推演（+多招2人 / +新签1单 / -降本15%）、存疑标黄原地改数、无关图人话接住及正规原件一键转正桥。
  */
-import { V11, V11_PRIMARY_BUTTON, v11BadgeStyle } from './brand-v11.js'
+import {
+  buildTrialSankeyModel,
+  buildTrialSeedFromFormalModel,
+  DEFAULT_TRIAL_LEVERS,
+  parseQuickProseTrial,
+  SAMPLE_SANKEY_TRIAL,
+  type SankeyTrialDraft,
+  type SankeyTrialItem,
+  type SankeyTrialLevers,
+} from '../src/sankey-trial.js'
+import { V11, V11_GHOST_BUTTON, V11_PRIMARY_BUTTON, V11_SOFT_GREEN_BUTTON, v11BadgeStyle } from './brand-v11.js'
 import type {
   JsxFn,
   SankeyLinkData,
@@ -299,6 +310,39 @@ interface HoverState {
 const noopEffect = (): void => {}
 const noopRef = <T>(initial: T): { current: T } => ({ current: initial })
 
+export interface SankeyTrialRpcFn {
+  (payload: {
+    readonly prose?: string
+    readonly existingItems?: readonly SankeyTrialItem[]
+    readonly file?: {
+      readonly name: string
+      readonly mimeType?: string
+      readonly base64: string
+    }
+  }): Promise<{
+    readonly accepted: boolean
+    readonly status?: 'ok' | 'irrelevant'
+    readonly documentClass?: 'formal_compliant' | 'informal_draft'
+    readonly items?: readonly SankeyTrialItem[]
+    readonly gentleMessage?: string
+    readonly sourceLabel?: string
+    readonly message?: string
+  }>
+}
+
+function readBrowserFileBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new window.FileReader()
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : ''
+      const comma = result.indexOf(',')
+      resolve(comma >= 0 ? result.slice(comma + 1) : result)
+    }
+    reader.onerror = () => reject(new Error('文件读取失败'))
+    reader.readAsDataURL(file)
+  })
+}
+
 export function createWorkbenchSankeyComponent({
   jsx,
   useState,
@@ -314,23 +358,77 @@ export function createWorkbenchSankeyComponent({
     model,
     onAskNode,
     onPickFiles,
+    onRunTrial,
+    trialLaunch,
+    onConsumeTrialLaunch,
   }: {
     model: WorkbenchSankeyModel
     onAskNode: (prompt: string, label: string) => void
     onPickFiles?: () => void
+    onRunTrial?: SankeyTrialRpcFn
+    trialLaunch?: { readonly mode: 'sample' | 'input'; readonly seq: number } | null
+    onConsumeTrialLaunch?: () => void
   }) {
     const [hover, setHover] = useState<HoverState | null>(null)
+    const [trialDraft, setTrialDraft] = useState<SankeyTrialDraft | null>(null)
+    const [levers, setLevers] = useState<SankeyTrialLevers>(DEFAULT_TRIAL_LEVERS)
+    const [inputOpen, setInputOpen] = useState(false)
+    const [proseInput, setProseInput] = useState('')
+    const [parsing, setParsing] = useState(false)
+    const [gentleNotice, setGentleNotice] = useState('')
+    const [showRawPreview, setShowRawPreview] = useState(false)
+    const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
+    const [editItemId, setEditItemId] = useState<string | null>(null)
+    const [editAmountText, setEditAmountText] = useState('')
+
     const canvasRef = useRef<HTMLCanvasElement | null>(null)
     const stageRef = useRef<HTMLDivElement | null>(null)
+    const fileInputRef = useRef<HTMLInputElement | null>(null)
     const highlightRef = useRef<ReadonlySet<number> | null>(null)
+    const prevFormalEmptyRef = useRef<boolean>(model.mode === 'empty')
 
-    const isEmpty = model.mode === 'empty' || model.nodes.length === 0
-    const layout = computeSankeyGeometry(model)
+    // 一旦正式账本从「空」变成「有真实凭证」，自动退场冷启动试玩并切回真实账本图
+    useEffect(() => {
+      const wasEmpty = prevFormalEmptyRef.current
+      const nowEmpty = model.mode === 'empty'
+      prevFormalEmptyRef.current = nowEmpty
+      if (wasEmpty && !nowEmpty && trialDraft) {
+        setTrialDraft(null)
+        setLevers(DEFAULT_TRIAL_LEVERS)
+        setInputOpen(false)
+        setShowRawPreview(false)
+        setGentleNotice('')
+        setSelectedNodeId(null)
+        setEditItemId(null)
+      }
+    }, [model.mode, trialDraft])
+
+    // 响应从「报表页」等外部入口发起的一键玩一玩跳转
+    useEffect(() => {
+      if (!trialLaunch) return
+      if (trialLaunch.mode === 'sample') {
+        setTrialDraft(SAMPLE_SANKEY_TRIAL)
+        setLevers(DEFAULT_TRIAL_LEVERS)
+        setInputOpen(false)
+        setGentleNotice('')
+        setSelectedNodeId(null)
+      } else {
+        setInputOpen(true)
+      }
+      onConsumeTrialLaunch?.()
+    }, [trialLaunch, onConsumeTrialLaunch])
+
+    const isTrial = Boolean(trialDraft)
+    const displayModel = trialDraft ? buildTrialSankeyModel(trialDraft, levers) : model
+    const isEmpty = displayModel.mode === 'empty' || displayModel.nodes.length === 0
+    const layout = computeSankeyGeometry(displayModel)
+    const selectedNode = selectedNodeId ? displayModel.nodes.find(n => n.id === selectedNodeId) ?? null : null
 
     let activeNodes: ReadonlySet<string> | null = null
     let activeLinks: ReadonlySet<number> | null = null
-    if (!isEmpty && hover?.nodeId) {
-      const conn = getConnectedGraph(layout.links, hover.nodeId)
+    const focusNodeId = hover?.nodeId ?? selectedNode?.id ?? null
+    if (!isEmpty && focusNodeId) {
+      const conn = getConnectedGraph(layout.links, focusNodeId)
       activeNodes = conn.visitedNodes
       activeLinks = conn.visitedLinks
     } else if (!isEmpty && hover && hover.linkIdx !== null) {
@@ -345,7 +443,7 @@ export function createWorkbenchSankeyComponent({
       highlightRef.current = activeLinks
     }, [activeLinks])
 
-    // 60fps 持续彩色流光彗星引擎（仅在有真实账务数据时运行）
+    // 60fps 持续彩色流光彗星引擎
     useEffect(() => {
       if (isEmpty) return undefined
       const canvas = canvasRef.current
@@ -355,7 +453,7 @@ export function createWorkbenchSankeyComponent({
       const ctx = canvas.getContext('2d')
       if (!ctx) return undefined
 
-      const animLayout = computeSankeyGeometry(model)
+      const animLayout = computeSankeyGeometry(displayModel)
       const reducedMotion = Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
       const streams: Array<{
         lk: LayoutLink
@@ -479,7 +577,152 @@ export function createWorkbenchSankeyComponent({
       return () => {
         if (rafId) window.cancelAnimationFrame(rafId)
       }
-    }, [isEmpty, model])
+    }, [isEmpty, displayModel])
+
+    const startSampleTrial = () => {
+      setTrialDraft(SAMPLE_SANKEY_TRIAL)
+      setLevers(DEFAULT_TRIAL_LEVERS)
+      setInputOpen(false)
+      setShowRawPreview(false)
+      setGentleNotice('')
+      setSelectedNodeId(null)
+      setEditItemId(null)
+    }
+
+    const startCloneFormalTrial = () => {
+      const seed = buildTrialSeedFromFormalModel(model)
+      if (!seed) {
+        startSampleTrial()
+        return
+      }
+      setTrialDraft(seed)
+      setLevers(DEFAULT_TRIAL_LEVERS)
+      setInputOpen(false)
+      setShowRawPreview(false)
+      setGentleNotice('')
+      setSelectedNodeId(null)
+      setEditItemId(null)
+    }
+
+    const exitTrial = () => {
+      setTrialDraft(null)
+      setLevers(DEFAULT_TRIAL_LEVERS)
+      setInputOpen(false)
+      setShowRawPreview(false)
+      setGentleNotice('')
+      setSelectedNodeId(null)
+      setEditItemId(null)
+    }
+
+    const handleSubmitProse = async () => {
+      const trimmed = proseInput.trim()
+      if (!trimmed || parsing) return
+      setGentleNotice('')
+      const baseExisting = trialDraft && trialDraft.documentClass !== 'sample' ? trialDraft.items : undefined
+      // 零延迟优先走本地确定性解析；无命中且服务端 RPC 可用时再走无状态语义解析
+      const quick = parseQuickProseTrial(trimmed, baseExisting)
+      if (quick.status === 'ok' && quick.items.length > 0) {
+        setTrialDraft({
+          title: '口述 / 草稿 · 经营试算流向',
+          sourceLabel: quick.sourceLabel || '口述收支即时试算（未入正式账本）',
+          documentClass: quick.documentClass,
+          items: quick.items,
+        })
+        setLevers(DEFAULT_TRIAL_LEVERS)
+        setProseInput('')
+        setInputOpen(false)
+        setShowRawPreview(false)
+        setSelectedNodeId(null)
+        setGentleNotice(quick.gentleMessage || '')
+        return
+      }
+      if (onRunTrial) {
+        setParsing(true)
+        try {
+          const res = await onRunTrial({ prose: trimmed, ...(baseExisting ? { existingItems: baseExisting } : {}) })
+          if (res?.accepted && res.status === 'ok' && res.items?.length) {
+            setTrialDraft({
+              title: '口述 / 草稿 · 经营试算流向',
+              sourceLabel: res.sourceLabel || '口述收支即时试算（未入正式账本）',
+              documentClass: res.documentClass === 'formal_compliant' ? 'formal_compliant' : 'informal_draft',
+              items: res.items,
+            })
+            setLevers(DEFAULT_TRIAL_LEVERS)
+            setProseInput('')
+            setInputOpen(false)
+            setShowRawPreview(false)
+            setSelectedNodeId(null)
+            setGentleNotice(res.gentleMessage || '')
+            return
+          }
+          setGentleNotice(res?.gentleMessage || res?.message || quick.gentleMessage || '这段内容里还没读到明确的收支数字，试试写「收入 15 万，房租 1.2 万，工资 6 万」。')
+        } finally {
+          setParsing(false)
+        }
+        return
+      }
+      setGentleNotice(quick.gentleMessage || '这段内容里还没读到明确的收支数字，试试写「收入 15 万，房租 1.2 万，工资 6 万」。')
+    }
+
+    const handleTrialFile = async (file: File | undefined) => {
+      if (!file || parsing) return
+      if (file.size > 8 * 1024 * 1024) {
+        setGentleNotice('文件超过 8 MB，可以换一张更轻量的截图或表格试试。')
+        return
+      }
+      if (!onRunTrial) {
+        setGentleNotice('当前环境暂未连接文件试算服务，可以直接打字口述收支试试。')
+        return
+      }
+      setParsing(true)
+      setGentleNotice('')
+      try {
+        const base64 = await readBrowserFileBase64(file)
+        const baseExisting = trialDraft && trialDraft.documentClass !== 'sample' ? trialDraft.items : undefined
+        const res = await onRunTrial({
+          file: { name: file.name, mimeType: file.type || '', base64 },
+          ...(baseExisting ? { existingItems: baseExisting } : {}),
+        })
+        if (res?.accepted && res.status === 'ok' && res.items?.length) {
+          const docClass = res.documentClass === 'formal_compliant' ? 'formal_compliant' : 'informal_draft'
+          setTrialDraft({
+            title: `${file.name.replace(/\.[^.]+$/, '').slice(0, 18)} · 沙盘试算`,
+            sourceLabel: res.sourceLabel || `${file.name} · 沙盘试算（未写入正式账本）`,
+            documentClass: docClass,
+            fileName: file.name,
+            items: res.items,
+          })
+          setLevers(DEFAULT_TRIAL_LEVERS)
+          setInputOpen(false)
+          setShowRawPreview(false)
+          setSelectedNodeId(null)
+          setGentleNotice(res.gentleMessage || '')
+        } else {
+          setGentleNotice(res?.gentleMessage || res?.message || `「${file.name}」里没有看到收支数字呢，要不换张账单截图，或者先点「用示例 3 秒体验」看效果？`)
+        }
+      } catch {
+        setGentleNotice('这张文件暂时没读明白，可以换张更清晰的截图，或者随手打一句收支试试。')
+      } finally {
+        setParsing(false)
+        if (fileInputRef.current) fileInputRef.current.value = ''
+      }
+    }
+
+    const handleSaveEditedTrialItem = (itemId: string) => {
+      if (!trialDraft) return
+      const yuan = Number(editAmountText.replace(/[,¥￥\s]/g, ''))
+      if (!Number.isFinite(yuan) || yuan <= 0) return
+      const nextCents = Math.round(yuan * 100)
+      setTrialDraft({
+        ...trialDraft,
+        items: trialDraft.items.map(it => (it.id === itemId
+          ? { id: it.id, label: it.label, amountCents: nextCents, category: it.category }
+          : it)),
+      })
+      setEditItemId(null)
+      setEditAmountText('')
+      setGentleNotice('')
+    }
 
     const calcTipCoords = (ev: MouseEvent) => {
       const rect = stageRef.current?.getBoundingClientRect()
@@ -495,19 +738,125 @@ export function createWorkbenchSankeyComponent({
       return { tipX: x, tipY: y }
     }
 
-    const badgeTone = model.badgeTone === 'coral' || model.badgeTone === 'amber'
+    const badgeTone = displayModel.badgeTone === 'coral' || displayModel.badgeTone === 'amber'
       ? 'attention'
-      : model.badgeTone === 'neutral'
+      : displayModel.badgeTone === 'neutral'
         ? 'neutral'
         : 'done'
-    const colCount = model.colTitles.length
+    const colCount = displayModel.colTitles.length
+    const hasActiveLevers = levers.extraHeadcount > 0 || levers.extraDeals > 0 || levers.opexCutPct > 0
+
+    const trialInputBox = inputOpen ? jsx('div', {
+      'data-qianlai-sankey-trial-input': true,
+      style: {
+        padding: '9px 14px',
+        background: '#F7FAF5',
+        borderBottom: `1px solid ${V11.lineSoft}`,
+        display: 'flex',
+        alignItems: 'center',
+        gap: 8,
+        flexWrap: 'wrap',
+        flexShrink: 0,
+      },
+      children: [
+        jsx('input', {
+          type: 'text',
+          value: proseInput,
+          disabled: parsing,
+          placeholder: '随手口述收支，如：收入 18 万，房租 1.2 万，工资 6 万（或「加一笔差旅大概 3200？」）',
+          onChange: (ev: { target: { value: string } }) => setProseInput(ev.target.value),
+          onKeyDown: (ev: KeyboardEvent) => {
+            if (ev.key === 'Enter') {
+              ev.preventDefault()
+              void handleSubmitProse()
+            }
+          },
+          style: {
+            flex: '1 1 240px',
+            minWidth: 180,
+            height: 32,
+            padding: '0 10px',
+            borderRadius: 9,
+            border: `1px solid ${V11.line}`,
+            background: V11.white,
+            color: V11.ink,
+            fontSize: 12.5,
+            outline: 'none',
+          },
+        }),
+        jsx('button', {
+          type: 'button',
+          className: 'ql-btn-primary',
+          disabled: parsing || !proseInput.trim(),
+          onClick: () => void handleSubmitProse(),
+          style: { ...V11_PRIMARY_BUTTON, padding: '5px 12px', fontSize: 12, minHeight: 32 },
+          children: parsing ? '解析中…' : '3 秒出图',
+        }),
+        onRunTrial ? jsx('button', {
+          type: 'button',
+          className: 'ql-btn-soft',
+          disabled: parsing,
+          onClick: () => fileInputRef.current?.click(),
+          style: { ...V11_SOFT_GREEN_BUTTON, padding: '5px 11px', fontSize: 12, minHeight: 32 },
+          children: '传截图 / 手写照 / 表格',
+        }) : null,
+        jsx('button', {
+          type: 'button',
+          className: 'ql-btn-ghost',
+          onClick: () => setInputOpen(false),
+          style: { ...V11_GHOST_BUTTON, padding: '4px 8px', fontSize: 11.5, minHeight: 30 },
+          children: '收起',
+        }),
+      ],
+    }) : null
+
+    const gentleBanner = gentleNotice ? jsx('div', {
+      role: 'status',
+      'data-qianlai-sankey-gentle-notice': true,
+      style: {
+        padding: '8px 14px',
+        background: '#FFFBF2',
+        borderBottom: '1px solid #F2DFAF',
+        color: '#804D05',
+        fontSize: 12,
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 10,
+        flexWrap: 'wrap',
+        flexShrink: 0,
+      },
+      children: [
+        jsx('span', { children: gentleNotice }),
+        jsx('div', {
+          style: { display: 'inline-flex', alignItems: 'center', gap: 6 },
+          children: [
+            !isTrial ? jsx('button', {
+              type: 'button',
+              className: 'ql-btn-soft',
+              onClick: startSampleTrial,
+              style: { ...V11_SOFT_GREEN_BUTTON, padding: '3px 9px', fontSize: 11.5 },
+              children: '先用示例体验',
+            }) : null,
+            jsx('button', {
+              type: 'button',
+              className: 'ql-btn-ghost',
+              onClick: () => setGentleNotice(''),
+              style: { ...V11_GHOST_BUTTON, padding: '2px 7px', fontSize: 11 },
+              children: '知道了',
+            }),
+          ],
+        }),
+      ],
+    }) : null
 
     return jsx('section', {
       'aria-label': '收支资金流向桑基图',
-      'data-qianlai-sankey': model.mode,
+      'data-qianlai-sankey': displayModel.mode,
+      'data-qianlai-sankey-trial': isTrial ? 'true' : 'false',
       style: {
         background: V11.white,
-        border: `1px solid ${V11.line}`,
+        border: isTrial ? '1px solid #C8E3B5' : `1px solid ${V11.line}`,
         borderRadius: 16,
         boxShadow: '0 6px 24px rgba(22, 30, 22, 0.04)',
         overflow: 'hidden',
@@ -517,10 +866,19 @@ export function createWorkbenchSankeyComponent({
         minHeight: 360,
       },
       children: [
-        // 极简顶部标题行
+        // 隐藏的沙盘文件选择器（仅走无状态试算 RPC，绝不直接入正式账本）
+        jsx('input', {
+          ref: fileInputRef,
+          type: 'file',
+          accept: '.pdf,.xlsx,.xls,.csv,.xml,.ofd,.png,.jpg,.jpeg,.webp,.txt',
+          style: { display: 'none' },
+          onChange: (ev: { target: { files?: FileList | null } }) => { void handleTrialFile(ev.target.files?.[0]) },
+        }),
+
+        // 顶部标题行
         jsx('div', {
           style: {
-            padding: '12px 16px 9px',
+            padding: '11px 16px 9px',
             borderBottom: `1px solid ${V11.lineSoft}`,
             display: 'flex',
             alignItems: 'center',
@@ -534,11 +892,13 @@ export function createWorkbenchSankeyComponent({
               style: { display: 'flex', alignItems: 'center', gap: 9, flexWrap: 'wrap' },
               children: [
                 jsx('h3', {
+                  className: 'ql-sankey-title',
                   style: { margin: 0, fontSize: 15.5, fontWeight: 800, letterSpacing: '-0.02em', color: V11.ink },
-                  children: model.title,
+                  children: displayModel.title,
                 }),
                 jsx('span', {
-                  style: model.badgeTone === 'amber'
+                  className: 'ql-sankey-badge',
+                  style: displayModel.badgeTone === 'amber'
                     ? {
                         display: 'inline-flex',
                         alignItems: 'center',
@@ -551,19 +911,118 @@ export function createWorkbenchSankeyComponent({
                         border: '1px solid #F2D7A5',
                       }
                     : v11BadgeStyle(badgeTone),
-                  children: model.badge,
+                  children: displayModel.badge,
                 }),
               ],
             }),
-            jsx('span', {
-              style: { fontSize: 11, color: V11.muted },
-              children: isEmpty ? '记账落账后实时更新' : '悬停亮路径 · 点击节点向张姐测算',
+            jsx('div', {
+              style: { display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
+              children: [
+                jsx('span', {
+                  className: 'ql-sankey-hint',
+                  style: { fontSize: 11, color: V11.muted },
+                  children: isEmpty
+                    ? '先玩一玩体验，记账落账后自动切换真账图'
+                    : isTrial
+                      ? '悬停亮路径 · 点击节点下钻或改数'
+                      : '悬停亮路径 · 点击节点下钻明细与测算',
+                }),
+                !isTrial && !isEmpty ? jsx('button', {
+                  type: 'button',
+                  className: 'ql-btn-ghost ql-sankey-action',
+                  'data-qianlai-sankey-clone-trial': true,
+                  onClick: startCloneFormalTrial,
+                  style: { ...V11_GHOST_BUTTON, padding: '3px 9px', fontSize: 11.5 },
+                  children: '沙盘推演',
+                }) : null,
+              ],
             }),
           ],
         }),
 
+        // 严格隔离标识条（仅在试玩/沙盘态出现）
+        isTrial && trialDraft ? jsx('div', {
+          'data-qianlai-sankey-trial-bar': true,
+          style: {
+            padding: '7px 16px',
+            background: 'linear-gradient(90deg, #F3FBE9 0%, #FAFDF6 100%)',
+            borderBottom: '1px solid #D7EBC7',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 8,
+            flexWrap: 'wrap',
+            fontSize: 12,
+            flexShrink: 0,
+          },
+          children: [
+            jsx('div', {
+              style: { display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', color: '#275E18' },
+              children: [
+                jsx('strong', { style: { fontWeight: 750 }, children: '● 独立试玩沙盘' }),
+                jsx('span', { style: { color: '#456B3B' }, children: `${trialDraft.sourceLabel}（不写入正式账本、不影响张姐记忆）` }),
+                trialDraft.rawPreviewLines?.length ? jsx('button', {
+                  type: 'button',
+                  className: 'ql-btn-ghost',
+                  'data-qianlai-sankey-raw-toggle': true,
+                  onClick: () => setShowRawPreview(prev => !prev),
+                  style: { ...V11_GHOST_BUTTON, padding: '2px 8px', fontSize: 11, background: V11.white },
+                  children: showRawPreview ? '收起示例原稿' : '查看模拟原稿',
+                }) : null,
+              ],
+            }),
+            jsx('div', {
+              style: { display: 'inline-flex', alignItems: 'center', gap: 6 },
+              children: [
+                jsx('button', {
+                  type: 'button',
+                  className: 'ql-btn-soft',
+                  'data-qianlai-sankey-switch-mine': true,
+                  onClick: () => setInputOpen(true),
+                  style: { ...V11_SOFT_GREEN_BUTTON, padding: '3px 10px', fontSize: 11.5 },
+                  children: '换成我公司的资料试试 ›',
+                }),
+                jsx('button', {
+                  type: 'button',
+                  className: 'ql-btn-ghost',
+                  'data-qianlai-sankey-exit-trial': true,
+                  onClick: exitTrial,
+                  style: { ...V11_GHOST_BUTTON, padding: '3px 9px', fontSize: 11.5, background: V11.white },
+                  children: model.mode === 'empty' ? '退出试玩' : '返回正式账本',
+                }),
+              ],
+            }),
+          ],
+        }) : null,
+
+        // 模拟原始手记对照区（点「查看模拟原稿」时展开，强化 3 秒看懂的反差感）
+        isTrial && showRawPreview && trialDraft?.rawPreviewLines?.length ? jsx('div', {
+          'data-qianlai-sankey-raw-preview': true,
+          style: {
+            padding: '10px 16px',
+            background: '#FFFEF8',
+            borderBottom: '1px solid #EFE4BE',
+            fontSize: 12,
+            lineHeight: 1.65,
+            color: '#4B4636',
+            fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+            flexShrink: 0,
+          },
+          children: trialDraft.rawPreviewLines.map((line, i) => jsx('div', {
+            style: i === 0 ? { fontWeight: 700, color: '#8A5B08', marginBottom: 3 } : undefined,
+            children: line,
+          }, `raw-${i}`)),
+        }) : null,
+
+        // 口述 / 上传截图试算输入条
+        trialInputBox,
+
+        // 温和容错/存疑提示条
+        gentleBanner,
+
         // 紧凑单行 KPI 条
         jsx('div', {
+          className: 'ql-sankey-kpi',
           style: {
             padding: '7px 16px',
             background: '#FAFBF9',
@@ -574,12 +1033,12 @@ export function createWorkbenchSankeyComponent({
             flexWrap: 'wrap',
             flexShrink: 0,
           },
-          children: model.kpis.map(k => jsx('div', {
+          children: displayModel.kpis.map(k => jsx('div', {
             style: { display: 'inline-flex', alignItems: 'baseline', gap: 6 },
             children: [
-              jsx('span', { style: { fontSize: 11.5, color: V11.muted, fontWeight: 600 }, children: k.label }),
+              jsx('span', { className: 'ql-sankey-kpi-label', style: { fontSize: 11.5, color: V11.muted, fontWeight: 600 }, children: k.label }),
               jsx('strong', {
-                className: 'ql-num',
+                className: 'ql-num ql-sankey-kpi-val',
                 style: {
                   fontSize: 15.5,
                   fontWeight: 800,
@@ -588,12 +1047,82 @@ export function createWorkbenchSankeyComponent({
                 },
                 children: k.value,
               }),
-              k.sub ? jsx('span', { style: { fontSize: 11, color: V11.muted }, children: k.sub }) : null,
+              k.sub ? jsx('span', { className: 'ql-sankey-kpi-sub', style: { fontSize: 11, color: V11.muted }, children: k.sub }) : null,
             ],
           }, k.label)),
         }),
 
-        // 主舞台：空账期为纯净无假数字的五列建筑蓝图待机态，有真账后渲染纯 SVG + 60fps Canvas 流光桑基图
+        // 互动经营推演筹码条（仅在试玩/沙盘态且有图时展示，0 Token 1ms 实时拉动流光）
+        isTrial && !isEmpty ? jsx('div', {
+          'data-qianlai-sankey-levers': true,
+          style: {
+            padding: '7px 16px',
+            background: '#FFFFFF',
+            borderBottom: `1px solid ${V11.lineSoft}`,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 7,
+            flexWrap: 'wrap',
+            flexShrink: 0,
+          },
+          children: [
+            jsx('span', { style: { fontSize: 11.5, fontWeight: 700, color: V11.muted }, children: '动一动试试：' }),
+            jsx('button', {
+              type: 'button',
+              'data-qianlai-lever': 'hire',
+              onClick: () => setLevers(prev => ({ ...prev, extraHeadcount: prev.extraHeadcount === 2 ? 0 : 2 })),
+              style: {
+                ...(levers.extraHeadcount > 0 ? V11_PRIMARY_BUTTON : V11_GHOST_BUTTON),
+                padding: '3px 10px',
+                fontSize: 11.5,
+                borderRadius: 999,
+              },
+              children: levers.extraHeadcount > 0 ? '✓ 多招 2 人 (+¥3万/月)' : '+ 多招 2 人 (+¥3万)',
+            }),
+            jsx('button', {
+              type: 'button',
+              'data-qianlai-lever': 'deal',
+              onClick: () => setLevers(prev => ({ ...prev, extraDeals: prev.extraDeals === 1 ? 0 : 1 })),
+              style: {
+                ...(levers.extraDeals > 0 ? V11_PRIMARY_BUTTON : V11_GHOST_BUTTON),
+                padding: '3px 10px',
+                fontSize: 11.5,
+                borderRadius: 999,
+              },
+              children: levers.extraDeals > 0 ? '✓ 新签 1 大单 (+¥8万)' : '+ 新签 1 大单 (+¥8万)',
+            }),
+            jsx('button', {
+              type: 'button',
+              'data-qianlai-lever': 'cut',
+              onClick: () => setLevers(prev => ({ ...prev, opexCutPct: prev.opexCutPct === 15 ? 0 : 15 })),
+              style: {
+                ...(levers.opexCutPct > 0 ? V11_PRIMARY_BUTTON : V11_GHOST_BUTTON),
+                padding: '3px 10px',
+                fontSize: 11.5,
+                borderRadius: 999,
+              },
+              children: levers.opexCutPct > 0 ? '✓ 费用降本 15%' : '- 费用降本 15%',
+            }),
+            jsx('button', {
+              type: 'button',
+              className: 'ql-btn-ghost',
+              'data-qianlai-lever': 'add',
+              onClick: () => setInputOpen(prev => !prev),
+              style: { ...V11_GHOST_BUTTON, padding: '3px 10px', fontSize: 11.5, borderRadius: 999 },
+              children: '+ 补录口述 / 截图',
+            }),
+            hasActiveLevers ? jsx('button', {
+              type: 'button',
+              className: 'ql-btn-ghost',
+              'data-qianlai-lever': 'reset',
+              onClick: () => setLevers(DEFAULT_TRIAL_LEVERS),
+              style: { ...V11_GHOST_BUTTON, padding: '3px 8px', fontSize: 11, borderRadius: 999, color: V11.muted },
+              children: '重置',
+            }) : null,
+          ],
+        }) : null,
+
+        // 主舞台：空账期呈现「建档后甜枣：桑基图玩一玩」双轨入口，有数据（正式或沙盘）呈现纯 SVG + 60fps Canvas 流光桑基图
         isEmpty
           ? jsx('div', {
             'data-qianlai-sankey-empty': true,
@@ -609,7 +1138,6 @@ export function createWorkbenchSankeyComponent({
               overflow: 'hidden',
             },
             children: [
-              // 铺满背景的极淡五列流向结构蓝图（100% 零假数字，提前给出真实落账后的空间秩序感）
               jsx('svg', {
                 viewBox: '0 0 1080 440',
                 preserveAspectRatio: 'xMidYMid meet',
@@ -655,7 +1183,6 @@ export function createWorkbenchSankeyComponent({
                       }, 'g-di'),
                     ],
                   }, 'defs'),
-                  // 五列轻向导虚线与极淡结构列标（不含任何假金额）
                   ...[
                     [146, '收入来源'],
                     [336, '总营收'],
@@ -668,7 +1195,6 @@ export function createWorkbenchSankeyComponent({
                       jsx('text', { x: Number(cx) + 4, y: 24, textAnchor: 'middle', fontSize: 11, fontWeight: 650, fill: '#B0BAB0', letterSpacing: '0.08em', children: label }, 't'),
                     ],
                   }, `col-${idx}`)),
-                  // 柔和五列无数字流向带轮廓
                   jsx('path', { d: 'M 154 88 C 238 88, 252 150, 336 150 L 336 226 C 252 226, 238 176, 154 176 Z', fill: 'url(#ql-empty-in)' }, 'r1'),
                   jsx('path', { d: 'M 154 224 C 238 224, 252 226, 336 226 L 336 286 C 252 286, 238 286, 154 286 Z', fill: 'url(#ql-empty-in)', opacity: 0.72 }, 'r2'),
                   jsx('path', { d: 'M 154 334 C 238 334, 252 286, 336 286 L 336 312 C 252 312, 238 360, 154 360 Z', fill: 'url(#ql-empty-in)', opacity: 0.55 }, 'r3'),
@@ -680,7 +1206,6 @@ export function createWorkbenchSankeyComponent({
                   jsx('path', { d: 'M 730 198 C 810 198, 820 184, 898 184 L 898 232 C 820 232, 810 242, 730 242 Z', fill: 'url(#ql-empty-cost)' }, 'r9'),
                   jsx('path', { d: 'M 730 242 C 810 242, 820 270, 898 270 L 898 302 C 820 302, 810 272, 730 272 Z', fill: 'url(#ql-empty-cost)', opacity: 0.72 }, 'r10'),
                   jsx('path', { d: 'M 538 358 C 700 358, 740 356, 898 356 L 898 396 C 740 396, 700 398, 538 398 Z', fill: 'url(#ql-empty-direct)' }, 'r11'),
-                  // 纤细节点骨架柱（半透明柔和色）
                   jsx('rect', { x: 146, y: 88, width: 8, height: 88, rx: 4, fill: '#93C5FD', opacity: 0.55 }, 'n1'),
                   jsx('rect', { x: 146, y: 224, width: 8, height: 62, rx: 4, fill: '#A5B4FC', opacity: 0.5 }, 'n2'),
                   jsx('rect', { x: 146, y: 334, width: 8, height: 26, rx: 4, fill: '#C4B5FD', opacity: 0.45 }, 'n3'),
@@ -695,14 +1220,14 @@ export function createWorkbenchSankeyComponent({
                   jsx('rect', { x: 898, y: 356, width: 8, height: 40, rx: 4, fill: '#FDBA74', opacity: 0.55 }, 'n12'),
                 ],
               }, 'blueprint'),
-              // 居中磨砂白浮卡：克制、高级、清晰给出唯一动作
+              // 居中磨砂白浮卡：建档后「桑基图玩一玩」甜枣双轨入口 + 正式上传退路
               jsx('div', {
                 style: {
                   position: 'relative',
                   zIndex: 2,
-                  maxWidth: 420,
-                  width: 'min(420px, 92%)',
-                  background: 'rgba(255, 255, 255, 0.9)',
+                  maxWidth: 468,
+                  width: 'min(468px, 94%)',
+                  background: 'rgba(255, 255, 255, 0.93)',
                   backdropFilter: 'blur(10px)',
                   WebkitBackdropFilter: 'blur(10px)',
                   border: `1px solid ${V11.line}`,
@@ -713,7 +1238,7 @@ export function createWorkbenchSankeyComponent({
                   display: 'flex',
                   flexDirection: 'column',
                   alignItems: 'center',
-                  gap: 8,
+                  gap: 9,
                 },
                 children: [
                   jsx('span', {
@@ -731,23 +1256,53 @@ export function createWorkbenchSankeyComponent({
                     },
                     children: [
                       jsx('span', { 'aria-hidden': true, style: { width: 6, height: 6, borderRadius: '50%', background: '#36A820' } }),
-                      '真实账本待点亮',
+                      '建档完成 · 先玩一玩桑基图',
                     ],
                   }),
                   jsx('strong', {
-                    style: { fontSize: 16, fontWeight: 800, color: V11.ink, letterSpacing: '-0.02em', marginTop: 2 },
-                    children: model.emptyHeadline || '本月还没有已入账的收入与支出',
+                    style: { fontSize: 16.5, fontWeight: 800, color: V11.ink, letterSpacing: '-0.02em', marginTop: 2 },
+                    children: displayModel.emptyHeadline || '本月还没有已入账的收入与支出',
                   }),
                   jsx('p', {
-                    style: { margin: '0 0 8px', fontSize: 12.5, color: V11.body, lineHeight: 1.65 },
-                    children: model.emptyDetail || '上传或拖入本月的销项/进项发票、银行对账单或工资表，记账落账后这里自动生成您公司的实时资金流向图。',
+                    style: { margin: '0 0 6px', fontSize: 12.5, color: V11.body, lineHeight: 1.65 },
+                    children: '先用 3 秒看看公司钱怎么流、多招人或降本后净利剩多少——试玩全程在独立沙盘运行，绝不写入正式账本。',
+                  }),
+                  jsx('div', {
+                    style: { display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10, flexWrap: 'wrap', marginTop: 2 },
+                    children: [
+                      jsx('button', {
+                        type: 'button',
+                        className: 'ql-btn-primary',
+                        'data-qianlai-sankey-try-sample': true,
+                        onClick: startSampleTrial,
+                        style: { ...V11_PRIMARY_BUTTON, padding: '8px 18px', fontSize: 13 },
+                        children: '用示例 3 秒体验',
+                      }),
+                      jsx('button', {
+                        type: 'button',
+                        className: 'ql-btn-soft',
+                        'data-qianlai-sankey-try-input': true,
+                        onClick: () => setInputOpen(true),
+                        style: { ...V11_SOFT_GREEN_BUTTON, padding: '8px 15px', fontSize: 13 },
+                        children: '发我的截图 / 口述试试',
+                      }),
+                    ],
                   }),
                   onPickFiles ? jsx('button', {
                     type: 'button',
-                    className: 'ql-btn-primary',
+                    'data-qianlai-sankey-upload-formal': true,
                     onClick: onPickFiles,
-                    style: { ...V11_PRIMARY_BUTTON, padding: '8px 20px', fontSize: 13 },
-                    children: '上传本月材料',
+                    style: {
+                      marginTop: 4,
+                      border: 'none',
+                      background: 'transparent',
+                      color: V11.muted,
+                      fontSize: 12,
+                      cursor: 'pointer',
+                      textDecoration: 'underline',
+                      textUnderlineOffset: 3,
+                    },
+                    children: '已有本月正规发票 / 流水？直接上传本月材料入账 ›',
                   }) : null,
                 ],
               }, 'empty-card'),
@@ -771,7 +1326,7 @@ export function createWorkbenchSankeyComponent({
                     viewBox: `0 0 ${SVG_W} ${SVG_H}`,
                     preserveAspectRatio: 'xMidYMid meet',
                     role: 'img',
-                    'aria-label': model.title,
+                    'aria-label': displayModel.title,
                     style: { width: '100%', height: '100%', display: 'block', userSelect: 'none' },
                     children: [
                       jsx('defs', {
@@ -800,7 +1355,7 @@ export function createWorkbenchSankeyComponent({
                         opacity: 0.72,
                       }, `guide-${i}`)),
 
-                      ...model.colTitles.map((title, ci) => {
+                      ...displayModel.colTitles.map((title, ci) => {
                         const cx = layout.colXs[ci]! + BAR_W / 2
                         let estW = 0
                         for (const ch of title) estW += ch.charCodeAt(0) > 255 ? 12.2 : 6.8
@@ -855,8 +1410,8 @@ export function createWorkbenchSankeyComponent({
                               ...pos,
                               tipTitle: `${srcNode?.label ?? lk.source} → ${tgtNode?.label ?? lk.target}`,
                               tipAmount: `${lk.formattedAmount} (${lk.pctText})`,
-                              tipBody: `本段资金流向占总额 ${lk.pctText}。`,
-                              tipHint: '点击两端任意节点，直接向左侧张姐深度测算',
+                              tipBody: lk.dashed ? '虚线为待补占位，补齐收支后立即生成真实流向。' : `本段资金流向占总额 ${lk.pctText}。`,
+                              tipHint: isTrial ? '点击两端节点可下钻明细或直接改数' : '点击两端节点可展开凭证下钻或向张姐测算',
                             })
                           },
                           onMouseMove: (ev: MouseEvent) => {
@@ -893,42 +1448,46 @@ export function createWorkbenchSankeyComponent({
 
                       ...layout.nodes.map(n => {
                         const hit = !activeNodes || activeNodes.has(n.id)
+                        const isSelected = selectedNode?.id === n.id
                         const midY = n.y + n.h / 2
                         const isFirst = n.col === 0
                         const isLast = n.col === colCount - 1
+                        const displayLabel = n.uncertain ? `⚠ ${n.label}` : n.label
                         const labelEls: unknown[] = []
 
                         if (isFirst) {
                           labelEls.push(
-                            jsx('text', { x: n.x - 13, y: midY - 3, textAnchor: 'end', fontSize: 13, fontWeight: 750, fill: '#181B18', children: n.label }, 'l1'),
+                            jsx('text', { x: n.x - 13, y: midY - 3, textAnchor: 'end', fontSize: 13, fontWeight: 750, fill: n.uncertain ? '#9A5B06' : '#181B18', children: displayLabel }, 'l1'),
                             jsx('text', {
                               x: n.x - 13,
                               y: midY + 14,
                               textAnchor: 'end',
                               fontSize: 12,
                               fontWeight: 750,
-                              fill: n.style.text,
+                              fill: n.uncertain ? '#B45309' : n.style.text,
                               style: { fontVariantNumeric: 'tabular-nums' },
                               children: [n.formattedAmount, ' ', jsx('tspan', { fill: '#727D71', fontWeight: 600, children: `(${n.pctText})` }, 'p')],
                             }, 'l2'),
                           )
                         } else if (isLast) {
-                          const hasBox = Boolean(n.accent || n.accentLoss)
-                          if (n.accent) {
+                          const hasBox = Boolean(n.accent || n.accentLoss || n.uncertain)
+                          if (n.uncertain) {
+                            labelEls.push(jsx('rect', { x: n.x + BAR_W + 9, y: midY - 20, width: 162, height: 40, rx: 10, fill: '#FFF9E6', stroke: '#F59E0B', strokeWidth: 1.3, strokeDasharray: '4 2' }, 'bg'))
+                          } else if (n.accent) {
                             labelEls.push(jsx('rect', { x: n.x + BAR_W + 9, y: midY - 20, width: 158, height: 40, rx: 10, fill: '#EFFBE6', stroke: '#7ED44A', strokeWidth: 1.2 }, 'bg'))
                           } else if (n.accentLoss) {
                             labelEls.push(jsx('rect', { x: n.x + BAR_W + 9, y: midY - 20, width: 158, height: 40, rx: 10, fill: '#FFF2F1', stroke: '#F4B2AD', strokeWidth: 1.1 }, 'bg'))
                           }
                           const tx = n.x + BAR_W + (hasBox ? 18 : 13)
                           labelEls.push(
-                            jsx('text', { x: tx, y: midY - 3, textAnchor: 'start', fontSize: 12.5, fontWeight: 800, fill: '#181B18', children: n.label }, 'l1'),
+                            jsx('text', { x: tx, y: midY - 3, textAnchor: 'start', fontSize: 12.5, fontWeight: 800, fill: n.uncertain ? '#9A5B06' : '#181B18', children: displayLabel }, 'l1'),
                             jsx('text', {
                               x: tx,
                               y: midY + 14,
                               textAnchor: 'start',
                               fontSize: 11.5,
                               fontWeight: 750,
-                              fill: n.style.text,
+                              fill: n.uncertain ? '#B45309' : n.style.text,
                               style: { fontVariantNumeric: 'tabular-nums' },
                               children: [n.formattedAmount, ' ', jsx('tspan', { fill: '#727D71', fontWeight: 600, children: `(${n.pctText})` }, 'p')],
                             }, 'l2'),
@@ -937,14 +1496,14 @@ export function createWorkbenchSankeyComponent({
                           const isTop = n.labelPos !== 'bottom'
                           const ly = isTop ? n.y - 23 : n.y + n.h + 17
                           labelEls.push(
-                            jsx('text', { x: n.x + BAR_W / 2, y: ly, textAnchor: 'middle', fontSize: 12.5, fontWeight: 800, fill: '#181B18', children: n.label }, 'l1'),
+                            jsx('text', { x: n.x + BAR_W / 2, y: ly, textAnchor: 'middle', fontSize: 12.5, fontWeight: 800, fill: n.uncertain ? '#9A5B06' : '#181B18', children: displayLabel }, 'l1'),
                             jsx('text', {
                               x: n.x + BAR_W / 2,
                               y: ly + 14.5,
                               textAnchor: 'middle',
                               fontSize: 11.5,
                               fontWeight: 750,
-                              fill: n.style.text,
+                              fill: n.uncertain ? '#B45309' : n.style.text,
                               style: { fontVariantNumeric: 'tabular-nums' },
                               children: [n.formattedAmount, ' ', jsx('tspan', { fill: '#727D71', fontWeight: 600, children: `(${n.pctText})` }, 'p')],
                             }, 'l2'),
@@ -953,6 +1512,7 @@ export function createWorkbenchSankeyComponent({
 
                         return jsx('g', {
                           'data-qianlai-sankey-node': n.id,
+                          'data-qianlai-sankey-uncertain': n.uncertain ? 'true' : undefined,
                           style: { opacity: hit ? 1 : 0.24, transition: 'opacity 180ms ease', cursor: 'pointer' },
                           onMouseEnter: (ev: MouseEvent) => {
                             const pos = calcTipCoords(ev)
@@ -960,10 +1520,14 @@ export function createWorkbenchSankeyComponent({
                               nodeId: n.id,
                               linkIdx: null,
                               ...pos,
-                              tipTitle: n.label,
+                              tipTitle: n.uncertain ? `${n.label}（存疑待核对）` : n.label,
                               tipAmount: `${n.formattedAmount} (${n.pctText})`,
-                              tipBody: n.insight,
-                              tipHint: '↗ 点击节点，直接让左侧张姐深度测算',
+                              tipBody: n.uncertainReason || n.insight,
+                              tipHint: n.uncertain
+                                ? '⚠ 点击原地核对金额，改完马上重算'
+                                : isTrial
+                                  ? '↗ 点击展开明细或改数推演（不污染真账）'
+                                  : '↗ 点击下钻构成明细，或一键让张姐深度测算',
                             })
                           },
                           onMouseMove: (ev: MouseEvent) => {
@@ -971,7 +1535,14 @@ export function createWorkbenchSankeyComponent({
                             setHover(prev => (prev ? { ...prev, ...pos } : prev))
                           },
                           onMouseLeave: () => setHover(null),
-                          onClick: () => onAskNode(n.askPrompt, n.label),
+                          onClick: () => {
+                            if (n.dashed && isTrial) {
+                              setInputOpen(true)
+                              return
+                            }
+                            setSelectedNodeId(prev => (prev === n.id ? null : n.id))
+                            setEditItemId(null)
+                          },
                           children: [
                             jsx('rect', {
                               x: n.x,
@@ -979,12 +1550,16 @@ export function createWorkbenchSankeyComponent({
                               width: BAR_W,
                               height: n.h,
                               rx: 5,
-                              fill: n.style.bar,
-                              ...(n.dashed
-                                ? { fillOpacity: 0.28, stroke: n.style.bar, strokeWidth: 1.6, strokeDasharray: '4 3' }
-                                : n.tone === 'hub'
-                                  ? { stroke: '#9AE36D', strokeWidth: 1.2 }
-                                  : {}),
+                              fill: n.uncertain ? '#F59E0B' : n.style.bar,
+                              ...(n.uncertain
+                                ? { stroke: '#B45309', strokeWidth: 2, strokeDasharray: '3 2' }
+                                : n.dashed
+                                  ? { fillOpacity: 0.28, stroke: n.style.bar, strokeWidth: 1.6, strokeDasharray: '4 3' }
+                                  : isSelected
+                                    ? { stroke: '#1A1C1A', strokeWidth: 2 }
+                                    : n.tone === 'hub'
+                                      ? { stroke: '#9AE36D', strokeWidth: 1.2 }
+                                      : {}),
                             }, 'bar'),
                             ...labelEls,
                           ],
@@ -1040,6 +1615,210 @@ export function createWorkbenchSankeyComponent({
               }) : null,
             ],
           }),
+
+        // 图内点击下钻抽屉（正式态看凭证构成 + 一键向张姐深度测算；沙盘态看组成 + 原地核对标黄金额）
+        selectedNode ? jsx('div', {
+          'data-qianlai-sankey-drill': selectedNode.id,
+          className: 'ql-sankey-drill',
+          style: {
+            padding: '10px 16px',
+            background: selectedNode.uncertain ? '#FFFBF0' : '#F8FAF7',
+            borderTop: selectedNode.uncertain ? '1px solid #F2D7A5' : `1px solid ${V11.lineSoft}`,
+            display: 'grid',
+            gap: 8,
+            flexShrink: 0,
+          },
+          children: [
+            jsx('div', {
+              style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' },
+              children: [
+                jsx('div', {
+                  style: { display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
+                  children: [
+                    jsx('strong', { className: 'ql-drill-title', style: { fontSize: 13, fontWeight: 800, color: V11.ink }, children: `下钻明细 · ${selectedNode.label}` }),
+                    jsx('span', { className: 'ql-num ql-drill-amt', style: { fontSize: 12.5, fontWeight: 750, color: '#1E7311' }, children: `${selectedNode.formattedAmount} (${selectedNode.pctText})` }),
+                    selectedNode.uncertain ? jsx('span', {
+                      style: { fontSize: 11, fontWeight: 700, padding: '1px 7px', borderRadius: 999, background: '#FEF3C7', color: '#9A5B06', border: '1px solid #F59E0B' },
+                      children: '⚠ 识别存疑 · 点下方改数',
+                    }) : null,
+                  ],
+                }),
+                jsx('div', {
+                  style: { display: 'inline-flex', alignItems: 'center', gap: 6 },
+                  children: [
+                    !isTrial && selectedNode.askPrompt ? jsx('button', {
+                      type: 'button',
+                      className: 'ql-btn-primary ql-drill-btn',
+                      'data-qianlai-sankey-drill-ask': selectedNode.id,
+                      onClick: () => onAskNode(selectedNode.askPrompt, selectedNode.label),
+                      style: { ...V11_PRIMARY_BUTTON, padding: '4px 11px', fontSize: 11.5 },
+                      children: '让张姐深度测算 →',
+                    }) : null,
+                    jsx('button', {
+                      type: 'button',
+                      className: 'ql-btn-ghost ql-drill-btn',
+                      onClick: () => { setSelectedNodeId(null); setEditItemId(null) },
+                      style: { ...V11_GHOST_BUTTON, padding: '3px 8px', fontSize: 11.5 },
+                      children: '收起',
+                    }),
+                  ],
+                }),
+              ],
+            }),
+            jsx('p', {
+              className: 'ql-drill-insight',
+              style: { margin: 0, fontSize: 12, color: selectedNode.uncertain ? '#8A5205' : V11.body, lineHeight: 1.5 },
+              children: selectedNode.uncertainReason || selectedNode.insight,
+            }),
+            selectedNode.drillItems?.length ? jsx('div', {
+              style: { display: 'grid', gap: 5 },
+              children: selectedNode.drillItems.map(item => {
+                const isEditing = isTrial && editItemId === item.id
+                const isEditableTrial = isTrial && Boolean(trialDraft?.items.some(ti => ti.id === item.id))
+                return jsx('div', {
+                  className: 'ql-drill-row',
+                  style: {
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8,
+                    padding: '6px 10px',
+                    borderRadius: 9,
+                    background: item.uncertain ? '#FFF8E1' : V11.white,
+                    border: item.uncertain ? '1px solid #F59E0B' : `1px solid ${V11.lineSoft}`,
+                    fontSize: 12,
+                    flexWrap: 'wrap',
+                  },
+                  children: [
+                    jsx('div', {
+                      style: { display: 'inline-flex', alignItems: 'center', gap: 7, minWidth: 0, flex: '1 1 180px', flexWrap: 'wrap' },
+                      children: [
+                        item.voucherNo ? jsx('span', { className: 'ql-num ql-drill-meta', style: { fontSize: 11, color: V11.muted, fontWeight: 600 }, children: item.voucherNo }) : null,
+                        item.date ? jsx('span', { className: 'ql-num ql-drill-meta', style: { fontSize: 11, color: V11.muted }, children: item.date }) : null,
+                        jsx('span', { style: { fontWeight: 600, color: V11.ink }, children: item.title }),
+                        item.uncertain ? jsx('span', { className: 'ql-drill-meta', style: { fontSize: 11, color: '#B45309' }, children: '（待核对）' }) : null,
+                      ],
+                    }),
+                    isEditing ? jsx('div', {
+                      style: { display: 'inline-flex', alignItems: 'center', gap: 5 },
+                      children: [
+                        jsx('input', {
+                          type: 'text',
+                          'data-qianlai-sankey-edit-input': item.id,
+                          value: editAmountText,
+                          onChange: (ev: { target: { value: string } }) => setEditAmountText(ev.target.value),
+                          onKeyDown: (ev: KeyboardEvent) => {
+                            if (ev.key === 'Enter') {
+                              ev.preventDefault()
+                              handleSaveEditedTrialItem(item.id)
+                            }
+                          },
+                          style: { width: 92, height: 26, padding: '0 7px', borderRadius: 7, border: `1px solid ${V11.ink}`, fontSize: 12, fontVariantNumeric: 'tabular-nums' },
+                        }),
+                        jsx('button', {
+                          type: 'button',
+                          className: 'ql-btn-primary',
+                          'data-qianlai-sankey-edit-save': item.id,
+                          onClick: () => handleSaveEditedTrialItem(item.id),
+                          style: { ...V11_PRIMARY_BUTTON, padding: '3px 9px', fontSize: 11 },
+                          children: '确认重算',
+                        }),
+                        jsx('button', {
+                          type: 'button',
+                          className: 'ql-btn-ghost',
+                          onClick: () => setEditItemId(null),
+                          style: { ...V11_GHOST_BUTTON, padding: '2px 6px', fontSize: 11 },
+                          children: '取消',
+                        }),
+                      ],
+                    }) : jsx('div', {
+                      style: { display: 'inline-flex', alignItems: 'center', gap: 8 },
+                      children: [
+                        jsx('strong', { className: 'ql-num', style: { color: V11.ink, fontWeight: 750 }, children: item.formattedAmount }),
+                        isEditableTrial ? jsx('button', {
+                          type: 'button',
+                          className: item.uncertain ? 'ql-btn-primary' : 'ql-btn-ghost',
+                          'data-qianlai-sankey-edit-btn': item.id,
+                          onClick: () => {
+                            setEditItemId(item.id)
+                            setEditAmountText(String(Math.round(item.amountCents / 100)))
+                          },
+                          style: item.uncertain
+                            ? { ...V11_PRIMARY_BUTTON, padding: '2px 8px', fontSize: 11 }
+                            : { ...V11_GHOST_BUTTON, padding: '2px 7px', fontSize: 11 },
+                          children: item.uncertain ? '核对改数' : '改数',
+                        }) : null,
+                      ],
+                    }),
+                  ],
+                }, item.id)
+              }),
+            }) : null,
+          ],
+        }) : null,
+
+        // 整图「张姐经营点评」条（正式态与试玩态均实时联动）
+        !isEmpty && displayModel.commentary ? jsx('div', {
+          'data-qianlai-sankey-commentary': true,
+          className: 'ql-sankey-commentary',
+          style: {
+            padding: '8px 16px',
+            background: '#FAFBF9',
+            borderTop: `1px solid ${V11.lineSoft}`,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+            fontSize: 12,
+            lineHeight: 1.55,
+            color: V11.body,
+            flexShrink: 0,
+          },
+          children: [
+            jsx('span', {
+              'aria-hidden': true,
+              style: { width: 7, height: 7, borderRadius: '50%', background: displayModel.mode === 'loss' ? V11.coralDeep : '#36A820', flexShrink: 0 },
+            }),
+            jsx('span', { children: displayModel.commentary }),
+          ],
+        }) : null,
+
+        // 合规原件「一键存入公司正式账本」转正桥（仅当识别为正规电子发票/规范银行流水时出现，手写草稿与示例绝不出现）
+        isTrial && trialDraft?.documentClass === 'formal_compliant' ? jsx('div', {
+          'data-qianlai-sankey-formal-bridge': true,
+          style: {
+            padding: '9px 16px',
+            background: V11.greenTint,
+            borderTop: `1px solid ${V11.greenBorder}`,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 10,
+            flexWrap: 'wrap',
+            fontSize: 12.5,
+            flexShrink: 0,
+          },
+          children: [
+            jsx('span', {
+              style: { color: V11.ink, fontWeight: 600 },
+              children: `✓ 识别到正规业务原件${trialDraft.fileName ? `「${trialDraft.fileName}」` : ''}，可转入公司正式账本入账`,
+            }),
+            jsx('button', {
+              type: 'button',
+              className: 'ql-btn-primary',
+              onClick: () => {
+                const fname = trialDraft.fileName
+                exitTrial()
+                if (onPickFiles) {
+                  onPickFiles()
+                } else {
+                  onAskNode(`我刚在沙盘预览了正规原件${fname ? `「${fname}」` : ''}，请帮我核对并正式入账。`, '存入正式账本')
+                }
+              },
+              style: { ...V11_PRIMARY_BUTTON, padding: '5px 13px', fontSize: 12 },
+              children: '存入公司正式账本',
+            }),
+          ],
+        }) : null,
       ],
     })
   }
