@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { setOpeningBalances } from '../src/book.js'
 import { CompanyOnboarding } from '../src/company-onboarding.js'
 import { currentWork } from '../src/current-work.js'
-import { recordEntry } from '../src/entries.js'
+import { addEvidence, recordEntry } from '../src/entries.js'
 import { checkInvoice } from '../src/invoices.js'
 import { loadPack } from '../src/pack.js'
 import { generateReport, previewReport } from '../src/report-export.js'
@@ -292,5 +292,40 @@ describe('C-4 currentWork 优先级与 qianlai/workbench 统一聚合', () => {
     const octTaxes = wb.subpages.reports.taxItems.filter(item => item.period === '2026-10')
     expect(octTaxes).toHaveLength(2)
     expect(octTaxes.map(t => t.title)).toEqual(expect.arrayContaining(['增值税及附加', '工资个人所得税']))
+  })
+
+  it('回归：英文角色名统一转中文按钮，同一凭证不重复计数且 addEvidence 立即清掉关联待办', () => {
+    const store = onboarded()
+    setOpeningBalances(store, pack, [], NOW)
+    const posted = recordEntry(store, pack, {
+      date: '2026-11-22',
+      summary: '商务客户招待餐费',
+      eventKind: 'meal',
+      facts: { 'settlement.method': 'bank', 'meal.purpose': 'client_entertainment' },
+      amounts: { invoice_total: '1800.00' },
+    }, NOW)
+    expect(posted).toMatchObject({ accepted: true })
+    const vNo = 'voucherNo' in posted ? posted.voucherNo! : ''
+
+    // 1. 写入包含英文角色码 "receipt" 的独立待办，验证展示与按钮无英文泄漏
+    store.createWorkMatter('待补招待报销说明', '2026-11', ['receipt'])
+    // 2. 同时写入一条指向同一已记账凭证的重复待办，验证工作台按凭证号去重不重复计数
+    store.createWorkMatter(`补餐费收据（凭证 ${vNo}）`, '2026-11', ['receipt'])
+
+    const before = readWorkbench(store, pack, NOW, '2026-11')
+    expect(before.dock.primaryAction.label).toBe('补传收据或凭据')
+    expect(before.dock.summary).not.toContain('receipt')
+    expect(JSON.stringify(before.subpages.progress.exceptions)).not.toContain('receipt')
+    // 去重后应只有 1 条独立待办 + 1 条凭证缺凭据，不含重复指向同一凭证的第二条
+    expect(before.subpages.progress.exceptions.filter(e => e.title.includes(vNo))).toHaveLength(1)
+
+    // 3. 补挂凭据后，凭证缺件与关联 work_matter 同步清零，不留僵尸待办
+    const added = addEvidence(store, { voucherNo: vNo, roles: ['receipt'] })
+    expect(added).toMatchObject({ accepted: true, missingEvidence: [] })
+    const remainingForVoucher = store.pendingWorkMatters().filter(m => m.title.includes(vNo) && m.missing.length > 0)
+    expect(remainingForVoucher).toHaveLength(0)
+
+    const after = readWorkbench(store, pack, NOW, '2026-11')
+    expect(after.subpages.progress.exceptions.filter(e => e.title.includes(vNo))).toHaveLength(0)
   })
 })

@@ -5,6 +5,20 @@ import { type Refusal, refuse } from './period.js'
 
 const PDF_LIMIT = 8 * 1024 * 1024
 const MAX_PDF_REFERENCES = 6
+const SUPPORTED_REFERENCE_EXTS = new Set([
+  '.pdf',
+  '.xlsx',
+  '.xls',
+  '.csv',
+  '.tsv',
+  '.txt',
+  '.xml',
+  '.ofd',
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.webp',
+])
 const USER_REQUEST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const FILE_MENTION = /(?:^|\s)@(?:"([^"\r\n]+)"(?=\s|$)|([^\s"]+))/gu
 
@@ -92,7 +106,7 @@ function mentionedPdfs(content: UserMessage['content']): string[] {
     if (part?.type !== 'text' || typeof part.text !== 'string') continue
     for (const match of part.text.matchAll(FILE_MENTION)) {
       const path = match[1] ?? match[2]
-      if (path && extname(path).toLowerCase() === '.pdf') {
+      if (path && SUPPORTED_REFERENCE_EXTS.has(extname(path).toLowerCase())) {
         paths.add(path)
         if (paths.size > MAX_PDF_REFERENCES) return [...paths]
       }
@@ -125,13 +139,13 @@ async function locatePdf(fs: PdfReferenceFileSystem, cwd: string, path: string, 
   const target = await fs.resolve(path, { cwd, signal })
   const workspacePath = canonicalPath(fs, workspace)
   const actualPath = canonicalPath(fs, target)
-  if (!workspacePath || !actualPath || extname(actualPath).toLowerCase() !== '.pdf')
-    return refuse('PDF_REFERENCE_INVALID', '这次只读取本机上的 PDF 文件，请重新选择。')
+  if (!workspacePath || !actualPath || !SUPPORTED_REFERENCE_EXTS.has(extname(actualPath).toLowerCase()))
+    return refuse('PDF_REFERENCE_INVALID', '这次只读取本机上支持的财税材料（PDF/Excel/CSV/图片/XML/OFD），请重新选择。')
   const info = await fs.stat(target, signal)
   if (info?.type !== 'file' || info.size === 0)
-    return refuse('PDF_REFERENCE_NOT_FOUND', '找不到可读的 PDF，请重新选择文件。')
+    return refuse('PDF_REFERENCE_NOT_FOUND', '找不到可读的引用文件，请重新选择文件。')
   if (info.size !== undefined && info.size > PDF_LIMIT)
-    return refuse('FILE_TOO_LARGE', '这份 PDF 超过 8 MB，请拆分后再发送。')
+    return refuse('FILE_TOO_LARGE', '这份文件超过 8 MB，请拆分后再发送。')
   return {
     accepted: true as const, target, workspaceKey: workspace.targetKey, actualPath, workspacePath,
     version: info.version, size: info.size,
@@ -216,13 +230,13 @@ export function createPdfReferences(getFs: () => PdfReferenceFileSystem | undefi
         if (!selected.accepted) return selected
         const requiresFullAccess = !selected.inside && hasFullAccess(session, presets)
         if (!selected.inside && !requiresFullAccess) {
-          if (!approval) return refuse('APPROVAL_UNAVAILABLE', '当前 DSH 无法批准读取工作区外的 PDF。')
+          if (!approval) return refuse('APPROVAL_UNAVAILABLE', '当前 DSH 无法批准读取工作区外的文件。')
           const decision = await approval.request({
             agent, callId, toolName: 'moneycome_read_referenced_pdf', signal: exec.signal,
-            reason: `读取这份工作区外的 PDF：\n${selected.actualPath}\n批准后，张姐可核对这份文件的内容。`,
+            reason: `读取这份工作区外的文件：\n${selected.actualPath}\n批准后，张姐可核对这份文件的内容。`,
           })
           if (!current() || decision === 'cancelled') return cancelled()
-          if (decision !== 'allowed-once') return refuse('APPROVAL_REQUIRED', '本次未获准读取工作区外的 PDF。')
+          if (decision !== 'allowed-once') return refuse('APPROVAL_REQUIRED', '本次未获准读取工作区外的文件。')
         }
 
         // Recheck path identity on both sides of the bounded host read before releasing any content.

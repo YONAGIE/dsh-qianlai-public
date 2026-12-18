@@ -2,10 +2,11 @@ import { formatCents } from '@moneycome/fintax-core'
 
 import { accountDigits, bankFromRef, bankRegistrationView, sameBank } from './bank-accounts.js'
 import { reviewBenefit } from './benefit-work.js'
-import { closingCheck } from './closing.js'
+import { closingCheck, evidenceRoleName, shortEvidenceLabel } from './closing.js'
 import { effectiveCompanyFacts, onboardingBookStatus } from './company-onboarding.js'
 import { currentWork, pendingPayrollPeriod, pendingTaxReview, staleFinancialReport } from './current-work.js'
 import { deadlineTaxKind, recordedFilingReceipts, registeredVatCadence, upcomingDeadlines } from './deadlines.js'
+import { missingEvidenceRoles } from './entries.js'
 import { bankSubjectCode, payrollAndSocialEventKinds } from './pack-meta.js'
 import { buildOnboardingBrief, type OnboardingBrief } from './onboarding-brief.js'
 import type { LoadedPack } from './pack.js'
@@ -15,6 +16,7 @@ import { readPersonalAdvances } from './personal-advances.js'
 import { previewReport } from './report-export.js'
 import { readProfit } from './reports.js'
 import type { BookStore } from './store.js'
+import { buildWorkbenchSankey, type WorkbenchSankeyModel } from './workbench-sankey.js'
 
 export type WorkbenchSubpage = 'home' | 'progress' | 'funds' | 'reports' | 'archive' | 'profile'
 export type WorkbenchMenuKey = 'progress' | 'funds' | 'reports' | 'archive'
@@ -76,6 +78,7 @@ export interface WorkbenchSnapshot {
     readonly ctaSubpage?: WorkbenchSubpage
   }
   readonly onboardingBrief?: OnboardingBrief
+  readonly sankey?: WorkbenchSankeyModel
   readonly menu: readonly {
     readonly key: WorkbenchMenuKey
     readonly title: string
@@ -102,6 +105,8 @@ export interface WorkbenchSnapshot {
         readonly actionLabel: string
         readonly intent: 'pick-files' | 'send-prompt'
         readonly prompt?: string
+        readonly secondaryActionLabel?: string
+        readonly secondaryPrompt?: string
       }[]
     }
     readonly funds: {
@@ -323,19 +328,41 @@ function readWorkbenchSnapshot(store: BookStore, pack: LoadedPack, now: Date, re
     }
   })
 
+  const formatCommaYuan = (raw: string) => {
+    const m = raw.trim().match(/^([+-]?)(\d+)(\.\d+)?$/)
+    if (!m) return raw
+    return `${m[1]}${m[2]!.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}${m[3] ?? ''}`
+  }
+
   // 当前选中账期的核心数据
   const range = monthRange(activePeriod)
   const isClosed = locked.has(activePeriod)
   const vouchers = store.vouchers({ periodKey: activePeriod }).filter(v => !v.voided)
+  const voucherByNo = new Map(vouchers.map(v => [v.voucherNo, v]))
   const lines = store.statementLines(range)
   const unexplainedLines = lines.filter(l => !l.voucherNo)
-  const periodMatters = mattersAll.filter(m => m.missing.length > 0 && (!m.period || m.period === activePeriod))
   const closing = closingCheck(store, pack, activePeriod, now)
   const closingBlockers = closing.accepted && 'checks' in closing
     ? closing.checks.flatMap(c => c.blockers as Record<string, unknown>[])
     : []
   const missingEvidenceBlockers = closingBlockers.filter(b => b.kind === 'evidence_missing')
   const statementGapBlockers = closingBlockers.filter(b => b.kind === 'statement_gap')
+  const missingEvidenceVoucherNos = new Set(missingEvidenceBlockers.map(b => String(b.voucherNo ?? '')).filter(Boolean))
+  // 过滤已结账月份的待办、已补齐/作废凭证的僵尸待办，以及与「凭证待补凭据」重复指向同一张凭证的待办，避免双源重复计数。
+  const periodMatters = isClosed
+    ? []
+    : mattersAll.filter(m => {
+        if (m.missing.length === 0 || (m.period && m.period !== activePeriod)) return false
+        const refNo = m.voucherNo ?? m.title.match(/PZ-\d{6}-\d{3,}/)?.[0]
+        if (refNo) {
+          if (missingEvidenceVoucherNos.has(refNo)) return false
+          const [refVoucher] = voucherByNo.has(refNo) ? [voucherByNo.get(refNo)] : store.vouchers({ voucherNo: refNo })
+          if (refVoucher && (refVoucher.voided || missingEvidenceRoles(refVoucher.requiredRoles, refVoucher.evidenceRoles, refVoucher.facts, refVoucher.eventKind).length === 0)) {
+            return false
+          }
+        }
+        return true
+      })
 
   // 多银行账户隔离余额计算：合并已登记账户与已导流水，按银行+尾号归一化去重，按所选账期截止日取对应流水批次
   const coverage = store.statementCoverage()
@@ -595,15 +622,17 @@ function readWorkbenchSnapshot(store: BookStore, pack: LoadedPack, now: Date, re
     prompt: reportStale ? `重算并生成 ${activePeriod} 最新版月度财务报表` : `预览 ${activePeriod} 月度财务报表与结账检查`,
   })
 
-  // 例外队列（精准、不堆砌）
+  // 例外队列（精准、不堆砌，所有缺件名称统一转为中文展示）
   const exceptions: WorkbenchSnapshot['subpages']['progress']['exceptions'][number][] = []
   for (const m of periodMatters) {
+    const missingNames = m.missing.map(evidenceRoleName)
+    const btnShort = shortEvidenceLabel(m.missing[0] ?? '材料')
     exceptions.push({
       id: `matter-${m.id}`,
       kind: 'material',
       title: m.title,
-      detail: `还缺：${m.missing.join('、')}`,
-      actionLabel: `补传${m.missing[0] ?? '材料'}`,
+      detail: `还缺：${missingNames.join('、')}`,
+      actionLabel: `补传${btnShort}`,
       intent: 'pick-files',
     })
   }
@@ -618,25 +647,29 @@ function readWorkbenchSnapshot(store: BookStore, pack: LoadedPack, now: Date, re
       prompt: `重算并生成 ${activePeriod} 月度财务报表`,
     })
   }
-  for (const b of missingEvidenceBlockers.slice(0, 2)) {
+  for (const b of missingEvidenceBlockers.slice(0, 3)) {
     const vNo = String(b.voucherNo ?? '')
-    const missing = Array.isArray(b.missing) ? (b.missing as string[]).join('、') : '凭据'
+    const missingList = Array.isArray(b.missing) ? (b.missing as string[]).map(evidenceRoleName) : ['凭据']
+    const missing = missingList.join('、')
+    const btnShort = shortEvidenceLabel(missingList[0] ?? '凭据')
     exceptions.push({
       id: `evidence-${vNo}`,
       kind: 'evidence_missing',
       title: `凭证 ${vNo} 待补凭据`,
       detail: `${String(b.summary ?? '')} 还缺${missing}。`,
-      actionLabel: `补交${missing}`,
+      actionLabel: `补传${btnShort}`,
       intent: 'pick-files',
+      secondaryActionLabel: '已有原件 · 去确认',
+      secondaryPrompt: `凭证 ${vNo} 对应的${missing}我手上已有，请帮我补挂凭据`,
     })
   }
-  if (unexplainedLines.length > 0 && exceptions.length < 3) {
+  if (unexplainedLines.length > 0 && exceptions.length < 4) {
     const first = unexplainedLines[0]!
     exceptions.push({
       id: `line-${first.id}`,
       kind: 'unexplained_transaction',
       title: `尚有 ${unexplainedLines.length} 笔银行流水待核对用途`,
-      detail: `例如 ${first.occurredOn} ${formatCents(first.signedCents)} 元（${first.counterparty || first.description || first.accountRef}）。`,
+      detail: `例如 ${first.occurredOn} ${formatCommaYuan(formatCents(first.signedCents))} 元（${first.counterparty || first.description || first.accountRef}）。`,
       actionLabel: '逐笔核对流水',
       intent: 'send-prompt',
       prompt: `帮我核对 ${activePeriod} 还没记账的银行流水`,
@@ -683,11 +716,13 @@ function readWorkbenchSnapshot(store: BookStore, pack: LoadedPack, now: Date, re
     }
   } else if (periodMatters.length > 0) {
     const m = periodMatters[0]!
+    const firstMissing = evidenceRoleName(m.missing[0] ?? '材料')
+    const btnShort = shortEvidenceLabel(m.missing[0] ?? '材料')
     dock = {
       kind: 'material',
       label: '待补件',
-      summary: `「${m.title}」还缺${m.missing[0]}，补交后自动合并消警。`,
-      primaryAction: { label: `补传${m.missing[0]}`, intent: 'pick-files' },
+      summary: `「${m.title}」还缺${firstMissing}，补交后自动合并消警。`,
+      primaryAction: { label: `补传${btnShort}`, intent: 'pick-files' },
       secondarySubpage: 'progress',
       secondaryLabel: '看进度明细',
     }
@@ -711,12 +746,14 @@ function readWorkbenchSnapshot(store: BookStore, pack: LoadedPack, now: Date, re
     }
   } else if (missingEvidenceBlockers.length > 0) {
     const b = missingEvidenceBlockers[0]!
-    const miss = Array.isArray(b.missing) ? String(b.missing[0] ?? '凭据') : '凭据'
+    const rawMiss = Array.isArray(b.missing) ? String(b.missing[0] ?? '凭据') : '凭据'
+    const miss = evidenceRoleName(rawMiss)
+    const btnShort = shortEvidenceLabel(rawMiss)
     dock = {
       kind: 'evidence_missing',
       label: '补凭据',
       summary: `凭证 ${String(b.voucherNo ?? '')} 还缺${miss}，补齐即可出表结账。`,
-      primaryAction: { label: `上传${miss}`, intent: 'pick-files' },
+      primaryAction: { label: `补传${btnShort}`, intent: 'pick-files' },
       secondarySubpage: 'progress',
       secondaryLabel: '看进度明细',
     }
@@ -857,6 +894,7 @@ function readWorkbenchSnapshot(store: BookStore, pack: LoadedPack, now: Date, re
   ]
 
   const onboardingBrief = buildOnboardingBrief(store, pack, now)
+  const sankey = buildWorkbenchSankey(store, pack, activePeriod)
 
   return {
     accepted: true,
@@ -881,6 +919,7 @@ function readWorkbenchSnapshot(store: BookStore, pack: LoadedPack, now: Date, re
     dock,
     hero,
     ...(onboardingBrief ? { onboardingBrief } : {}),
+    sankey,
     menu,
     subpages: {
       progress: { items: progressItems, hiddenNotes, exceptions },

@@ -7,7 +7,7 @@ import {
 } from '@moneycome/fintax-core'
 
 import { effectiveCompanyFacts } from './company-onboarding.js'
-import { postingGuide } from './entries.js'
+import { effectiveEvidenceRoles, postingGuide } from './entries.js'
 import { bankSubjectCode, housingFundMetadata, type HousingFundPackMetadata } from './pack-meta.js'
 import type { LoadedPack } from './pack.js'
 import { monthRange, PERIOD_KEY, previousPeriod, refuse, todayInChina } from './period.js'
@@ -31,12 +31,53 @@ export const EVIDENCE_ROLE_NAMES: Readonly<Record<string, string>> = {
   payroll_sheet: '工资表',
   tax_certificate: '完税凭证',
   receipt: '付款凭证或报销说明',
+  bank_statement: '银行对账单',
+  bank_receipt: '银行回单',
+  social_receipt: '社保缴费证明',
+  housing_fund_receipt: '公积金缴费证明',
+  reimbursement: '报销单',
+  expense_note: '报销说明',
+  payment_voucher: '付款凭证',
+  voucher: '凭据',
+}
+
+const EVIDENCE_ROLE_SHORT_LABELS: Readonly<Record<string, string>> = {
+  invoice: '发票',
+  contract: '合同',
+  settlement: '银行回单',
+  payroll_sheet: '工资表',
+  tax_certificate: '完税凭证',
+  receipt: '收据或凭据',
+  bank_statement: '银行流水',
+  bank_receipt: '银行回单',
+  social_receipt: '社保证明',
+  housing_fund_receipt: '公积金证明',
+  reimbursement: '报销单',
+  expense_note: '报销说明',
+  payment_voucher: '付款凭证',
+  voucher: '凭据',
+  付款凭证或报销说明: '收据或凭据',
+  银行回单或流水: '银行回单',
 }
 
 const AUTOMATIC_EVIDENCE_ROLES = new Set(['invoice', 'settlement'])
 
 export function evidenceRoleName(role: string): string {
-  return EVIDENCE_ROLE_NAMES[role] ?? role
+  const trimmed = role.trim()
+  const lower = trimmed.toLowerCase()
+  return EVIDENCE_ROLE_NAMES[trimmed] ?? EVIDENCE_ROLE_NAMES[lower] ?? trimmed
+}
+
+/** 面向按钮的简短中文补传标签，避免把长句或英文角色码直接拼进 CTA 按钮。 */
+export function shortEvidenceLabel(role: string): string {
+  const trimmed = role.trim()
+  const lower = trimmed.toLowerCase()
+  const hit = EVIDENCE_ROLE_SHORT_LABELS[trimmed] ?? EVIDENCE_ROLE_SHORT_LABELS[lower]
+  if (hit) return hit
+  const normalized = evidenceRoleName(trimmed)
+  const hitAfter = EVIDENCE_ROLE_SHORT_LABELS[normalized]
+  if (hitAfter) return hitAfter
+  return normalized.length <= 6 ? normalized : '材料'
 }
 
 const BANK_BALANCE_CHECK = '账上银行存款和银行流水的余额对得上'
@@ -151,7 +192,7 @@ function runChecks(store: BookStore, pack: LoadedPack, periodKey: string, startM
     events: vouchers.map((v) => ({
       eventRef: v.voucherNo,
       eventKind: v.eventKind,
-      evidenceRoles: v.evidenceRoles,
+      evidenceRoles: effectiveEvidenceRoles(v.evidenceRoles, v.facts, v.eventKind),
       requiredRoles: v.requiredRoles,
       postingIssue: null,
     })),
@@ -403,6 +444,12 @@ export function closePeriod(store: BookStore, pack: LoadedPack, periodKey: strin
   const posted = store.transaction(() => {
     const vouchers = postBalanceTransfers(store, pack, periodKey, now)
     store.lockPeriod(periodKey, now)
+    // 结账锁月通过后同步清空当月残留的缺件待办，防止锁月后继续挂出过期提醒。
+    for (const matter of store.pendingWorkMatters()) {
+      if (matter.period === periodKey && matter.missing.length > 0) {
+        store.updateWorkMatter({ ...matter, missing: [] })
+      }
+    }
     return vouchers
   })
   return {

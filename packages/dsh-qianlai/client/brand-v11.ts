@@ -344,6 +344,83 @@ const GLOBAL_CSS = `
   accent-color: #1A1C1A;
 }
 .ql-num { font-variant-numeric: tabular-nums; }
+.ql-wb-dock { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+@container (max-width: 500px) {
+  .ql-wb-dock { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+:has(> * > [data-qianlai-header-actions]) {
+  flex: 0 0 auto !important;
+  min-width: 0 !important;
+  max-width: calc(100% - 56px) !important;
+  overflow: hidden !important;
+}
+:has(> [data-qianlai-header-actions]) {
+  min-width: 0 !important;
+  max-width: 100% !important;
+}
+[data-qianlai-header-actions] {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+[data-qianlai-workbench-pill="true"] {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+/* 原生确认卡（凭证确认 / 收款核对 / 工资与税务核对）Markdown 凭证表格美化 */
+[data-question-scroll] blockquote {
+  margin: 0 0 10px !important;
+  padding: 8px 12px !important;
+  border-left: 3px solid #75CE3F !important;
+  background: #F6FBF2 !important;
+  border-radius: 0 8px 8px 0 !important;
+  color: #1A1C1A !important;
+  font-size: 13px !important;
+  line-height: 1.55 !important;
+}
+[data-question-scroll] blockquote p {
+  margin: 0 !important;
+}
+[data-question-scroll] table {
+  width: 100% !important;
+  border-collapse: separate !important;
+  border-spacing: 0 !important;
+  margin: 8px 0 10px !important;
+  border: 1px solid #E3E7E1 !important;
+  border-radius: 10px !important;
+  overflow: hidden !important;
+  font-size: 13px !important;
+  font-variant-numeric: tabular-nums !important;
+  background: #FFFFFF !important;
+}
+[data-question-scroll] thead th {
+  background: #F4F7F2 !important;
+  color: #4D554B !important;
+  font-weight: 650 !important;
+  font-size: 12px !important;
+  padding: 7px 11px !important;
+  border-bottom: 1px solid #E3E7E1 !important;
+}
+[data-question-scroll] tbody td {
+  padding: 8px 11px !important;
+  border-bottom: 1px solid #EFF2ED !important;
+  color: #1A1C1A !important;
+  vertical-align: middle !important;
+}
+[data-question-scroll] tbody tr:last-child td {
+  border-bottom: none !important;
+}
+[data-question-scroll] code {
+  padding: 1px 6px !important;
+  border-radius: 5px !important;
+  background: #F1F3F0 !important;
+  color: #4D554B !important;
+  font-size: 11.5px !important;
+}
 @media (max-width: 760px) {
   .ql-brief-s1-grid, .ql-brief-s2-wrap, .ql-brief-s3-grid, .ql-brief-s4-grid, .ql-brief-s5-ch, .ql-brief-s5-start,
   .ql-brief-op4, .ql-brief-op3, .ql-brief-op2 { grid-template-columns: 1fr !important; }
