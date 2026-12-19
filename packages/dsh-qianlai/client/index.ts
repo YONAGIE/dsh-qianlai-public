@@ -402,7 +402,7 @@ const WORKBENCH_MUTATING_TOOLS = new Set([
   'moneycome_set_opening_balances',
   'moneycome_open_book',
   'moneycome_close_period',
-  'moneycome_save_work_matter',
+  'moneycome_save_work_note',
   'moneycome_set_company_facts',
   'moneycome_onboarding',
   'moneycome_payroll',
@@ -410,9 +410,7 @@ const WORKBENCH_MUTATING_TOOLS = new Set([
   'moneycome_tax_work',
   'moneycome_receipt_match',
   'moneycome_company_report',
-  'moneycome_schedule_funds',
   'moneycome_historical_backfill',
-  'moneycome_personal_advance',
   'moneycome_read_upload',
   'moneycome_read_referenced_pdf',
 ])
