@@ -110,29 +110,46 @@ export function openBook(
   return { accepted: true as const, company: prepared.companyName, accountingStartMonth: prepared.accountingStartMonth }
 }
 
-/**
- * 记下公司的几件基本情况（有没有固定资产、有没有发工资……），结账检查靠它判断哪些月末事项要做。
- * 只收会计包期末事项里用到的那几项，取值 yes 或 no。
- */
-export function setCompanyFacts(store: BookStore, pack: LoadedPack, facts: Readonly<Record<string, string>>) {
+/** 校验公司基本情况参数，防止写入空对象、未知键或非法取值。 */
+export function prepareCompanyFacts(store: BookStore, pack: LoadedPack, facts: Readonly<Record<string, string>>) {
   const company = store.company()
   if (!company) return refuse('NO_BOOK', '本机还没有账本。')
   if (company.isSample) return refuse('SAMPLE_BOOK', '样本账的情况是编好的，不改。先用 moneycome_open_book 开老板自己的账。')
+  const entries = Object.entries(facts)
+  if (!entries.length) return refuse('FACT_EMPTY', '请至少提供一项要记录的公司情况。')
   const known = new Map<string, string[]>()
   for (const item of pack.payload.closingItems)
     for (const cond of item.requiredWhen) known.set(cond.factKey, [...(known.get(cond.factKey) ?? []), item.itemName])
   for (const [factKey, labels] of optionalCompanyFactLabels(pack.payload)) {
     if (!known.has(factKey)) known.set(factKey, labels)
   }
-  const unknown = Object.keys(facts).filter((k) => !known.has(k))
+  const unknown = entries.map(([k]) => k).filter((k) => !known.has(k))
   if (unknown.length)
     return refuse('FACT_UNKNOWN', `会计包里没有这些情况：${unknown.join('、')}。`, {
       knownFacts: Object.fromEntries([...known].map(([k, items]) => [k, items.join('、')])),
     })
-  const invalid = Object.entries(facts).filter(([, v]) => v !== 'yes' && v !== 'no')
+  const invalid = entries.filter(([, v]) => v !== 'yes' && v !== 'no')
   if (invalid.length) return refuse('FACT_VALUE_INVALID', '取值只能是 yes 或 no。', Object.fromEntries(invalid))
+  return {
+    accepted: true as const,
+    companyName: company.name,
+    items: entries.map(([key, value]) => ({
+      factKey: key,
+      value,
+      affects: (known.get(key) ?? []).join('、'),
+    })),
+  }
+}
+
+/**
+ * 记下公司的几件基本情况（有没有固定资产、有没有发工资……），结账检查靠它判断哪些月末事项要做。
+ * 只收会计包期末事项里用到的那几项，取值 yes 或 no。
+ */
+export function setCompanyFacts(store: BookStore, pack: LoadedPack, facts: Readonly<Record<string, string>>) {
+  const prepared = prepareCompanyFacts(store, pack, facts)
+  if (!prepared.accepted) return prepared
   store.transaction(() => {
-    for (const [key, value] of Object.entries(facts)) store.setCompanyFact(key, value)
+    for (const item of prepared.items) store.setCompanyFact(item.factKey, item.value)
   })
   return { accepted: true as const, companyFacts: store.companyFacts() }
 }

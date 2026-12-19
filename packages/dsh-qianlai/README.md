@@ -74,23 +74,23 @@ Domain rules come from [`@moneycome/fintax-core`](../fintax-core/README.md) and 
 -----
 
 <a id="model-experience"></a>
-## Model Experience & 36-Tool Inventory
+## Model Experience & 39-Tool Inventory
 
-The Zhangjie preset includes a Chinese persona and **36** tools prefixed `moneycome_`:
+The Zhangjie preset includes a Chinese persona and **39** tools prefixed `moneycome_` (dynamically staged by ledger lifecycle):
 
 - **Onboarding & Book (6)**: `onboarding`, `book_status`, `open_book`, `set_opening_balances`, `set_company_facts`, `historical_backfill`
-- **Reading & Reports (6)**: `read_balances`, `read_profit`, `financial_statements`, `company_report`, `list_vouchers`, `posting_guide`
+- **Reading, Briefing & Reports (7)**: `read_balances`, `read_profit`, `financial_statements`, `company_report`, `list_vouchers`, `posting_guide`, `work_briefing`
 - **Tax & Review (4)**: `upcoming`, `quarter_filing_prep`, `tax_work`, `export_review_pack`
 - **Materials & Bank Statements (7)**: `read_upload`, `read_referenced_pdf`, `material_archive`, `check_invoice`, `import_statement`, `rename_bank_account`, `unrecorded_statement_lines`
 - **Posting, Matching & Ledgers (6)**: `record_entry` (supports `preview`, `correctsVoucherNo`, and personal-advance repayments), `link_statement`, `receipt_match`, `add_evidence`, `void_voucher`, `reverse_voucher`
 - **Payroll, Benefits & Closing (4)**: `payroll`, `benefits`, `closing_check`, `close_period`
-- **Continuation & WeChat (3)**: `work_progress`, `save_work_note`, `wechat`
+- **Continuation, Scheduling & WeChat (5)**: `work_progress`, `work_matter`, `funds_schedule`, `historical_handoff`, `wechat`
 
 Every reported figure comes from tool outputs sanitized to lossless JSON (`toLosslessJson`). Business refusals return `accepted: false`, a machine `code`, and a plain Chinese `message`. Attachment parsing runs in an isolated timed Worker thread without holding the ledger write lock. Document text is always treated as untrusted data.
 
 #### Token & KV Cache effect
 
-- The static persona and 36-tool catalog stay constant in the prefix for KV Cache reuse.
+- The static persona and staged tool catalog stay compact in the prefix for KV Cache reuse.
 - Deterministic XML/OFD, PDF coordinate extraction, and local offline OCR minimize dependence on paid vision models.
 
 -----

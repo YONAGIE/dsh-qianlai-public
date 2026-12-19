@@ -114,44 +114,53 @@ const compactStatement = {
   required: [...statementRequired, 'materialId', 'sourceBank', 'sourceAccountTail'],
 }
 
-export const historicalPeriods = {
-  type: 'array',
-  description: '各缺月补账明细（字段格式同 import_statement 与 record_entry）',
-  items: {
-    type: 'object',
-    properties: {
-      ...periodKey,
-      opening: { ...compactHistoryBalanceSource, description: '原件期初余额' },
-      closing: { ...compactHistoryBalanceSource, description: '原件期末余额' },
-      noActivityMaterialId: { type: 'integer', description: '无业务原件 ID' },
-      statements: { type: 'array', items: compactStatement },
-      entries: {
-        type: 'array',
-        items: {
-          type: 'object',
-          properties: {
-            materialId: { type: 'integer' },
-            sourceRef: str('单据号/行号'),
-            date: str('YYYY-MM-DD'),
-            summary: { type: 'string' },
-            eventKind: { type: 'string' },
-            facts: { type: 'object', additionalProperties: { type: 'string' } },
-            amounts: { type: 'object', additionalProperties: { type: 'string' } },
-            evidenceRoles: { type: 'array', items: { type: 'string' } },
-            invoiceNumber: { type: 'string' },
-            statementRows: {
-              type: 'array',
-              items: {
-                type: 'object',
-                properties: { materialId: { type: 'integer' }, rowNumber: { type: 'integer' } },
-                required: ['materialId', 'rowNumber'],
+export function buildHistoricalPeriodsSchema(manualEvidenceEnum?: readonly string[]) {
+  return {
+    type: 'array',
+    description: '各缺月补账明细（字段格式同 import_statement 与 record_entry）',
+    items: {
+      type: 'object',
+      properties: {
+        ...periodKey,
+        opening: { ...compactHistoryBalanceSource, description: '原件期初余额' },
+        closing: { ...compactHistoryBalanceSource, description: '原件期末余额' },
+        noActivityMaterialId: { type: 'integer', minimum: 1, description: '无业务原件 ID' },
+        statements: { type: 'array', items: compactStatement },
+        entries: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              materialId: { type: 'integer', minimum: 1 },
+              sourceRef: str('单据号/行号'),
+              date: str('YYYY-MM-DD'),
+              summary: { type: 'string' },
+              eventKind: { type: 'string' },
+              facts: { type: 'object', additionalProperties: { type: 'string' } },
+              amounts: { type: 'object', additionalProperties: { type: 'string' } },
+              evidenceRoles: {
+                type: 'array',
+                items: manualEvidenceEnum?.length
+                  ? { type: 'string', enum: [...manualEvidenceEnum] }
+                  : { type: 'string' },
+              },
+              invoiceNumber: { type: 'string' },
+              statementRows: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: { materialId: { type: 'integer', minimum: 1 }, rowNumber: { type: 'integer', minimum: 1 } },
+                  required: ['materialId', 'rowNumber'],
+                },
               },
             },
+            required: ['materialId', 'sourceRef', 'date', 'summary', 'eventKind', 'facts', 'amounts'],
           },
-          required: ['materialId', 'sourceRef', 'date', 'summary', 'eventKind', 'facts', 'amounts'],
         },
       },
+      required: ['periodKey', 'entries'],
     },
-    required: ['periodKey', 'entries'],
-  },
+  }
 }
+
+export const historicalPeriods = buildHistoricalPeriodsSchema()

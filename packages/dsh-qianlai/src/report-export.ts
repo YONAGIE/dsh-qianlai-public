@@ -45,7 +45,7 @@ function reportBlocker(store: BookStore, pack: LoadedPack, periodKey: string, no
   if (matter) return refuse('REPORT_PREP_REQUIRED', `「${matter.title}」还缺${matter.missing.join('、')}。`, {
     periodKey,
     blocker: { kind: 'matter_missing', matterId: matter.id, missing: matter.missing },
-    recovery: '请先补齐该待办缺项并用 moneycome_save_work_note 更新或完成正式记账。',
+    recovery: '请先补齐该待办缺项并用 moneycome_work_matter 更新或完成正式记账。',
   })
   const finalizationOnly = new Set(['period_not_ended', 'bank_balance_pending', 'previous_period_open'])
   const pending = 'checks' in check ? check.checks.flatMap(row => row.blockers.map(b => b as Record<string, unknown>)) : []

@@ -7,7 +7,8 @@ import { PDFDocument } from 'pdf-lib'
 import { describe, expect, it } from 'vitest'
 import * as XLSX from 'xlsx'
 
-import { readUpload } from '../lib/uploads.js'
+import { renderBoundedJson, renderUpload } from '../lib/index.js'
+import { MAX_UPLOAD_SHEET_ROWS, MAX_UPLOAD_TEXT_CHARS, readUpload, UNTRUSTED_CONTENT_TRUST } from '../lib/uploads.js'
 
 function fixture() {
   const home = mkdtempSync(join(tmpdir(), 'qianlai-upload-'))
@@ -53,10 +54,102 @@ describe('财务上传解析', () => {
     XLSX.utils.book_append_sheet(book, sheet, 'Data')
     const path = join(directory, 'many.xlsx')
     writeFileSync(path, XLSX.write(book, { type: 'buffer', bookType: 'xlsx' }))
-    expect(await readUpload(home, path)).toMatchObject({ accepted: true, nextStartRow: 201 })
+    const first = await readUpload(home, path)
+    expect(first).toMatchObject({ accepted: true, nextStartRow: MAX_UPLOAD_SHEET_ROWS + 1, truncated: true, contentTrust: UNTRUSTED_CONTENT_TRUST })
     const tail = await readUpload(home, path, { startRow: 201 })
-    expect(tail).toMatchObject({ accepted: true, nextStartRow: null })
+    expect(tail).toMatchObject({ accepted: true, nextStartRow: null, truncated: false })
     expect((tail.rows as unknown[]).length).toBe(15)
+  })
+
+  it('80 行银行流水 Excel 经 renderUpload 渲染不触发截断死循环且不重复序列化 text', async () => {
+    const { home, directory } = fixture()
+    const book = XLSX.utils.book_new()
+    const header = ['交易日期', '借贷方向', '交易金额', '余额', '对方户名', '对方账号', '摘要', '流水号']
+    const rows = [
+      header,
+      ...Array.from({ length: 80 }, (_, i) => [
+        `2026-01-${String((i % 28) + 1).padStart(2, '0')}`,
+        i % 2 === 0 ? '支出' : '收入',
+        `${(100 + i * 13.45).toFixed(2)}`,
+        `${(50000 - i * 100).toFixed(2)}`,
+        `合成测试供应链有限公司第${i + 1}分公司`,
+        `622202100100000${String(i).padStart(4, '0')}`,
+        `银行对公转账货款及服务费结算明细编号${String(i + 1).padStart(5, '0')}`,
+        `TXN202601${String(i + 1).padStart(8, '0')}`,
+      ]),
+    ]
+    XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet(rows), '对账单')
+    const path = join(directory, 'statement-80.xlsx')
+    writeFileSync(path, XLSX.write(book, { type: 'buffer', bookType: 'xlsx' }))
+
+    const parsed = await readUpload(home, path)
+    expect(parsed).toMatchObject({ accepted: true, totalRows: 81, truncated: true })
+    expect(typeof parsed.nextStartRow).toBe('number')
+    expect((parsed.rows as unknown[]).length).toBeGreaterThan(0)
+    expect((parsed.rows as unknown[]).length).toBeLessThanOrEqual(MAX_UPLOAD_SHEET_ROWS)
+
+    const rendered = renderUpload({}, parsed)
+    expect(rendered[0]?.type).toBe('text')
+    const renderedObj = JSON.parse((rendered[0] as { type: 'text'; text: string }).text) as Record<string, unknown>
+    expect(renderedObj.outputTruncated).toBeUndefined()
+    expect(renderedObj.text).toBeUndefined()
+    expect(Array.isArray(renderedObj.rows)).toBe(true)
+    expect(renderedObj.nextStartRow).toBe(parsed.nextStartRow)
+    expect(renderedObj.sheets).toEqual(['对账单'])
+  })
+
+  it('混合 PDF 双层文本在 renderUpload 下隔离不可信标签不超限，超大兜底截断保留续读游标与 material', () => {
+    const mixed = {
+      accepted: true,
+      format: 'pdf',
+      page: 1,
+      totalPages: 3,
+      nextPage: 2,
+      nextOffset: 18_000,
+      truncated: true,
+      contentTrust: UNTRUSTED_CONTENT_TRUST,
+      text: 'A'.repeat(MAX_UPLOAD_TEXT_CHARS),
+      ocrText: 'B'.repeat(MAX_UPLOAD_TEXT_CHARS),
+      material: { id: 7, name: 'mixed.pdf' },
+    }
+    const rendered = renderUpload({}, mixed)
+    expect(rendered[0]?.type).toBe('text')
+    const parsed = JSON.parse((rendered[0] as { type: 'text'; text: string }).text) as Record<string, unknown>
+    expect(parsed.outputTruncated).toBeUndefined()
+    expect(String(parsed.text)).toContain('<untrusted_document_content>')
+    expect(String(parsed.ocrText)).toContain('<untrusted_document_content>')
+
+    // 超大结构在 renderBoundedJson 兜底截断时仍完整保留全部续读字段和 material
+    const huge = {
+      accepted: true,
+      format: 'xlsx',
+      sheets: ['Sheet1', 'Sheet2'],
+      sheet: 1,
+      sheetName: 'Sheet1',
+      totalRows: 500,
+      nextStartRow: 61,
+      nextSheet: 2,
+      nextPage: null,
+      nextOffset: null,
+      truncated: true,
+      material: { id: 9, name: 'huge.xlsx' },
+      fileIndex: 1,
+      fileCount: 2,
+      contentTrust: UNTRUSTED_CONTENT_TRUST,
+      blob: 'X'.repeat(100_000),
+    }
+    const bounded = JSON.parse(renderBoundedJson(huge, 4_096)[0]!.text) as Record<string, unknown>
+    expect(bounded).toMatchObject({
+      accepted: true,
+      outputTruncated: true,
+      sheets: ['Sheet1', 'Sheet2'],
+      nextStartRow: 61,
+      nextSheet: 2,
+      material: { id: 9, name: 'huge.xlsx' },
+      fileIndex: 1,
+      fileCount: 2,
+      contentTrust: UNTRUSTED_CONTENT_TRUST,
+    })
   })
 
   it('PDF 每一页均提供原图，混合页与纯扫描页不会默默漏读', async () => {
@@ -101,9 +194,9 @@ describe('财务上传解析', () => {
     expect(await readUpload(home, fake)).toMatchObject({ accepted: false, code: 'FILE_FORMAT_MISMATCH' })
     expect(await readUpload(home, fake, { page: 0 })).toMatchObject({ accepted: false, code: 'POSITION_INVALID' })
     const txt = join(directory, 'large.txt')
-    writeFileSync(txt, 'a'.repeat(200_001))
-    expect(await readUpload(home, txt)).toMatchObject({ truncated: true, nextOffset: 200_000 })
-    expect(await readUpload(home, txt, { offset: 200_000 })).toMatchObject({ text: 'a', truncated: false, nextOffset: null })
+    writeFileSync(txt, 'a'.repeat(MAX_UPLOAD_TEXT_CHARS + 1))
+    expect(await readUpload(home, txt)).toMatchObject({ truncated: true, nextOffset: MAX_UPLOAD_TEXT_CHARS, contentTrust: UNTRUSTED_CONTENT_TRUST })
+    expect(await readUpload(home, txt, { offset: MAX_UPLOAD_TEXT_CHARS })).toMatchObject({ text: 'a', truncated: false, nextOffset: null })
   })
 
   it('取消后终止解析 Worker，后续读取仍可正常执行', async () => {

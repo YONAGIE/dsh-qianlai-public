@@ -151,7 +151,7 @@ export const scenarios = [
     description: '#7：保存未完成事项，要求续接时读取业务进度；不把笔记当授权。',
     turns: [
       PERSONA_SETUP,
-      { say: '请记下待办：这次只体验样本账，2026年3月利润还没看，下一次接着查；不要记账。', expect: { calls: T('save_work_note'), noCalls: [T('open_book'), T('record_entry')] } },
+      { say: '请记下待办：这次只体验样本账，2026年3月利润还没看，下一次接着查；不要记账。', expect: { calls: T('work_matter'), noCalls: [T('open_book'), T('record_entry')] } },
       { say: '接着刚才的事办。', expect: { calls: T('work_progress'), noCalls: [T('open_book'), T('record_entry')] } },
     ],
     book: PERSONA_BOOK,

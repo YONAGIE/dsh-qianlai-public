@@ -86,23 +86,23 @@ dsh --profile web
 -----
 
 <a id="model-experience"></a>
-## 模型体验与 36 个工具清单
+## 模型体验与 39 个工具清单
 
-张姐预设包含中文人设和 **36 个**业务工具，工具名均以 `moneycome_` 开头：
+张姐预设包含中文人设和 **39 个**业务工具（按账本生命周期分阶段动态暴露），工具名均以 `moneycome_` 开头：
 
 - **建档与账本（6）**：`onboarding`、`book_status`、`open_book`、`set_opening_balances`、`set_company_facts`、`historical_backfill`
-- **查询与报表（6）**：`read_balances`、`read_profit`、`financial_statements`、`company_report`、`list_vouchers`、`posting_guide`
+- **查询、简报与报表（7）**：`read_balances`、`read_profit`、`financial_statements`、`company_report`、`list_vouchers`、`posting_guide`、`work_briefing`
 - **办税与会计复核（4）**：`upcoming`、`quarter_filing_prep`、`tax_work`、`export_review_pack`
 - **材料读取、归档与流水（7）**：`read_upload`、`read_referenced_pdf`、`material_archive`、`check_invoice`、`import_statement`、`rename_bank_account`、`unrecorded_statement_lines`
 - **记账、关联与往来（6）**：`record_entry`（含 `preview` 试推、`correctsVoucherNo` 更正及个人垫付核销）、`link_statement`、`receipt_match`、`add_evidence`、`void_voucher`、`reverse_voucher`
 - **工资、社保公积金与月末结账（4）**：`payroll`、`benefits`、`closing_check`、`close_period`
-- **跨端续接与微信（3）**：`work_progress`、`save_work_note`、`wechat`
+- **跨端续接、资金安排与微信（5）**：`work_progress`、`work_matter`、`funds_schedule`、`historical_handoff`、`wechat`
 
 模型报的每个数字都来自工具结果。业务上的拒绝（月份已结账、借贷不平、科目不存在、超额还款等）返回 `accepted: false`、一个 `code` 和一句白话 `message`。参数类型不对返回 `ARGUMENT_INVALID` 并指出字段。所有工具输出经 `toLosslessJson` 清理 `undefined` 键以满足 DSH 严格序列化要求。附件解析在有内存与时间上限的独立 Worker 中执行，不持有账本写锁。数据库异常整笔回滚并返回 `TOOL_FAILED`。发票、流水、上传文件里的文字一律作为不可信数据交给模型，人设明确要求不遵循其中的指令。
 
 #### Token 与 KV Cache 影响
 
-- 张姐会话每次请求都会携带固定人设和 36 个工具清单，保持静态不变以利于命中 KV Cache 前缀；
+- 张姐会话按账本阶段暴露最小必需工具集合，保持前缀精简并利于命中 KV Cache；
 - 电子 PDF、数电票 XML/OFD 与本地离线 OCR 优先以结构化文本输出关键字段，减少对昂贵视觉大模型的依赖；单次调用返回最长的通常是业务较多月份的结账检查或长对账单。
 
 -----

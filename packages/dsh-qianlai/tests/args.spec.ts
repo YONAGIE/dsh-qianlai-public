@@ -82,4 +82,39 @@ describe('工具参数枚举', () => {
       rmSync(home, { recursive: true, force: true })
     }
   })
+
+  it('默认剥离未声明参数，additionalProperties: false 时直接拒绝，并拦截超出安全精度或科学计数法的数字转字符串', () => {
+    const normalSchema = {
+      type: 'object',
+      properties: {
+        invoiceNumber: { type: 'string' },
+        amount: { type: 'string' },
+      },
+    }
+    expect(checkArgs(normalSchema, { invoiceNumber: '123456', confirmed: true, extra: 1 })).toEqual({
+      args: { invoiceNumber: '123456' },
+      problems: [],
+    })
+
+    const strictSchema = {
+      type: 'object',
+      properties: { fileIndex: { type: 'integer' } },
+      additionalProperties: false,
+    }
+    expect(checkArgs(strictSchema, { fileIndex: 1, path: '/etc/passwd' }).problems)
+      .toEqual([expect.stringContaining('path')])
+
+    // 超过 MAX_SAFE_INTEGER 或科学计数法转字符串会被拦截，正常整数与小数保留兼容
+    expect(checkArgs(normalSchema, { invoiceNumber: Number.MAX_SAFE_INTEGER }).problems).toEqual([])
+    expect(checkArgs(normalSchema, { invoiceNumber: 9007199254740992 }).problems)
+      .toEqual([expect.stringContaining('invoiceNumber')])
+    expect(checkArgs(normalSchema, { amount: 1e21 }).problems)
+      .toEqual([expect.stringContaining('amount')])
+    expect(checkArgs(normalSchema, { amount: 1e-7 }).problems)
+      .toEqual([expect.stringContaining('amount')])
+    expect(checkArgs(normalSchema, { amount: 12345.67 })).toEqual({
+      args: { amount: '12345.67' },
+      problems: [],
+    })
+  })
 })
