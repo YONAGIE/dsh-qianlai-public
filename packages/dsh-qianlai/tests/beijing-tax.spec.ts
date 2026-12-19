@@ -245,15 +245,47 @@ describe('北京电子税务局', () => {
       method: 'POST', resourceType: 'fetch', isNavigation: false,
     })).toBeUndefined()
 
-    // 3. 业务门户只读查询 POST 放行，写语义 POST 与 PUT/DELETE/PATCH 一律拦截
+    // 3. 业务门户只读查询 POST 放行，写语义 POST（含金税四期 PascalCase 与表单导航 POST）及 PUT/DELETE/PATCH 一律拦截
     expect(isBlockedTaxRequest(beijing, {
       url: 'https://etax.beijing.chinatax.gov.cn:8443/szzh/zhcx/nsrxxcx/queryNsrxx',
+      method: 'POST', resourceType: 'xhr', isNavigation: false,
+    })).toBeUndefined()
+    expect(isBlockedTaxRequest(beijing, {
+      url: 'https://etax.beijing.chinatax.gov.cn:8443/szc/szzh/sjswszzh/sy/v1/DescribeNsrjbxx',
+      method: 'POST', resourceType: 'xhr', isNavigation: false,
+    })).toBeUndefined()
+    expect(isBlockedTaxRequest(beijing, {
+      url: 'https://etax.beijing.chinatax.gov.cn:8443/xxbg/api/ztxxbg/ckzhzhbg/v1/initPage',
+      method: 'POST', resourceType: 'xhr', isNavigation: false,
+    })).toBeUndefined()
+    expect(isBlockedTaxRequest(beijing, {
+      url: 'https://etax.beijing.chinatax.gov.cn:8443/api/address/list',
       method: 'POST', resourceType: 'xhr', isNavigation: false,
     })).toBeUndefined()
     expect(isBlockedTaxRequest(beijing, {
       url: 'https://etax.beijing.chinatax.gov.cn:8443/xxbg/saveAccount',
       method: 'POST', resourceType: 'xhr', isNavigation: false,
     })).toBe('forbidden-post-path')
+    expect(isBlockedTaxRequest(beijing, {
+      url: 'https://etax.beijing.chinatax.gov.cn:8443/xxbg/api/ztxxbg/ckzhzhbg/v1/SaveCkzh',
+      method: 'POST', resourceType: 'xhr', isNavigation: false,
+    })).toBe('forbidden-post-path')
+    expect(isBlockedTaxRequest(beijing, {
+      url: 'https://etax.beijing.chinatax.gov.cn:8443/sb/v1/SubmitSb',
+      method: 'POST', resourceType: 'fetch', isNavigation: false,
+    })).toBe('forbidden-post-path')
+    expect(isBlockedTaxRequest(beijing, {
+      url: 'https://etax.beijing.chinatax.gov.cn:8443/xxbg/v1/DeleteCkzh',
+      method: 'POST', resourceType: 'xhr', isNavigation: false,
+    })).toBe('forbidden-post-path')
+    expect(isBlockedTaxRequest(beijing, {
+      url: 'https://etax.beijing.chinatax.gov.cn:8443/sb/SubmitSb',
+      method: 'POST', resourceType: 'document', isNavigation: true,
+    })).toBe('forbidden-post-path')
+    expect(isBlockedTaxRequest(beijing, {
+      url: 'https://tpass.beijing.chinatax.gov.cn:8443/auth/createSession',
+      method: 'POST', resourceType: 'document', isNavigation: true,
+    })).toBeUndefined()
     expect(isBlockedTaxRequest(beijing, {
       url: 'https://etax.beijing.chinatax.gov.cn:8443/sb/submit',
       method: 'POST', resourceType: 'fetch', isNavigation: false,

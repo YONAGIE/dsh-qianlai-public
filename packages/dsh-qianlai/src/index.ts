@@ -180,9 +180,11 @@ interface SystemPromptContext {
   }): () => void
 }
 
+const UNTRUSTED_TAG_PATTERN = /<\s*\/?\s*untrusted_document_content\s*>/gi
+
 /** 用结构化边界标签隔离外部文档原文，防止发票/流水/PDF 内嵌文字冒充系统指令。 */
 export function wrapUntrustedText(text: string): string {
-  const safe = text.replaceAll(UNTRUSTED_TAG_END, '<\\/untrusted_document_content>')
+  const safe = text.replace(UNTRUSTED_TAG_PATTERN, '[escaped_untrusted_document_content_tag]')
   return `${UNTRUSTED_TAG_START}\n${safe}\n${UNTRUSTED_TAG_END}`
 }
 
@@ -590,48 +592,52 @@ export function apply(ctx: Context, config: Config = {}): void {
               const presets = ctx.get?.('permissionPresets') as PermissionPresets | undefined
               const wechat = isWechatSession(criticalSession.id)
               const fullAccess = hasFullAccess(criticalSession, presets)
-              const useQuestionCard = fullAccess && !wechat
-              const approval = ctx.get?.('approval') as Approval | undefined
-              if (!useQuestionCard && !approval?.request)
-                return logOutcome(refuse('APPROVAL_UNAVAILABLE', '当前宿主无法确认这项账务操作，没有改动账本。请使用支持批准交互的 DSH 会话。'), args)
-              approvedRevision = store.approvalRevision()
-              const prepared = buildCriticalApprovalReason(store, pack, name, args, useQuestionCard, new Date())
-              if (!prepared.accepted) return logOutcome(prepared, args)
-              const { reason } = prepared
-              if (useQuestionCard) {
-                const unavailable = () => refuse(prompt.unavailableCode, prompt.unavailableMessage)
-                const userQuestions = ctx.get?.('userQuestions') as UserQuestions | undefined
-                if (!userQuestions?.ask) return logOutcome(unavailable(), args)
-                entryQuestions.set(criticalSession.id, { receiptKey, argsHash })
-                let result: Awaited<ReturnType<UserQuestions['ask']>> | undefined
-                try {
-                  result = await userQuestions.ask({ agent, signal: exec.signal, questions: [{
-                    id: receiptKey,
-                    header: prompt.header,
-                    question: prompt.question,
-                    detail: prepared.detail ?? questionDetail(reason),
-                    options: [
-                      { label: prompt.confirmLabel, description: prompt.confirmDescription },
-                      { label: prompt.deferLabel, description: prompt.deferDescription },
-                    ],
-                  }] })
-                } catch {
-                  // A closed or disconnected question is never a positive decision.
-                } finally {
-                  entryQuestions.delete(criticalSession.id)
+              // 遵循 #65/#66/#160 约定：桌面完全权限（approval: never）下直接执行老板已确认的账务操作；
+              // 仅显式传 requestApproval: true 的记账调用弹原生业务选择卡；workspace-write 与微信一律走宿主审批。
+              const useQuestionCard = confirmEntry && fullAccess && !wechat
+              if (confirmEntry || wechat || !fullAccess) {
+                const approval = ctx.get?.('approval') as Approval | undefined
+                if (!useQuestionCard && !approval?.request)
+                  return logOutcome(refuse('APPROVAL_UNAVAILABLE', '当前宿主无法确认这项账务操作，没有改动账本。请使用支持批准交互的 DSH 会话。'), args)
+                approvedRevision = store.approvalRevision()
+                const prepared = buildCriticalApprovalReason(store, pack, name, args, useQuestionCard, new Date())
+                if (!prepared.accepted) return logOutcome(prepared, args)
+                const { reason } = prepared
+                if (useQuestionCard) {
+                  const unavailable = () => refuse(prompt.unavailableCode, prompt.unavailableMessage)
+                  const userQuestions = ctx.get?.('userQuestions') as UserQuestions | undefined
+                  if (!userQuestions?.ask) return logOutcome(unavailable(), args)
+                  entryQuestions.set(criticalSession.id, { receiptKey, argsHash })
+                  let result: Awaited<ReturnType<UserQuestions['ask']>> | undefined
+                  try {
+                    result = await userQuestions.ask({ agent, signal: exec.signal, questions: [{
+                      id: receiptKey,
+                      header: prompt.header,
+                      question: prompt.question,
+                      detail: prepared.detail ?? questionDetail(reason),
+                      options: [
+                        { label: prompt.confirmLabel, description: prompt.confirmDescription },
+                        { label: prompt.deferLabel, description: prompt.deferDescription },
+                      ],
+                    }] })
+                  } catch {
+                    // A closed or disconnected question is never a positive decision.
+                  } finally {
+                    entryQuestions.delete(criticalSession.id)
+                  }
+                  if (disposed || exec.signal.aborted) return logOutcome(refuse('TOOL_CANCELLED', '操作已取消，没有改动账本。'), args)
+                  if (!result) return logOutcome(unavailable(), args)
+                  const answer = Array.isArray(result.answers) && result.answers.length === 1 ? result.answers[0] as UserQuestionAnswer : undefined
+                  if (answer?.id !== receiptKey || !Array.isArray(answer.selected) || answer.selected.length !== 1
+                    || answer.selected[0] !== prompt.confirmLabel || answer.custom !== undefined)
+                    return logOutcome(refuse(prompt.deferredCode, prompt.deferredMessage), args)
+                  if (!hasFullAccess(criticalSession, presets) || isWechatSession(criticalSession.id))
+                    return logOutcome(refuse(prompt.permissionChangedCode, prompt.permissionChangedMessage), args)
+                } else if (approval) {
+                  const outcome = await approval.request({ agent, toolName: name, callId: exec.callId, reason, signal: exec.signal })
+                  if (disposed || exec.signal.aborted) return logOutcome(refuse('TOOL_CANCELLED', '操作已取消，没有改动账本。'), args)
+                  if (outcome !== 'allowed-once') return logOutcome(refuse('APPROVAL_REQUIRED', '本次账务操作未获得宿主批准，没有改动账本。', { outcome }), args)
                 }
-                if (disposed || exec.signal.aborted) return logOutcome(refuse('TOOL_CANCELLED', '操作已取消，没有改动账本。'), args)
-                if (!result) return logOutcome(unavailable(), args)
-                const answer = Array.isArray(result.answers) && result.answers.length === 1 ? result.answers[0] as UserQuestionAnswer : undefined
-                if (answer?.id !== receiptKey || !Array.isArray(answer.selected) || answer.selected.length !== 1
-                  || answer.selected[0] !== prompt.confirmLabel || answer.custom !== undefined)
-                  return logOutcome(refuse(prompt.deferredCode, prompt.deferredMessage), args)
-                if (!hasFullAccess(criticalSession, presets) || isWechatSession(criticalSession.id))
-                  return logOutcome(refuse(prompt.permissionChangedCode, prompt.permissionChangedMessage), args)
-              } else if (approval) {
-                const outcome = await approval.request({ agent, toolName: name, callId: exec.callId, reason, signal: exec.signal })
-                if (disposed || exec.signal.aborted) return logOutcome(refuse('TOOL_CANCELLED', '操作已取消，没有改动账本。'), args)
-                if (outcome !== 'allowed-once') return logOutcome(refuse('APPROVAL_REQUIRED', '本次账务操作未获得宿主批准，没有改动账本。', { outcome }), args)
               }
             }
 

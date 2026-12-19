@@ -85,49 +85,51 @@ export const DESKTOP_ONLY_TOOLS = new Set([
  *    有历史交接）按需暴露生命周期工具，同时隐藏已不再适用的 `moneycome_open_book`。
  */
 export function resolveVisibleToolNames(store: BookStore, _onboarding?: CompanyOnboarding): Set<string> {
-  const company = store.company()
-  const visible = new Set<string>(BASE_TOOLS)
+  return store.readTransaction(() => {
+    const company = store.company()
+    const visible = new Set<string>(BASE_TOOLS)
 
-  if (!company) {
+    if (!company) {
+      return visible
+    }
+
+    if (company.isSample) {
+      for (const name of SAMPLE_BOOK_READ_TOOLS) visible.add(name)
+      return visible
+    }
+
+    // 正式账本已存在：体验版一台电脑只记一家账，隐藏开账工具避免误触
+    visible.delete('moneycome_open_book')
+    for (const name of FORMAL_BOOK_CORE_TOOLS) visible.add(name)
+
+    const locked = new Set(store.lockedPeriods())
+    if (!locked.has(company.accountingStartMonth)) {
+      visible.add('moneycome_set_opening_balances')
+    }
+
+    const postedPeriods = store.postedPeriods()
+    const hasOpenVouchers = postedPeriods.some(period => !locked.has(period))
+    if (hasOpenVouchers) {
+      visible.add('moneycome_void_voucher')
+      visible.add('moneycome_add_evidence')
+    }
+
+    if (store.hasStatementLines()) {
+      visible.add('moneycome_unrecorded_statement_lines')
+      visible.add('moneycome_link_statement')
+      visible.add('moneycome_rename_bank_account')
+    }
+
+    if (locked.size > 0) {
+      visible.add('moneycome_reverse_voucher')
+    }
+
+    const handoff = historicalHandoffProgress(store)
+    const hasActiveHandoff = handoff.plans.length > 0 || handoff.balances.length > 0
+    if (hasActiveHandoff || store.historicalPeriods().length > 0) {
+      visible.add('moneycome_historical_backfill')
+    }
+
     return visible
-  }
-
-  if (company.isSample) {
-    for (const name of SAMPLE_BOOK_READ_TOOLS) visible.add(name)
-    return visible
-  }
-
-  // 正式账本已存在：体验版一台电脑只记一家账，隐藏开账工具避免误触
-  visible.delete('moneycome_open_book')
-  for (const name of FORMAL_BOOK_CORE_TOOLS) visible.add(name)
-
-  const locked = new Set(store.lockedPeriods())
-  if (!locked.has(company.accountingStartMonth)) {
-    visible.add('moneycome_set_opening_balances')
-  }
-
-  const postedPeriods = store.postedPeriods()
-  const hasOpenVouchers = postedPeriods.some(period => !locked.has(period))
-  if (hasOpenVouchers) {
-    visible.add('moneycome_void_voucher')
-    visible.add('moneycome_add_evidence')
-  }
-
-  if (store.hasStatementLines()) {
-    visible.add('moneycome_unrecorded_statement_lines')
-    visible.add('moneycome_link_statement')
-    visible.add('moneycome_rename_bank_account')
-  }
-
-  if (locked.size > 0) {
-    visible.add('moneycome_reverse_voucher')
-  }
-
-  const handoff = historicalHandoffProgress(store)
-  const hasActiveHandoff = handoff.plans.length > 0 || handoff.balances.length > 0
-  if (hasActiveHandoff || store.historicalPeriods().length > 0) {
-    visible.add('moneycome_historical_backfill')
-  }
-
-  return visible
+  })
 }

@@ -413,7 +413,6 @@ const WORKBENCH_MUTATING_TOOLS = new Set([
   'moneycome_receipt_match',
   'moneycome_company_report',
   'moneycome_historical_backfill',
-  'moneycome_personal_advance',
   'moneycome_read_upload',
   'moneycome_read_referenced_pdf',
 ])

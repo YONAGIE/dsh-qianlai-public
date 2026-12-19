@@ -17,7 +17,10 @@ const BANK_REPORT_LABEL = '存款账户账号报告'
 const FORBIDDEN_WRITE_LABEL_PATTERN = /(?:新增|添加|新建|增加|修改|变更|编辑|删除|移除|注销|撤销|作废|保存|暂存|提交|确认提交|签协议|签订|签署|申报|缴款|扣款|退税申请)/
 const FORBIDDEN_HTTP_METHODS = new Set(['PUT', 'DELETE', 'PATCH'])
 const DATA_RESOURCE_TYPES = new Set(['xhr', 'fetch', 'websocket', 'eventsource'])
-const FORBIDDEN_POST_PATH_PATTERN = /(?:^|[/_-])(?:save|submit|insert|create|add|update|edit|modify|delete|remove|cancel|revoke|void|apply|declare|pay|deduct|sign|commit)(?:$|[/_.-])|\/(?:save|submit|insert|create|add|update|edit|modify|delete|remove|cancel|revoke|void|apply|declare|pay|deduct|sign|commit)[A-Z]/
+const FORBIDDEN_POST_SEGMENT_PATTERN = /(?:^|[/_-])(?:save|submit|insert|create|add|update|edit|modify|delete|remove|cancel|revoke|void|apply|declare|pay|deduct|sign|commit)(?:$|[/_.-])/i
+const FORBIDDEN_POST_CAMEL_PATTERN = /\/(?:[Ss]ave|[Ss]ubmit|[Ii]nsert|[Cc]reate|[Aa]dd|[Uu]pdate|[Ee]dit|[Mm]odify|[Dd]elete|[Rr]emove|[Cc]ancel|[Rr]evoke|[Vv]oid|[Aa]pply|[Dd]eclare|[Pp]ay|[Dd]educt|[Ss]ign|[Cc]ommit)[A-Z]/
+const isForbiddenWritePath = (pathname: string) =>
+  FORBIDDEN_POST_SEGMENT_PATTERN.test(pathname) || FORBIDDEN_POST_CAMEL_PATTERN.test(pathname)
 const SAT_SHARED_HOSTS = new Set([
   'etax.chinatax.gov.cn',
   'tpass.chinatax.gov.cn',
@@ -645,11 +648,15 @@ export function isBlockedTaxRequest(
   request: { url: string; method: string; resourceType: string; isNavigation: boolean },
 ): string | undefined {
   const parsed = URL.parse(request.url)
+  const method = request.method.toUpperCase()
   if (request.isNavigation) {
     if (!officialUrl(site, request.url, true)) return 'non-official-navigation'
+    if (FORBIDDEN_HTTP_METHODS.has(method)) return 'forbidden-http-method'
+    if (method === 'POST' && parsed && !isTaxLoginOrigin(site, parsed) && isForbiddenWritePath(parsed.pathname)) {
+      return 'forbidden-post-path'
+    }
     return undefined
   }
-  const method = request.method.toUpperCase()
   if (FORBIDDEN_HTTP_METHODS.has(method)) return 'forbidden-http-method'
   if (DATA_RESOURCE_TYPES.has(request.resourceType) && !isOfficialTaxDataOrigin(site, request.url)) {
     return 'non-official-data-request'
@@ -657,8 +664,8 @@ export function isBlockedTaxRequest(
   if (method === 'POST') {
     if (!parsed || !isOfficialTaxDataOrigin(site, request.url)) return 'non-official-post'
     // 登录域（tpass）上的 POST 用于扫码会话创建、轮询与 SSO 换票，不套用业务写路径拦截；
-    // 业务门户域上的写语义 POST 路径一律阻断。
-    if (!isTaxLoginOrigin(site, parsed) && FORBIDDEN_POST_PATH_PATTERN.test(parsed.pathname)) {
+    // 业务门户域上的写语义 POST 路径一律阻断（覆盖小写、camelCase 与金税四期 PascalCase）。
+    if (!isTaxLoginOrigin(site, parsed) && isForbiddenWritePath(parsed.pathname)) {
       return 'forbidden-post-path'
     }
   }

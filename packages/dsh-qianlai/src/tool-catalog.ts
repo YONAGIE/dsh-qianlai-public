@@ -852,7 +852,7 @@ function registerEntryAndUploadTools(deps: ToolCatalogDeps): (() => void)[] {
     ),
     tool(
       'moneycome_record_entry',
-      '【预演或正式记业务凭证（常规规则或 manual.adjustment）】必填 date（YYYY-MM-DD）、summary、eventKind（先查 moneycome_posting_guide）、facts、amounts；preview: true 仅预演，正式调用强制触发原生确认；有发票传 invoiceNumber，有同月流水传 statementLineIds。后补流水改用 moneycome_link_statement，补凭据改用 moneycome_add_evidence，损益结转改用 moneycome_close_period。',
+      '【预演或正式记业务凭证（常规规则或 manual.adjustment）】必填 date（YYYY-MM-DD）、summary、eventKind（先查 moneycome_posting_guide）、facts、amounts；preview: true 仅预演，确认落账传 requestApproval: true；有发票传 invoiceNumber，有同月流水传 statementLineIds。后补流水改用 moneycome_link_statement，补凭据改用 moneycome_add_evidence，损益结转改用 moneycome_close_period。',
       {
         date: str('业务日 YYYY-MM-DD'),
         summary: str('摘要'),
