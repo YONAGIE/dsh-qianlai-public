@@ -108,13 +108,12 @@ describe('插件入口', () => {
   it('注册工具和空库，冷启动与重启都不创建样本账', async () => {
     const bookPath = location()
     const { registered, call, stop, unregistered } = activate(bookPath)
-    expect(registered.map((t) => t.name)).toContain('moneycome_read_balances')
+    expect(registered.map((t) => t.name)).toContain('moneycome_onboarding')
+    expect(registered.map((t) => t.name)).toContain('moneycome_open_book')
     expect(registered.every((t) => t.name.startsWith('moneycome_'))).toBe(true)
     await expect(call('moneycome_book_status')).resolves.toMatchObject({
       accepted: false, code: 'NO_BOOK', businessDate: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
     })
-    await expect(call('moneycome_read_balances', { periodKey: '2026-02' }))
-      .resolves.toMatchObject({ accepted: false, code: 'NO_BOOK' })
     stop()
     expect(unregistered()).toBe(registered.length)
     const reopened = new BookStore(bookPath)

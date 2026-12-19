@@ -56,7 +56,7 @@ function fixture(
   const tools = new Map<string, Tool>()
   apply({ effect: fn => { disposers.push(fn()) }, tools: { register: tool => { tools.set(tool.name, tool as Tool); return () => {} } },
     get: name => name === 'approval' ? { request } : name === 'permissionPresets' ? presets : name === 'userQuestions' && ask ? { ask } : undefined,
-  }, { bookPath })
+  }, { bookPath, stagedTools: false })
   const call = (args: Record<string, unknown>, exec?: Execution) => tools.get('moneycome_record_entry')!.execute(args, exec)
   const count = () => { const store = new BookStore(bookPath); try { return store.vouchers({ periodKey: '2026-01' }).length } finally { store.close() } }
   return { bookPath, call, request, ask, count, tools }
@@ -77,19 +77,22 @@ describe('记账的可信批准与调用重试', () => {
     expect(test.count()).toBe(0)
   })
 
-  it('完全权限下可正式记账，同一次调用重试只落一笔', async () => {
-    const test = fixture(async () => 'rejected', undefined, fullAccess)
+  it('完全权限下仍须经原生确认卡记账，同一次调用重试只落一笔', async () => {
+    const test = fixture(async () => 'rejected', undefined, fullAccess, async ({ questions: [question] }) =>
+      ({ answers: [{ id: question!.id, selected: ['确认记账'] }] }))
     const exec = execution()
     const result = await test.call(entry, exec)
     expect(result).toMatchObject({ accepted: true, voucherNo: 'PZ-202601-001' })
     expect(await test.call(entry, exec)).toEqual(result)
     expect(await test.call({ ...entry, amounts: { settlement: '20.00' } }, exec)).toMatchObject({ code: 'CALL_ID_CONFLICT' })
     expect(test.request).not.toHaveBeenCalled()
+    expect(test.ask).toHaveBeenCalledTimes(1)
     expect(test.count()).toBe(1)
   })
   it('同一会话切回工作区内修改后，下一笔重新走批准', async () => {
     let preset = 'danger-full-access'
-    const test = fixture(async () => 'rejected', undefined, { ...fullAccess, current: () => preset })
+    const test = fixture(async () => 'rejected', undefined, { ...fullAccess, current: () => preset }, async ({ questions: [question] }) =>
+      ({ answers: [{ id: question!.id, selected: ['确认记账'] }] }))
     const exec = execution()
     expect(await test.call(entry, exec)).toMatchObject({ accepted: true })
     preset = 'workspace-write'
@@ -542,5 +545,110 @@ describe('开账、作废、冲销与结账的业务影响审批内容', () => {
     expect(reason).toContain('锁月后不能在该月新增、作废凭证、补凭据或导入流水')
     expect(reason).not.toMatch(/moneycome_close_period|参数：\{/)
     expect(await test.tools.get('moneycome_book_status')!.execute({})).toMatchObject({ closedPeriods: [] })
+  })
+
+  it('完全权限下 6 类高危写账操作均强制弹出结构化原生确认卡，缺少确认控件时一律拒绝不落账', async () => {
+    // 1. 缺少 userQuestions 时，完全权限也不能静默跳过确认
+    const noCard = fixture(async () => 'allowed-once', undefined, fullAccess)
+    expect(await noCard.call(entry, execution())).toMatchObject({ accepted: false, code: 'ENTRY_CONFIRMATION_UNAVAILABLE' })
+    expect(await noCard.tools.get('moneycome_set_opening_balances')!.execute({ balances: openingEntries }, execution()))
+      .toMatchObject({ accepted: false, code: 'APPROVAL_UNAVAILABLE' })
+    expect(noCard.count()).toBe(0)
+
+    // 2. 带 userQuestions 时，open_book / set_opening_balances / void_voucher / reverse_voucher / close_period 均走原生确认卡并携带结构化 detail 与选项描述
+    const root = mkdtempSync(join(tmpdir(), 'qianlai-full-card-'))
+    roots.push(root)
+    const bookPath = join(root, 'book.sqlite')
+    const asked: { header?: string; question?: string; detail: string; options: readonly { label: string; description?: string }[] }[] = []
+    let acceptCard = false
+    const test = fixture(async () => 'rejected', bookPath, fullAccess, async ({ questions: [q] }) => {
+      asked.push(q as unknown as typeof asked[number])
+      const label = acceptCard ? q!.options[0]!.label : q!.options[1]!.label
+      return { answers: [{ id: q!.id, selected: [label] }] }
+    })
+
+    // open_book：暂缓则拒绝，确认则成功且 detail 带结构化摘要与选项描述
+    expect(await test.tools.get('moneycome_open_book')!.execute({
+      companyName: '完全权限确认企业', accountingStartMonth: '2026-01',
+    }, execution())).toMatchObject({ accepted: false, code: 'APPROVAL_REQUIRED' })
+    expect(asked[0]!.detail).toContain('> **建立企业正式账本**')
+    expect(asked[0]!.options[0]!.description).toBeTruthy()
+    acceptCard = true
+    expect(await test.tools.get('moneycome_open_book')!.execute({
+      companyName: '完全权限确认企业', accountingStartMonth: '2026-01',
+    }, execution())).toMatchObject({ accepted: true, company: '完全权限确认企业' })
+
+    // set_opening_balances
+    expect(await test.tools.get('moneycome_set_opening_balances')!.execute({ balances: openingEntries }, execution()))
+      .toMatchObject({ accepted: true })
+    expect(asked.at(-1)!.detail).toContain('期初余额录入')
+
+    // record_entry + void_voucher
+    const posted = await test.call(entry, execution()) as { accepted: true; voucherNo: string }
+    expect(posted.accepted).toBe(true)
+    expect(await test.tools.get('moneycome_void_voucher')!.execute({
+      voucherNo: posted.voucherNo, reason: '重复录入需作废',
+    }, execution())).toMatchObject({ accepted: true })
+    expect(asked.at(-1)!.detail).toContain('作废凭证')
+
+    // set_company_facts 不走双确认（无需确认卡即可保存），但空对象会被 FACT_EMPTY 拦截
+    const pack = loadPack()
+    const knownFactKey = pack.payload.closingItems.flatMap(item => item.requiredWhen.map(c => c.factKey))[0]!
+    const askBeforeFacts = asked.length
+    expect(await test.tools.get('moneycome_set_company_facts')!.execute({ facts: {} }))
+      .toMatchObject({ accepted: false, code: 'FACT_EMPTY' })
+    expect(await test.tools.get('moneycome_set_company_facts')!.execute({ facts: { [knownFactKey]: 'no' } }))
+      .toMatchObject({ accepted: true })
+    expect(asked.length).toBe(askBeforeFacts)
+  })
+
+  it('本轮有待答问题时拦截所有高危写账操作，且熔断按工具+错误码+参数哈希区分不同业务数据', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'qianlai-guard-loop-'))
+    roots.push(root)
+    const bookPath = join(root, 'book.sqlite')
+    const seed = new BookStore(bookPath)
+    openBook(seed, { companyName: '熔断验证企业', accountingStartMonth: '2026-01' })
+    seed.close()
+
+    const tools = new Map<string, Tool>()
+    const listeners: ((session: { id: string }, event: { type: string; data?: unknown }) => void)[] = []
+    let guardFn: ((execution: { name: string; callId?: string; agent?: Execution['agent']; arguments?: { questions?: unknown } }) => string | undefined) | undefined
+    disposers.push(apply({
+      effect: fn => fn(),
+      on: (_event, listener) => { listeners.push(listener as never); return () => {} },
+      tools: {
+        register: tool => { tools.set(tool.name, tool as Tool); return () => {} },
+        guard: fn => { guardFn = fn; return () => {} },
+      },
+      get: name => name === 'permissionPresets' ? fullAccess : name === 'userQuestions' ? { ask: vi.fn() } : undefined,
+    }, { bookPath }) as unknown as () => void || (() => {}))
+
+    const exec = execution()
+    const emit = (type: string) => listeners.forEach(fn => fn(exec.agent.session, { type }))
+    emit('turn/start')
+
+    // 1. 提出一个 ask_user_question 后，不仅 record_entry，其他高危写账（如 set_opening_balances）也被拦截
+    expect(guardFn?.({ name: 'ask_user_question', callId: 'q-1', agent: exec.agent, arguments: { questions: [{ question: '银行余额是多少？' }] } }))
+      .toBeUndefined()
+    expect(await tools.get('moneycome_set_opening_balances')!.execute({ balances: openingEntries }, exec))
+      .toMatchObject({ accepted: false, code: 'APPROVAL_DECISION_PENDING' })
+
+    // 2. 循环熔断：同一轮内连续 3 次用「不同参数」失败不误触熔断（例如批量处理不同非法输入）
+    emit('turn/start')
+    const profitTool = tools.get('moneycome_read_profit')!
+    const r1 = await profitTool.execute({ periodKey: 'bad-1' }, exec) as { accepted: false; code: string }
+    const r2 = await profitTool.execute({ periodKey: 'bad-2' }, exec) as { accepted: false; code: string }
+    const r3 = await profitTool.execute({ periodKey: 'bad-3' }, exec) as { accepted: false; code: string }
+    expect(r1).toMatchObject({ accepted: false, code: 'PERIOD_INVALID' })
+    expect(r2).toMatchObject({ accepted: false, code: 'PERIOD_INVALID' })
+    expect(r3).toMatchObject({ accepted: false, code: 'PERIOD_INVALID' })
+
+    // 3. 同一轮内连续 3 次用「相同参数」重复失败时触发熔断
+    const dup1 = await profitTool.execute({ periodKey: 'bad-same' }, exec) as { accepted: false; code: string }
+    const dup2 = await profitTool.execute({ periodKey: 'bad-same' }, exec) as { accepted: false; code: string }
+    const dup3 = await profitTool.execute({ periodKey: 'bad-same' }, exec) as { accepted: false; code: string; originalCode?: string; loopBreaker?: { tripped: boolean } }
+    expect(dup1.code).toBe('PERIOD_INVALID')
+    expect(dup2.code).toBe('PERIOD_INVALID')
+    expect(dup3).toMatchObject({ accepted: false, code: 'LOOP_BREAKER_TRIGGERED', originalCode: 'PERIOD_INVALID', loopBreaker: { tripped: true, repeatedFailures: 3 } })
   })
 })

@@ -964,6 +964,11 @@ export class BookStore {
     this.db.prepare('UPDATE statement_import SET account_ref = ? WHERE account_ref = ?').run(to, from)
   }
 
+  /** 判断账本是否已导入过银行流水行（O(1) 索引探针，避免全表加载）。 */
+  hasStatementLines(): boolean {
+    return this.db.prepare('SELECT 1 FROM statement_line LIMIT 1').get() !== undefined
+  }
+
   /** 流水行，可按导入批次或日期范围筛。 */
   statementLines(filter: { importId?: number; from?: string; to?: string; ids?: readonly number[]; voucherNo?: string }): StatementLine[] {
     const where: string[] = []

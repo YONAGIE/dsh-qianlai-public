@@ -32,11 +32,12 @@ function normalizeValue(schema: Schema, value: unknown, path: string, problems: 
     case 'string':
       if (typeof value === 'string') return value
       if (typeof value === 'number' && Number.isFinite(value)) {
-        if (Number.isInteger(value) && !Number.isSafeInteger(value)) {
-          problems.push(`${at(path)} 数字超出精确整数范围，请按原文传字符串`)
+        const text = String(value)
+        if ((Number.isInteger(value) && !Number.isSafeInteger(value)) || Math.abs(value) > Number.MAX_SAFE_INTEGER || /[eE]/.test(text)) {
+          problems.push(`${at(path)} 数字超出精确表示范围，请按原文传字符串`)
           return value
         }
-        return String(value)
+        return text
       }
       problems.push(`${at(path)} 应为字符串`)
       return value
@@ -74,6 +75,7 @@ function normalizeValue(schema: Schema, value: unknown, path: string, problems: 
         problems.push(`${at(path)} 应为对象`)
         return value
       }
+      const hasDeclaredProps = schema.properties !== undefined
       const props = schema.properties ?? {}
       const required = new Set(schema.required ?? [])
       const out: Record<string, unknown> = {}
@@ -81,6 +83,13 @@ function normalizeValue(schema: Schema, value: unknown, path: string, problems: 
         const child = `${path ? `${path}.` : ''}${key}`
         const declared = Object.hasOwn(props, key) ? props[key]
           : typeof schema.additionalProperties === 'object' ? schema.additionalProperties : undefined
+        if (!declared) {
+          if (schema.additionalProperties === false) {
+            problems.push(`${at(child)} 是未声明的参数，请按工具定义传入`)
+            continue
+          }
+          if (hasDeclaredProps && schema.additionalProperties !== true) continue
+        }
         if (v === null && !required.has(key)) continue
         // JSON keys are data, including names also used by Object.prototype.
         Object.defineProperty(out, key, { value: declared ? normalize(declared, v, child, problems) : v,

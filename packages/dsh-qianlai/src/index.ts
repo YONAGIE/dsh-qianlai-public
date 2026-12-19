@@ -6,6 +6,7 @@ import {
   asksSeveralFacts,
   buildCriticalApprovalReason,
   canonical,
+  criticalQuestionPrompt,
   onboardingCardQuestion,
   questionDetail,
   questionResult,
@@ -40,6 +41,7 @@ import {
   type UserQuestionAnswer,
   type UserQuestions,
 } from './tool-catalog.js'
+import { DESKTOP_ONLY_TOOLS, resolveVisibleToolNames } from './tool-stages.js'
 import type { MaterialSource, UploadResult } from './uploads.js'
 import { isIntroductionSession, isWechatSession } from './wechat/control.js'
 import { compactWechatWorkResult } from './wechat/work-privacy.js'
@@ -62,6 +64,11 @@ export interface Config {
    * 省略时是张姐会话里的工具。
    */
   readonly mode?: 'tools' | 'ui'
+  /**
+   * 是否按当前账本生命周期动态按阶段注册工具（默认 true）；
+   * 设为 false 时启动即全量注册所有工具（仅用于需要无前置状态直接访问全部工具的测试）。
+   */
+  readonly stagedTools?: boolean
 }
 
 interface ToolDefinition {
@@ -75,6 +82,11 @@ interface ToolDefinition {
 const CRITICAL_WRITES = new Set([
   'moneycome_open_book', 'moneycome_set_opening_balances', 'moneycome_record_entry',
   'moneycome_void_voucher', 'moneycome_reverse_voucher', 'moneycome_close_period',
+])
+
+/** 严格拒绝未声明参数（additionalProperties: false）的工具，防止路径绕过等额外字段注入。 */
+const STRICT_ARGS_TOOLS = new Set([
+  'moneycome_read_referenced_pdf',
 ])
 
 /** 严格只读的同步工具集合：走 WAL 非阻塞 BEGIN DEFERRED 只读快照事务，不抢写锁。 */
@@ -93,11 +105,59 @@ const READ_ONLY_TOOLS = new Set([
   'moneycome_material_archive',
   'moneycome_company_report',
   'moneycome_export_review_pack',
+  'moneycome_work_briefing',
 ])
 
-const POST_ENTRY = '确认记账'
-const DEFER_ENTRY = '暂缓记账'
+const WORK_NOTE_WRITE_TOOLS = new Set([
+  'moneycome_work_matter',
+  'moneycome_funds_schedule',
+  'moneycome_historical_handoff',
+])
+
 const NON_POSTING_KEYS = new Set(['preview', 'requestApproval', 'workMatterRevision'])
+
+const MAX_TOOL_OUTPUT_CHARS = 48_000
+const MAX_UPLOAD_RENDER_CHARS = 64_000
+const LOOP_BREAKER_THRESHOLD = 3
+const LOOP_BREAKER_EXEMPT_CODES = new Set([
+  'ENTRY_CONFIRMATION_DEFERRED',
+  'APPROVAL_REQUIRED',
+  'ENTRY_CONFIRMATION_PENDING',
+  'ENTRY_DECISION_PENDING',
+  'APPROVAL_PENDING',
+  'APPROVAL_DECISION_PENDING',
+  'TOOL_CANCELLED',
+  'TAX_REVIEW_DEFERRED',
+  'PAYROLL_CONFIRMATION_DEFERRED',
+  'BENEFIT_CONFIRMATION_DEFERRED',
+  'RECEIPT_DEFERRED',
+  'HISTORY_CONFIRMATION_DEFERRED',
+])
+const UNTRUSTED_TAG_START = '<untrusted_document_content>'
+const UNTRUSTED_TAG_END = '</untrusted_document_content>'
+const PRESERVED_TRUNCATION_KEYS = [
+  'accepted',
+  'code',
+  'format',
+  'page',
+  'totalPages',
+  'nextPage',
+  'sheet',
+  'sheetName',
+  'sheets',
+  'totalRows',
+  'nextStartRow',
+  'nextSheet',
+  'nextOffset',
+  'truncated',
+  'material',
+  'fileIndex',
+  'fileCount',
+  'contentTrust',
+  'totalCount',
+  'guidance',
+  'triage',
+] as const
 
 interface Context {
   effect(fn: () => () => void): void
@@ -120,14 +180,59 @@ interface SystemPromptContext {
   }): () => void
 }
 
-/** bigint 不能直接进 JSON；工具结果里的金额都已格式化成字符串，这里只兜底。 */
-const renderJson = (_args: unknown, value: unknown) => [
-  { type: 'text' as const, text: JSON.stringify(value, (_k, v) => (typeof v === 'bigint' ? v.toString() : v)) },
-]
+/** 用结构化边界标签隔离外部文档原文，防止发票/流水/PDF 内嵌文字冒充系统指令。 */
+export function wrapUntrustedText(text: string): string {
+  const safe = text.replaceAll(UNTRUSTED_TAG_END, '<\\/untrusted_document_content>')
+  return `${UNTRUSTED_TAG_START}\n${safe}\n${UNTRUSTED_TAG_END}`
+}
 
-const renderUpload = (args: unknown, value: unknown) => {
-  const { imageAttachments = [], ...text } = value as UploadResult & { imageAttachments?: unknown[] }
-  return [...renderJson(args, text), ...imageAttachments.map(attachment => ({ type: 'image' as const, attachment }))]
+/**
+ * 工具返回序列化与长度封顶：bigint 兜底转字符串；超过上限时截断预览并保留全部续读游标与元信息，
+ * 防止模型失去 nextStartRow/nextSheet/nextPage/nextOffset/material 抓手而死循环。
+ */
+export function renderBoundedJson(value: unknown, maxChars = MAX_TOOL_OUTPUT_CHARS): { type: 'text'; text: string }[] {
+  const serialized = JSON.stringify(value, (_k, v) => (typeof v === 'bigint' ? v.toString() : v))
+  if (serialized.length <= maxChars) return [{ type: 'text' as const, text: serialized }]
+  const base: Record<string, unknown> = {}
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    const rec = value as Record<string, unknown>
+    for (const key of PRESERVED_TRUNCATION_KEYS) {
+      if (rec[key] !== undefined) base[key] = rec[key]
+    }
+  }
+  const envelope: Record<string, unknown> = {
+    ...base,
+    outputTruncated: true,
+    originalChars: serialized.length,
+    maxChars,
+    message: '工具返回内容超过单次渲染上限，已保留续读游标与元信息；请按 nextStartRow/nextSheet/nextPage/nextOffset 或缩小查询范围分页读取。',
+    preview: '',
+  }
+  const overhead = JSON.stringify(envelope, (_k, v) => (typeof v === 'bigint' ? v.toString() : v)).length
+  const budget = Math.max(0, Math.floor((maxChars - overhead - 256) / 2))
+  envelope.preview = budget > 0 ? serialized.slice(0, budget) : ''
+  return [{ type: 'text' as const, text: JSON.stringify(envelope, (_k, v) => (typeof v === 'bigint' ? v.toString() : v)) }]
+}
+
+/** bigint 不能直接进 JSON；工具结果里的金额都已格式化成字符串，这里只兜底并封顶长度。 */
+const renderJson = (_args: unknown, value: unknown) => renderBoundedJson(value, MAX_TOOL_OUTPUT_CHARS)
+
+/**
+ * 渲染上传/引用文件工具返回值：
+ * - Excel 结果已有结构化 `rows`，渲染层省略冗余 `text` 避免双倍膨胀；
+ * - 非 Excel 文本（text/ocrText）加不可信文档边界标签；
+ * - 渲染上限放宽至 64 KB 以容纳完整 60 行表格或双层 PDF 文本+OCR，同时保留续读游标兜底。
+ */
+export const renderUpload = (_args: unknown, value: unknown) => {
+  const { imageAttachments = [], ...rest } = value as UploadResult & { imageAttachments?: unknown[] }
+  const payload: Record<string, unknown> = { ...rest }
+  if (Array.isArray(payload.rows)) {
+    delete payload.text
+  } else {
+    if (typeof payload.text === 'string' && payload.text) payload.text = wrapUntrustedText(payload.text)
+    if (typeof payload.ocrText === 'string' && payload.ocrText) payload.ocrText = wrapUntrustedText(payload.ocrText)
+  }
+  return [...renderBoundedJson(payload, MAX_UPLOAD_RENDER_CHARS), ...imageAttachments.map(attachment => ({ type: 'image' as const, attachment }))]
 }
 
 export function dshHome(): string {
@@ -175,13 +280,42 @@ export function apply(ctx: Context, config: Config = {}): void {
     const entryQuestions = new Map<string, { receiptKey: string; argsHash: string }>()
     const pdfReferences = createPdfReferences(() => ctx.get?.('fs') as PdfReferenceFileSystem | undefined)
     const questionTurns = new WeakMap<PdfReferenceSession, QuestionTurnState>()
+    const turnFailures = new WeakMap<PdfReferenceSession, Map<string, number>>()
     const onboarding = new CompanyOnboarding(store)
     const recentReports = new WeakMap<PdfReferenceSession, RecentReportState>()
+    const stagedToolsEnabled = config.stagedTools !== false
+    const catalog = new Map<string, ToolDefinition>()
+    const activeRegistrations = new Map<string, () => void>()
+    let disposed = false
+
+    const syncRegisteredTools = () => {
+      if (disposed) return
+      const target = stagedToolsEnabled ? resolveVisibleToolNames(store, onboarding) : new Set(catalog.keys())
+      for (const [name, dispose] of [...activeRegistrations]) {
+        if (!target.has(name)) {
+          activeRegistrations.delete(name)
+          dispose()
+        }
+      }
+      for (const name of target) {
+        if (activeRegistrations.has(name)) continue
+        const def = catalog.get(name)
+        if (!def) continue
+        activeRegistrations.set(name, ctx.tools.register(def))
+      }
+    }
 
     const stopObserving = ctx.on?.('session/event', (session, event) => {
       pdfReferences.observe(session, event)
-      if (event.type === 'turn/start') questionTurns.set(session, { guiding: false })
-      if (event.type === 'turn/end') questionTurns.delete(session)
+      if (event.type === 'turn/start') {
+        questionTurns.set(session, { guiding: false })
+        turnFailures.set(session, new Map())
+        syncRegisteredTools()
+      }
+      if (event.type === 'turn/end') {
+        questionTurns.delete(session)
+        turnFailures.delete(session)
+      }
       if (event.type === 'tool/result') {
         const turn = questionTurns.get(session)
         if (!turn?.questionCallId || turn.question !== 'waiting') return
@@ -249,13 +383,29 @@ export function apply(ctx: Context, config: Config = {}): void {
       if (result.accepted && 'card' in result) return result.card
     }
 
+    if (typeof ctx.tools.guard !== 'function') {
+      diagnostics.record({
+        kind: 'tool',
+        name: 'moneycome_plugin_guard',
+        ok: false,
+        code: 'TOOL_GUARD_UNAVAILABLE',
+        durationMs: 0,
+        txMode: 'read',
+        channel: 'desktop',
+      })
+    }
+
     const stopQuestionGuard = ctx.tools.guard?.((execution) => {
+      const guardSessionId = execution.agent?.session.id
+      if (guardSessionId && (isWechatSession(guardSessionId) || isIntroductionSession(guardSessionId)) && DESKTOP_ONLY_TOOLS.has(execution.name)) {
+        return '该操作需要桌面或网页端专用交互卡片，请在桌面或网页的钱来张姐对话中办理。'
+      }
       if (execution.name !== 'ask_user_question') return
       const questions: unknown[] = Array.isArray(execution.arguments?.questions) ? execution.arguments.questions : []
       const session = execution.agent?.session
       const turn = session && questionTurns.get(session)
       if (turn?.profileCard) return '本轮已经提供企业档案更正卡，请等老板在卡片上保存当前项目。'
-      if (session && entryQuestions.has(session.id)) return '当前凭证确认正在等待选择，请先完成这张卡。'
+      if (session && entryQuestions.has(session.id)) return '当前有一项账务确认正在等待选择，请先完成这张卡。'
 
       if (session && (turn?.guiding || onboardingCardQuestion.test(JSON.stringify(questions)))) {
         const card = currentGuide(session.id)
@@ -272,8 +422,6 @@ export function apply(ctx: Context, config: Config = {}): void {
         if (execution.callId) turn.questionCallId = execution.callId
       }
     })
-
-    let disposed = false
 
     const attachPageImages = async ({ images = [], ...result }: UploadResult, page: number, signal?: AbortSignal): Promise<UploadResult> => {
       const attachments = ctx.get?.('attachments') as { saveImage(input: { data: Uint8Array; mediaType: string; name: string }): Promise<unknown> } | undefined
@@ -317,22 +465,58 @@ export function apply(ctx: Context, config: Config = {}): void {
       run: (args: Record<string, unknown>, signal?: AbortSignal, execution?: Execution) => unknown,
       asynchronous = false,
     ) => {
-      const parameters = { type: 'object', properties, required }
-      return ctx.tools.register({
+      const parameters = STRICT_ARGS_TOOLS.has(name)
+        ? { type: 'object', properties, required, additionalProperties: false }
+        : { type: 'object', properties, required }
+      const definition: ToolDefinition = {
         name,
         description,
         parameters,
         output: { schema: { type: 'object' }, render: asynchronous ? renderUpload : renderJson },
         async execute(raw, exec) {
           const startedAt = Date.now()
-          const sessionId = exec?.agent?.session.id
+          const session = exec?.agent?.session
+          const sessionId = session?.id
           const channel: 'desktop' | 'wechat' = sessionId && (isWechatSession(sessionId) || isIntroductionSession(sessionId)) ? 'wechat' : 'desktop'
           let txMode: 'read' | 'write' | 'async' = asynchronous ? 'async' : 'write'
-          const logOutcome = (output: unknown) => {
+          const withLoopBreaker = (output: unknown, argsForKey: unknown): unknown => {
+            if (!session) return output
+            let failures = turnFailures.get(session)
+            if (!failures) {
+              failures = new Map()
+              turnFailures.set(session, failures)
+            }
             const obj = output && typeof output === 'object' && !Array.isArray(output) ? output as Record<string, unknown> : undefined
+            if (obj?.accepted !== false) {
+              for (const key of [...failures.keys()]) {
+                if (key.startsWith(`${name}:`)) failures.delete(key)
+              }
+              return output
+            }
+            const code = typeof obj.code === 'string' ? obj.code : 'UNKNOWN'
+            if (LOOP_BREAKER_EXEMPT_CODES.has(code)) return output
+            const argsDigest = createHash('sha256').update(canonical(argsForKey ?? {})).digest('hex').slice(0, 16)
+            const bucket = `${name}:${code}:${argsDigest}`
+            const count = (failures.get(bucket) ?? 0) + 1
+            failures.set(bucket, count)
+            if (count < LOOP_BREAKER_THRESHOLD) return output
+            return {
+              ...obj,
+              code: 'LOOP_BREAKER_TRIGGERED',
+              originalCode: code,
+              loopBreaker: {
+                tripped: true,
+                repeatedFailures: count,
+                instruction: '同一工具在相同参数下连续失败已达熔断阈值，请停止重试该调用，向老板如实说明失败原因并请求核对或更换处理路径。',
+              },
+            }
+          }
+          const logOutcome = (output: unknown, argsForKey: unknown = raw) => {
+            const guarded = withLoopBreaker(output, argsForKey)
+            const obj = guarded && typeof guarded === 'object' && !Array.isArray(guarded) ? guarded as Record<string, unknown> : undefined
             const ok = obj?.accepted !== false
             const code = !ok && typeof obj?.code === 'string' ? obj.code : undefined
-            const meta = extractSafeToolMeta(output)
+            const meta = extractSafeToolMeta(guarded)
             diagnostics.record({
               kind: name === 'moneycome_read_upload' || name === 'moneycome_read_referenced_pdf' ? 'upload' : 'tool',
               name,
@@ -343,19 +527,23 @@ export function apply(ctx: Context, config: Config = {}): void {
               channel,
               ...(meta ? { meta } : {}),
             })
-            return output
+            return guarded
           }
           const { args, problems } = checkArgs(parameters, raw)
-          if (problems.length) return logOutcome(refuse('ARGUMENT_INVALID', `参数不对：${problems.join('；')}。按工具说明改好再调。`))
+          if (problems.length) return logOutcome(refuse('ARGUMENT_INVALID', `参数不对：${problems.join('；')}。按工具说明改好再调。`), raw)
           try {
-            if (disposed) return logOutcome(refuse('TOOL_CANCELLED', '插件已停止，没有改动账本。'))
-            if (exec?.signal.aborted) return logOutcome(refuse('TOOL_CANCELLED', '操作已取消，没有改动账本。'))
-            if (isIntroductionSession(exec?.agent?.session.id) && (WORK_OPERATIONS.has(name) || name === 'moneycome_save_work_note' || (name === 'moneycome_wechat' && args.action !== 'status')))
-              return logOutcome(refuse('INTRODUCTION_READ_ONLY', '本轮只整理微信接入后的业务摘要，不执行或批准账务操作。请等老板明确提出后再办理。'))
-            if (asynchronous) return logOutcome(toLosslessJson(await run(args, exec?.signal, exec)))
+            if (disposed) return logOutcome(refuse('TOOL_CANCELLED', '插件已停止，没有改动账本。'), args)
+            if (exec?.signal.aborted) return logOutcome(refuse('TOOL_CANCELLED', '操作已取消，没有改动账本。'), args)
+            if (isIntroductionSession(exec?.agent?.session.id) && (WORK_OPERATIONS.has(name) || WORK_NOTE_WRITE_TOOLS.has(name) || (name === 'moneycome_wechat' && args.action !== 'status')))
+              return logOutcome(refuse('INTRODUCTION_READ_ONLY', '本轮只整理微信接入后的业务摘要，不执行或批准账务操作。请等老板明确提出后再办理。'), args)
+            if (asynchronous) {
+              const asyncResult = logOutcome(toLosslessJson(await run(args, exec?.signal, exec)), args)
+              syncRegisteredTools()
+              return asyncResult
+            }
             const entryPreview = name === 'moneycome_record_entry' && args.preview === true
             const confirmEntry = name === 'moneycome_record_entry' && args.requestApproval === true
-            if (entryPreview && confirmEntry) return logOutcome(refuse('ENTRY_MODE_CONFLICT', '请分别选择只看预演或发起正式记账确认。'))
+            if (entryPreview && confirmEntry) return logOutcome(refuse('ENTRY_MODE_CONFLICT', '请分别选择只看预演或发起正式记账确认。'), args)
             const tracksMatter = name === 'moneycome_record_entry' && (args.workMatterId !== undefined || args.workMatterRevision !== undefined)
             const postingHash = tracksMatter
               ? createHash('sha256').update(canonical(Object.fromEntries(Object.entries(args).filter(([key]) => !NON_POSTING_KEYS.has(key))))).digest('hex')
@@ -378,73 +566,72 @@ export function apply(ctx: Context, config: Config = {}): void {
             if (critical) {
               const agent = exec?.agent
               if (!agent?.session.id || !exec?.callId)
-                return logOutcome(refuse('APPROVAL_UNAVAILABLE', '当前宿主无法确认这项账务操作，没有改动账本。请使用支持批准交互的 DSH 会话。'))
-              const { session } = agent
-              receiptKey = createHash('sha256').update(JSON.stringify([session.id, exec.callId])).digest('hex')
+                return logOutcome(refuse('APPROVAL_UNAVAILABLE', '当前宿主无法确认这项账务操作，没有改动账本。请使用支持批准交互的 DSH 会话。'), args)
+              const { session: criticalSession } = agent
+              const prompt = criticalQuestionPrompt(name)
+              receiptKey = createHash('sha256').update(JSON.stringify([criticalSession.id, exec.callId])).digest('hex')
               argsHash = createHash('sha256').update(canonical(args)).digest('hex')
               const cached = previous()
-              if (cached !== undefined) return logOutcome(cached)
-              const pendingEntry = entryQuestions.get(session.id)
+              if (cached !== undefined) return logOutcome(cached, args)
+              const pendingEntry = entryQuestions.get(criticalSession.id)
               if (pendingEntry?.receiptKey === receiptKey && pendingEntry.argsHash !== argsHash)
-                return logOutcome(refuse('CALL_ID_CONFLICT', '同一次确认的参数已变化。这次没有记账。'))
-              if (pendingEntry && name === 'moneycome_record_entry')
-                return logOutcome(refuse('ENTRY_CONFIRMATION_PENDING', '当前凭证的确认卡正在等待选择。'))
-              const decision = questionTurns.get(session)
-              if (name === 'moneycome_record_entry' && (decision?.question || decision?.profileCard))
-                return logOutcome(refuse('ENTRY_DECISION_PENDING', '当前资料还待确认。这笔凭证仍待记。'))
+                return logOutcome(refuse('CALL_ID_CONFLICT', '同一次确认的参数已变化。这次没有记账。'), args)
+              if (pendingEntry)
+                return logOutcome(refuse(prompt.pendingCode, prompt.pendingMessage), args)
+              const decision = questionTurns.get(criticalSession)
+              if (decision?.question || decision?.profileCard)
+                return logOutcome(refuse(prompt.decisionPendingCode, prompt.decisionPendingMessage), args)
               const conflict = openingConflict()
-              if (conflict) return logOutcome(conflict)
+              if (conflict) return logOutcome(conflict, args)
               const matterResult = matterConflict()
-              if (matterResult) return logOutcome(matterResult)
+              if (matterResult) return logOutcome(matterResult, args)
               if (tracksMatter && !confirmEntry)
-                return logOutcome(refuse('WORK_MATTER_CONFIRMATION_REQUIRED', '续办记账需要展示本笔资料并取得本轮确认。'))
+                return logOutcome(refuse('WORK_MATTER_CONFIRMATION_REQUIRED', '续办记账需要展示本笔资料并取得本轮确认。'), args)
               const presets = ctx.get?.('permissionPresets') as PermissionPresets | undefined
-              const wechat = isWechatSession(session.id)
-              const fullAccess = hasFullAccess(session, presets)
-              const entryQuestion = confirmEntry && fullAccess && !wechat
-              if (confirmEntry || wechat || !fullAccess) {
-                const approval = ctx.get?.('approval') as Approval | undefined
-                if (!entryQuestion && !approval?.request)
-                  return logOutcome(refuse('APPROVAL_UNAVAILABLE', '当前宿主无法确认这项账务操作，没有改动账本。请使用支持批准交互的 DSH 会话。'))
-                approvedRevision = store.approvalRevision()
-                const prepared = buildCriticalApprovalReason(store, pack, name, args, entryQuestion, new Date())
-                if (!prepared.accepted) return logOutcome(prepared)
-                const { reason } = prepared
-                if (entryQuestion) {
-                  const unavailable = () => refuse('ENTRY_CONFIRMATION_UNAVAILABLE', '当前未能显示记账确认卡。这笔凭证仍待记。')
-                  const userQuestions = ctx.get?.('userQuestions') as UserQuestions | undefined
-                  if (!userQuestions?.ask) return logOutcome(unavailable())
-                  entryQuestions.set(session.id, { receiptKey, argsHash })
-                  let result: Awaited<ReturnType<UserQuestions['ask']>> | undefined
-                  try {
-                    result = await userQuestions.ask({ agent, signal: exec.signal, questions: [{
-                      id: receiptKey,
-                      header: '凭证确认',
-                      question: '这笔凭证要现在记账吗？',
-                      detail: prepared.detail ?? questionDetail(reason),
-                      options: [
-                        { label: POST_ENTRY, description: '正式生成本月记账凭证并同步更新右侧工作台' },
-                        { label: DEFER_ENTRY, description: '暂不入账，留在对话中继续核对' },
-                      ],
-                    }] })
-                  } catch {
-                    // A closed or disconnected question is never a positive decision.
-                  } finally {
-                    entryQuestions.delete(session.id)
-                  }
-                  if (disposed || exec.signal.aborted) return logOutcome(refuse('TOOL_CANCELLED', '操作已取消，没有改动账本。'))
-                  if (!result) return logOutcome(unavailable())
-                  const answer = Array.isArray(result.answers) && result.answers.length === 1 ? result.answers[0] as UserQuestionAnswer : undefined
-                  if (answer?.id !== receiptKey || !Array.isArray(answer.selected) || answer.selected.length !== 1
-                    || answer.selected[0] !== POST_ENTRY || answer.custom !== undefined)
-                    return logOutcome(refuse('ENTRY_CONFIRMATION_DEFERRED', '这笔凭证仍待记。'))
-                  if (!hasFullAccess(session, presets) || isWechatSession(session.id))
-                    return logOutcome(refuse('ENTRY_PERMISSION_CHANGED', '确认期间会话权限已变化。这笔凭证仍待记，需按当前会话权限重新核对。'))
-                } else if (approval) {
-                  const outcome = await approval.request({ agent, toolName: name, callId: exec.callId, reason, signal: exec.signal })
-                  if (disposed || exec.signal.aborted) return logOutcome(refuse('TOOL_CANCELLED', '操作已取消，没有改动账本。'))
-                  if (outcome !== 'allowed-once') return logOutcome(refuse('APPROVAL_REQUIRED', '本次账务操作未获得宿主批准，没有改动账本。', { outcome }))
+              const wechat = isWechatSession(criticalSession.id)
+              const fullAccess = hasFullAccess(criticalSession, presets)
+              const useQuestionCard = fullAccess && !wechat
+              const approval = ctx.get?.('approval') as Approval | undefined
+              if (!useQuestionCard && !approval?.request)
+                return logOutcome(refuse('APPROVAL_UNAVAILABLE', '当前宿主无法确认这项账务操作，没有改动账本。请使用支持批准交互的 DSH 会话。'), args)
+              approvedRevision = store.approvalRevision()
+              const prepared = buildCriticalApprovalReason(store, pack, name, args, useQuestionCard, new Date())
+              if (!prepared.accepted) return logOutcome(prepared, args)
+              const { reason } = prepared
+              if (useQuestionCard) {
+                const unavailable = () => refuse(prompt.unavailableCode, prompt.unavailableMessage)
+                const userQuestions = ctx.get?.('userQuestions') as UserQuestions | undefined
+                if (!userQuestions?.ask) return logOutcome(unavailable(), args)
+                entryQuestions.set(criticalSession.id, { receiptKey, argsHash })
+                let result: Awaited<ReturnType<UserQuestions['ask']>> | undefined
+                try {
+                  result = await userQuestions.ask({ agent, signal: exec.signal, questions: [{
+                    id: receiptKey,
+                    header: prompt.header,
+                    question: prompt.question,
+                    detail: prepared.detail ?? questionDetail(reason),
+                    options: [
+                      { label: prompt.confirmLabel, description: prompt.confirmDescription },
+                      { label: prompt.deferLabel, description: prompt.deferDescription },
+                    ],
+                  }] })
+                } catch {
+                  // A closed or disconnected question is never a positive decision.
+                } finally {
+                  entryQuestions.delete(criticalSession.id)
                 }
+                if (disposed || exec.signal.aborted) return logOutcome(refuse('TOOL_CANCELLED', '操作已取消，没有改动账本。'), args)
+                if (!result) return logOutcome(unavailable(), args)
+                const answer = Array.isArray(result.answers) && result.answers.length === 1 ? result.answers[0] as UserQuestionAnswer : undefined
+                if (answer?.id !== receiptKey || !Array.isArray(answer.selected) || answer.selected.length !== 1
+                  || answer.selected[0] !== prompt.confirmLabel || answer.custom !== undefined)
+                  return logOutcome(refuse(prompt.deferredCode, prompt.deferredMessage), args)
+                if (!hasFullAccess(criticalSession, presets) || isWechatSession(criticalSession.id))
+                  return logOutcome(refuse(prompt.permissionChangedCode, prompt.permissionChangedMessage), args)
+              } else if (approval) {
+                const outcome = await approval.request({ agent, toolName: name, callId: exec.callId, reason, signal: exec.signal })
+                if (disposed || exec.signal.aborted) return logOutcome(refuse('TOOL_CANCELLED', '操作已取消，没有改动账本。'), args)
+                if (outcome !== 'allowed-once') return logOutcome(refuse('APPROVAL_REQUIRED', '本次账务操作未获得宿主批准，没有改动账本。', { outcome }), args)
               }
             }
 
@@ -454,7 +641,7 @@ export function apply(ctx: Context, config: Config = {}): void {
             const runInTransaction = isReadOnly
               ? store.readTransaction.bind(store)
               : store.transaction.bind(store)
-            return logOutcome(runInTransaction(() => {
+            const output = logOutcome(runInTransaction(() => {
               if (critical) {
                 const cached = previous()
                 if (cached !== undefined) return cached
@@ -478,15 +665,26 @@ export function apply(ctx: Context, config: Config = {}): void {
               if (sessionId && (isWechatSession(sessionId) || isIntroductionSession(sessionId)))
                 return toLosslessJson(compactWechatWorkResult(name, result))
               return toLosslessJson(result)
-            }))
+            }), args)
+            if (!isReadOnly) syncRegisteredTools()
+            return output
           } catch (error) {
             // 出错时整个事务回滚，账本保持调用前的样子。
             return logOutcome(refuse('TOOL_FAILED', '这一步没做成，账本没有改动。可以稍后再试一次；还不行就照实告诉老板。', {
               error: error instanceof Error ? error.message : String(error),
-            }))
+            }), args)
           }
         },
-      })
+      }
+      catalog.set(name, definition)
+      return () => {
+        catalog.delete(name)
+        const dispose = activeRegistrations.get(name)
+        if (dispose) {
+          activeRegistrations.delete(name)
+          dispose()
+        }
+      }
     }
 
     const disposers = registerAllMoneycomeTools({
@@ -506,6 +704,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       rememberMaterial,
       isDisposed: () => disposed,
     })
+    syncRegisteredTools()
 
     return () => {
       disposed = true
@@ -514,6 +713,8 @@ export function apply(ctx: Context, config: Config = {}): void {
       stopReportPrompt?.()
       stopStagePrompt?.()
       stopOnboardingPrompt?.()
+      for (const dispose of activeRegistrations.values()) dispose()
+      activeRegistrations.clear()
       for (const dispose of disposers) dispose()
       store.close()
     }

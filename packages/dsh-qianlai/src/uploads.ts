@@ -16,7 +16,21 @@ export interface UploadResult {
 }
 
 export const MAX_MATERIAL_BYTES = 8 * 1024 * 1024
+export const MAX_UPLOAD_TEXT_CHARS = 18_000
+export const MAX_UPLOAD_SHEET_ROWS = 60
+export const MAX_UPLOAD_SHEET_CHARS = 14_000
+export const UNTRUSTED_CONTENT_TRUST = 'untrusted-external-document'
 export interface MaterialSource { fingerprint: string; name: string; bytes: Uint8Array }
+
+function sliceTextWithOffset(fullText: string, offset: number, limit = MAX_UPLOAD_TEXT_CHARS) {
+  if (offset > fullText.length) return undefined
+  const end = Math.min(offset + limit, fullText.length)
+  return {
+    text: fullText.slice(offset, end),
+    truncated: end < fullText.length,
+    nextOffset: end < fullText.length ? end : null,
+  }
+}
 
 export function materialSource(bytes: Uint8Array, ext: string, name: string): MaterialSource {
   return {
@@ -101,17 +115,22 @@ async function parseVerifiedBytes(
       ...(ocrOptions ?? {}),
       ...(signal ? { signal } : {}),
     })
+    const offset = options.offset ?? 0
+    const ocrFullText = ocr && ocr.text.length >= 8 ? ocr.text : undefined
+    const ocrSlice = ocrFullText ? sliceTextWithOffset(ocrFullText, offset) : undefined
+    if (offset > 0 && !ocrSlice) return refuse('POSITION_INVALID', 'offset 超出图片识别文本长度。')
     const structured = ocr && ocr.text.length >= 16 ? extractSocialProofFromText(ocr.text) : undefined
     const ocrWarning = ocr?.warning ?? localOcrDiagnosticHint()
     return {
       accepted: true,
       format: normalizedExt.slice(1),
-      ...(ocr && ocr.text.length >= 8 ? { text: ocr.text, ocrEngine: ocr.engine } : {}),
+      contentTrust: UNTRUSTED_CONTENT_TRUST,
+      ...(ocrSlice ? { text: ocrSlice.text, truncated: ocrSlice.truncated, nextOffset: ocrSlice.nextOffset, ocrEngine: ocr!.engine } : {}),
       ...(ocrWarning ? { ocrWarning } : {}),
       ...(structured ? { structured } : {}),
       images: [{ type: 'image', mediaType, data: bytes.toString('base64') }],
-      ...(ocr && ocr.text.length >= 8
-        ? { guidance: `${ocrWarning ? `${ocrWarning} ` : ''}已通过免费本地离线 OCR 提取图片文字（纯文本模型也可直接读取）；如支持看图请同步对照原图核对关键金额与日期。读取不会记账。` }
+      ...(ocrSlice
+        ? { guidance: `${ocrWarning ? `${ocrWarning} ` : ''}已通过免费本地离线 OCR 提取图片文字（纯文本模型也可直接读取）；如支持看图请同步对照原图核对关键金额与日期，nextOffset 非空请继续续读。读取不会记账。` }
         : ocrWarning
           ? { guidance: ocrWarning }
           : {}),
@@ -212,15 +231,20 @@ async function parseUpload(bytes: Buffer, ext: string, options: UploadOptions, s
       return refuse('FILE_PARSE_FAILED', '这份 OFD 文件压缩结构损坏或超出安全解压限制，请重新导出后上传。')
     }
     if (!parsed) return refuse('FILE_PARSE_FAILED', '未能从这份 OFD 文件中读取有效发票或文本内容。')
+    const offset = options.offset ?? 0
+    const slice = sliceTextWithOffset(parsed.text, offset)
+    if (!slice) return refuse('POSITION_INVALID', 'offset 超出文件长度。')
     return {
       accepted: true,
       format: 'ofd',
-      text: parsed.text,
-      truncated: false,
+      contentTrust: UNTRUSTED_CONTENT_TRUST,
+      text: slice.text,
+      truncated: slice.truncated,
+      nextOffset: slice.nextOffset,
       ...(parsed.structured ? { structured: parsed.structured } : {}),
       guidance: parsed.structured?.verified
-        ? '已直接解析数电票 OFD 原生结构化字段并通过金额核验（structured），可直接核对后调用 moneycome_check_invoice。读取不会记账。'
-        : '已提取 OFD 文本内容，请核对后调用对应业务工具。读取不会记账。',
+        ? '已直接解析数电票 OFD 原生结构化字段并通过金额核验（structured），可直接核对后调用 moneycome_check_invoice；nextOffset 非空可继续续读。读取不会记账。'
+        : '已提取 OFD 文本内容，请核对后调用对应业务工具；nextOffset 非空可继续续读。读取不会记账。',
     }
   }
   if (['.csv', '.tsv', '.txt', '.xml'].includes(ext)) {
@@ -234,22 +258,34 @@ async function parseUpload(bytes: Buffer, ext: string, options: UploadOptions, s
     }
     text = text.replace(/^\uFEFF/, '')
     const offset = options.offset ?? 0
-    if (offset > text.length) return refuse('POSITION_INVALID', 'offset 超出文件长度。')
-    const end = Math.min(offset + 200_000, text.length)
+    const slice = sliceTextWithOffset(text, offset)
+    if (!slice) return refuse('POSITION_INVALID', 'offset 超出文件长度。')
     const structured = ext === '.xml' && offset === 0 ? extractInvoiceFromXml(text, 'xml') : undefined
     return {
       accepted: true,
       format: ext.slice(1),
-      text: text.slice(offset, end),
-      truncated: end < text.length,
-      nextOffset: end < text.length ? end : null,
+      contentTrust: UNTRUSTED_CONTENT_TRUST,
+      text: slice.text,
+      truncated: slice.truncated,
+      nextOffset: slice.nextOffset,
       ...(structured ? { structured } : {}),
       ...(structured?.verified ? { guidance: '已直接解析数电票原生 XML 并通过金额核验（structured），可直接核对后调用 moneycome_check_invoice。读取不会记账。' } : {}),
     }
   }
-  const parsed = await new Promise<UploadResult>(resolve => {
+  const offset = options.offset ?? 0
+  const parsedRaw = await new Promise<UploadResult>(resolve => {
     const worker = new Worker(new URL('./upload-worker.js', import.meta.url), {
-      workerData: { bytes, ext, page: options.page ?? 1, sheet: options.sheet ?? 1, startRow: options.startRow ?? 1 },
+      workerData: {
+        bytes,
+        ext,
+        page: options.page ?? 1,
+        sheet: options.sheet ?? 1,
+        startRow: options.startRow ?? 1,
+        offset,
+        maxTextChars: MAX_UPLOAD_TEXT_CHARS,
+        maxSheetRows: MAX_UPLOAD_SHEET_ROWS,
+        maxSheetChars: MAX_UPLOAD_SHEET_CHARS,
+      },
       execArgv: workerExecArgv(),
       resourceLimits: { maxOldGenerationSizeMb: 256 },
     })
@@ -270,12 +306,13 @@ async function parseUpload(bytes: Buffer, ext: string, options: UploadOptions, s
     worker.once('error', () => finish(refuse('FILE_PARSE_FAILED', '文件无法解析或超出解析内存，请检查文件或拆分后重试。没有改动账本。')))
     worker.once('exit', () => { if (!finished) finish(refuse('FILE_PARSE_FAILED', '文件解析提前结束，没有改动账本。')) })
   })
+  const { _rawTextLength, _headText, ...parsed } = parsedRaw as UploadResult & { _rawTextLength?: number; _headText?: string }
   // 纯扫描 PDF 页及带页眉/水印/电子签章的混合扫描 PDF 自动触发本地离线 OCR，独立写入 ocrText（保留原始 text 不破坏旧契约）
   if (
     ext === '.pdf' &&
     parsed.accepted &&
     typeof parsed.text === 'string' &&
-    shouldTriggerPdfOcr(parsed.text, parsed.structured) &&
+    shouldTriggerPdfOcr(typeof _headText === 'string' ? _headText : parsed.text, parsed.structured) &&
     parsed.images?.[0] &&
     !signal?.aborted
   ) {
@@ -286,19 +323,37 @@ async function parseUpload(bytes: Buffer, ext: string, options: UploadOptions, s
     })
     const ocrWarning = ocr?.warning ?? localOcrDiagnosticHint()
     if (ocr && ocr.text.length >= 8) {
+      const rawTextLen = typeof _rawTextLength === 'number' ? _rawTextLength : parsed.text.length
+      if (offset > Math.max(rawTextLen, ocr.text.length)) {
+        return refuse('POSITION_INVALID', 'offset 超出当前页文本长度。')
+      }
+      const ocrEnd = Math.min(offset + MAX_UPLOAD_TEXT_CHARS, ocr.text.length)
+      const ocrText = offset < ocr.text.length ? ocr.text.slice(offset, ocrEnd) : ''
+      const textNext = typeof parsed.nextOffset === 'number' ? parsed.nextOffset : null
+      const ocrNext = ocrEnd < ocr.text.length ? ocrEnd : null
+      const nextOffset = textNext ?? ocrNext
       const structured = parsed.structured ?? extractSocialProofFromText(ocr.text)
       return {
         ...parsed,
-        ocrText: ocr.text.slice(0, 200_000),
+        contentTrust: UNTRUSTED_CONTENT_TRUST,
+        ocrText,
         ocrEngine: ocr.engine,
+        truncated: Boolean(nextOffset !== null),
+        nextOffset,
         ...(ocrWarning ? { ocrWarning } : {}),
         ...(structured ? { structured } : {}),
-        guidance: `${ocrWarning ? `${ocrWarning} ` : ''}检测到扫描件或混合扫描页面，已通过免费本地离线 OCR 提取文字（ocrText，纯文本模型也可直接读取）；请核对关键金额与日期，nextPage 非空需继续翻页。读取不会记账。`,
+        guidance: `${ocrWarning ? `${ocrWarning} ` : ''}检测到扫描件或混合扫描页面，已通过免费本地离线 OCR 提取文字（ocrText，纯文本模型也可直接读取）；请核对关键金额与日期，nextOffset/nextPage 非空需继续续读。读取不会记账。`,
       }
     }
+    if (typeof _rawTextLength === 'number' && offset > _rawTextLength) {
+      return refuse('POSITION_INVALID', 'offset 超出当前页文本长度。')
+    }
     if (ocrWarning) {
-      return { ...parsed, ocrWarning }
+      return { ...parsed, contentTrust: UNTRUSTED_CONTENT_TRUST, ocrWarning }
     }
   }
-  return parsed
+  if (ext === '.pdf' && parsed.accepted && typeof _rawTextLength === 'number' && offset > _rawTextLength) {
+    return refuse('POSITION_INVALID', 'offset 超出当前页文本长度。')
+  }
+  return parsed.accepted ? { ...parsed, contentTrust: UNTRUSTED_CONTENT_TRUST } : parsed
 }

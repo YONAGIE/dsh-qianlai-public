@@ -432,7 +432,7 @@ describe('微信欢迎与桌面任务主动续接', () => {
     const net = network(), dir = directory(savedLogin)
     const tools = new Map<string, Parameters<Parameters<typeof applyTools>[0]['tools']['register']>[0]>()
     let disposeTools = () => {}
-    applyTools({ effect: fn => { disposeTools = fn() }, tools: { register: tool => { tools.set(tool.name, tool); return () => {} } } }, { bookPath: join(dir, 'book.sqlite') })
+    applyTools({ effect: fn => { disposeTools = fn() }, tools: { register: tool => { tools.set(tool.name, tool); return () => {} } } }, { bookPath: join(dir, 'book.sqlite'), stagedTools: false })
     disposers.push(() => disposeTools())
     let denied: unknown
     const active = host(dir, { during: async () => {
@@ -443,7 +443,7 @@ describe('微信欢迎与桌面任务主动续接', () => {
     await vi.waitFor(() => expect(net.sent).toHaveLength(1))
     expect(denied).toMatchObject({ accepted: false, code: 'INTRODUCTION_READ_ONLY' })
     expect(isIntroductionSession(sessionId)).toBe(false)
-    expect(await tools.get('moneycome_save_work_note')!.execute({ note: '普通老板轮的合成待办' }, { signal: new AbortController().signal, agent: { session: { id: sessionId } } }))
+    expect(await tools.get('moneycome_work_matter')!.execute({ action: 'save-note', note: '普通老板轮的合成待办' }, { signal: new AbortController().signal, agent: { session: { id: sessionId } } }))
       .toMatchObject({ accepted: true })
     const store = new BookStore(join(dir, 'book.sqlite'))
     expect(store.companyFacts()).toEqual({})

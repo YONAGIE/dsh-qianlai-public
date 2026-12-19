@@ -15,6 +15,15 @@ const BANK_REPORT_PATH = '/xxbg/view/ztxxbg/ckzhzhbg'
 const BANK_REPORT_LABEL = '存款账户账号报告'
 // 严格只读红线（对齐 Harness 规范）：任何写/新增/变更/删除/注销/保存/提交/签约类控件一律硬拦截，AI 绝不触碰
 const FORBIDDEN_WRITE_LABEL_PATTERN = /(?:新增|添加|新建|增加|修改|变更|编辑|删除|移除|注销|撤销|作废|保存|暂存|提交|确认提交|签协议|签订|签署|申报|缴款|扣款|退税申请)/
+const FORBIDDEN_HTTP_METHODS = new Set(['PUT', 'DELETE', 'PATCH'])
+const DATA_RESOURCE_TYPES = new Set(['xhr', 'fetch', 'websocket', 'eventsource'])
+const FORBIDDEN_POST_PATH_PATTERN = /(?:^|[/_-])(?:save|submit|insert|create|add|update|edit|modify|delete|remove|cancel|revoke|void|apply|declare|pay|deduct|sign|commit)(?:$|[/_.-])|\/(?:save|submit|insert|create|add|update|edit|modify|delete|remove|cancel|revoke|void|apply|declare|pay|deduct|sign|commit)[A-Z]/
+const SAT_SHARED_HOSTS = new Set([
+  'etax.chinatax.gov.cn',
+  'tpass.chinatax.gov.cn',
+  'dppt.chinatax.gov.cn',
+  'sso.chinatax.gov.cn',
+])
 const PORTAL_HOME_TIMEOUT = 30_000
 const PORTAL_LOGIN_BTN_TIMEOUT = 40_000
 const PORTAL_QR_READY_TIMEOUT = 45_000
@@ -603,6 +612,59 @@ function officialUrl(site: TaxPortal, text: string, includeLogin: boolean) {
   return url
 }
 
+function provinceTaxDomainSuffix(site: TaxPortal): string | undefined {
+  const home = URL.parse(site.homeOrigin)
+  const match = home?.hostname.toLowerCase().match(/\.([a-z0-9-]+\.chinatax\.gov\.cn)$/)
+  return match ? `.${match[1]}` : undefined
+}
+
+/**
+ * 校验电子税务局数据接口请求（XHR/Fetch/WebSocket/POST）的目标域名：
+ * 允许当前省局已登记源、同省 `*.<province>.chinatax.gov.cn` 官方子域（如 dppt/sso/无端口 tpass）
+ * 以及总局统一认证/门户域名，拒绝跨省域名与外部第三方域名。
+ */
+export function isOfficialTaxDataOrigin(site: TaxPortal, text: string): boolean {
+  const url = URL.parse(text)
+  if (!url || url.username || url.password || url.protocol !== 'https:') return false
+  if (officialUrl(site, text, true)) return true
+  const host = url.hostname.toLowerCase()
+  if (SAT_SHARED_HOSTS.has(host)) return true
+  const suffix = provinceTaxDomainSuffix(site)
+  return Boolean(suffix && host.endsWith(suffix))
+}
+
+function isTaxLoginOrigin(site: TaxPortal, url: URL): boolean {
+  if (url.origin === site.loginOrigin) return true
+  const host = url.hostname.toLowerCase()
+  return host.startsWith('tpass.') && isOfficialTaxDataOrigin(site, url.href)
+}
+
+/** 税务局只读沙箱网络层硬拦截判断：返回拦截原因，undefined 表示放行。 */
+export function isBlockedTaxRequest(
+  site: TaxPortal,
+  request: { url: string; method: string; resourceType: string; isNavigation: boolean },
+): string | undefined {
+  const parsed = URL.parse(request.url)
+  if (request.isNavigation) {
+    if (!officialUrl(site, request.url, true)) return 'non-official-navigation'
+    return undefined
+  }
+  const method = request.method.toUpperCase()
+  if (FORBIDDEN_HTTP_METHODS.has(method)) return 'forbidden-http-method'
+  if (DATA_RESOURCE_TYPES.has(request.resourceType) && !isOfficialTaxDataOrigin(site, request.url)) {
+    return 'non-official-data-request'
+  }
+  if (method === 'POST') {
+    if (!parsed || !isOfficialTaxDataOrigin(site, request.url)) return 'non-official-post'
+    // 登录域（tpass）上的 POST 用于扫码会话创建、轮询与 SSO 换票，不套用业务写路径拦截；
+    // 业务门户域上的写语义 POST 路径一律阻断。
+    if (!isTaxLoginOrigin(site, parsed) && FORBIDDEN_POST_PATH_PATTERN.test(parsed.pathname)) {
+      return 'forbidden-post-path'
+    }
+  }
+  return undefined
+}
+
 export function isOfficialTaxUrl(site: TaxPortal, text: string, includeLogin: boolean): boolean {
   return Boolean(officialUrl(site, text, includeLogin))
 }
@@ -620,10 +682,25 @@ async function waitFor<T>(read: () => Promise<T | undefined>, signal: AbortSigna
 
 export async function openTaxPortalLogin(site: TaxPortal, context: BrowserContext, signal: AbortSignal): Promise<Page> {
   signal.throwIfAborted()
-  // Context-level routing also covers the first request of a login popup.
+  // Context-level routing also covers the first request of a login popup and enforces read-only network boundaries.
   await context.route('**/*', async route => {
     const request = route.request()
-    if (request.isNavigationRequest() && !officialUrl(site, request.url(), true)) return route.abort('blockedbyclient')
+    const blocked = isBlockedTaxRequest(site, {
+      url: request.url(),
+      method: request.method(),
+      resourceType: request.resourceType(),
+      isNavigation: request.isNavigationRequest(),
+    })
+    if (blocked) {
+      const parsed = URL.parse(request.url())
+      const safeTarget = parsed ? `${parsed.host}${parsed.pathname}` : 'unknown'
+      emitActivity(signal, {
+        detail: `只读安全网已拦截请求（${blocked}）：${safeTarget}`,
+        status: 'warn',
+        actionKind: 'navigate',
+      })
+      return route.abort('blockedbyclient')
+    }
     await route.fallback()
   })
   context.on('page', page => {
@@ -979,11 +1056,43 @@ export async function waitForTaxPortalLogin(site: TaxPortal, login: Page, signal
   return ready
 }
 
-async function verifyLocatorReadOnly(target: unknown): Promise<boolean> {
-  const loc = target as { innerText?: () => Promise<string> }
-  if (typeof loc.innerText !== 'function') return true
-  const actual = await loc.innerText().catch(() => '')
-  return !actual.trim() || isSafeReadOnlyLabel(actual)
+/**
+ * 点击前对目标控件做 fail-closed 只读核验：
+ * - 真实 DOM 定位器优先读 innerText，为空时回退 textContent / title / aria-label；
+ * - 读取异常或所有文本均为空时一律拒绝（fail-closed）；
+ * - 仅在无 DOM 读取方法的单测桩对象上使用已验证的 exactSafeLabel。
+ */
+export async function verifyLocatorReadOnly(target: unknown, exactSafeLabel?: string): Promise<boolean> {
+  const loc = target as {
+    innerText?: () => Promise<string>
+    textContent?: () => Promise<string | null>
+    getAttribute?: (name: string) => Promise<string | null>
+  }
+  const hasDomReader = typeof loc.innerText === 'function'
+    || typeof loc.textContent === 'function'
+    || typeof loc.getAttribute === 'function'
+  if (!hasDomReader) return isSafeReadOnlyLabel(exactSafeLabel)
+  try {
+    const candidates: string[] = []
+    if (typeof loc.innerText === 'function') {
+      const text = await loc.innerText()
+      if (text.trim()) candidates.push(text)
+    }
+    if (!candidates.length && typeof loc.textContent === 'function') {
+      const text = await loc.textContent()
+      if (text?.trim()) candidates.push(text)
+    }
+    if (!candidates.length && typeof loc.getAttribute === 'function') {
+      const title = await loc.getAttribute('title')
+      if (title?.trim()) candidates.push(title)
+      const aria = await loc.getAttribute('aria-label')
+      if (aria?.trim()) candidates.push(aria)
+    }
+    if (!candidates.length) return false
+    return candidates.every(text => isSafeReadOnlyLabel(text))
+  } catch {
+    return false
+  }
 }
 
 async function clickQueryLabel(site: TaxPortal, page: Page, label: string, signal: AbortSignal) {
@@ -996,7 +1105,7 @@ async function clickQueryLabel(site: TaxPortal, page: Page, label: string, signa
     if (count < 1 || !officialUrl(site, frame.url(), false)) continue
     if (count > 1 && typeof locator.first !== 'function') continue
     const target = count === 1 ? locator : locator.first()
-    if (!await verifyLocatorReadOnly(target)) continue
+    if (!await verifyLocatorReadOnly(target, label)) continue
     const inBreadcrumb = typeof target.evaluate === 'function'
       ? await target.evaluate(el => Boolean((el as Element).closest?.('.el-breadcrumb,.ant-breadcrumb,.t-breadcrumb'))).catch(() => false)
       : false
@@ -1095,7 +1204,7 @@ async function clickVisibleTabByPattern(
   const count = await tab.count().catch(() => 0)
   if (count < 1) return false
   const target = count === 1 ? tab : (typeof tab.first === 'function' ? tab.first() : undefined)
-  if (!target || !await verifyLocatorReadOnly(target)) return false
+  if (!target || !await verifyLocatorReadOnly(target, cursorLabel)) return false
   const cursor = await cursorForLocator(target, cursorLabel, 'click')
   emitActivity(signal, {
     detail: activityText,
@@ -1116,6 +1225,7 @@ async function clickSearchButtonIfEmpty(site: TaxPortal, frame: Frame, signal: A
   const count = await btn.count().catch(() => 0)
   if (count < 1 || typeof btn.first !== 'function') return false
   const target = btn.first()
+  if (!await verifyLocatorReadOnly(target, '查询')) return false
   const cursor = await cursorForLocator(target, '点击「查询」', 'click')
   emitActivity(signal, {
     detail: '税费种表尚未返回数据，点击「查询」并等待加载完成…',
@@ -1223,7 +1333,7 @@ export async function readTaxProfile(site: TaxPortal, page: Page, expected: TaxS
       const tabCount = await tab.count().catch(() => 0)
       if (tabCount < 1) continue
       const tabTarget = tabCount === 1 ? tab : (typeof tab.first === 'function' ? tab.first() : undefined)
-      if (!tabTarget) continue
+      if (!tabTarget || !await verifyLocatorReadOnly(tabTarget, label)) continue
       const cursor = await cursorForLocator(tabTarget, `切换「${label}」`, 'click')
       emitActivity(signal, {
         detail: `正在切换并等待「${label}」加载完成…`,

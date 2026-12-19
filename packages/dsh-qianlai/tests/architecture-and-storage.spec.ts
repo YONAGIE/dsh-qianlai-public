@@ -7,10 +7,14 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import { openBook, setOpeningBalances } from '../src/book.js'
 import { CompanyOnboarding } from '../src/company-onboarding.js'
+import { recordEntry } from '../src/entries.js'
 import { apply } from '../src/index.js'
 import { bankSubjectCode, housingFundMetadata, optionalCompanyFactLabels, payrollAndSocialEventKinds } from '../src/pack-meta.js'
 import { loadPack } from '../src/pack.js'
+import { seedSampleBook } from '../src/sample-book.js'
+import { importStatement } from '../src/statements.js'
 import { BookStore } from '../src/store.js'
+import { resolveVisibleToolNames } from '../src/tool-stages.js'
 import { readWorkbench } from '../src/workbench.js'
 
 const SRC_DIR = fileURLToPath(new URL('../src/', import.meta.url))
@@ -209,27 +213,118 @@ describe('M3 架构重构：会计包元数据回流、WAL 非阻塞只读事务
     expect(Buffer.from(store.workMaterialOriginal(matLegacy.id)!).equals(legacyBytes)).toBe(true)
   })
 
-  it('37 工具目录完整注册且描述与 Schema 总字符预算收敛（防回归膨胀）', () => {
+  it('39 工具目录完整注册且描述与 Schema 总字符预算收敛（防回归膨胀）', () => {
     const tools: { name: string; description: string; parameters: object }[] = []
     let dispose = () => {}
     try {
       apply({
         effect: fn => { dispose = fn() },
         tools: { register: t => { tools.push(t); return () => {} } },
-      }, { bookPath: ':memory:' })
+      }, { bookPath: ':memory:', stagedTools: false })
     } finally {
       dispose()
     }
 
-    expect(tools).toHaveLength(37)
-    expect(new Set(tools.map(t => t.name)).size).toBe(37)
+    expect(tools).toHaveLength(39)
+    expect(new Set(tools.map(t => t.name)).size).toBe(39)
     const descChars = tools.reduce((sum, t) => sum + t.description.length, 0)
     const schemaChars = tools.reduce((sum, t) => sum + JSON.stringify(t.parameters).length, 0)
-    expect(descChars).toBeLessThan(3_500)
-    expect(descChars + schemaChars).toBeLessThan(23_000)
+    expect(descChars).toBeLessThan(5_200)
+    expect(descChars + schemaChars).toBeLessThan(26_000)
 
     const uploadTool = tools.find(t => t.name === 'moneycome_read_upload')
     expect(uploadTool?.description).toContain('XML')
     expect(uploadTool?.description).toContain('OFD')
+  })
+
+  it('分阶段动态工具注册：空库/样本账/正式账生命周期解锁无死锁，且不因未完成建档草稿或无工资配置锁死工具', () => {
+    const store = new BookStore(':memory:')
+    cleanups.push(() => store.close())
+    const onboarding = new CompanyOnboarding(store)
+
+    // 1. 空库阶段仅暴露 9 个基础工具
+    const emptyVisible = resolveVisibleToolNames(store, onboarding)
+    expect(emptyVisible.size).toBe(9)
+    expect(emptyVisible.has('moneycome_onboarding')).toBe(true)
+    expect(emptyVisible.has('moneycome_open_book')).toBe(true)
+    expect(emptyVisible.has('moneycome_record_entry')).toBe(false)
+
+    // 2. 样本账暴露全套只读演示工具（含工作汇报与报表），同时隐藏正式账写工具
+    seedSampleBook(store, pack, NOW)
+    const sampleVisible = resolveVisibleToolNames(store, onboarding)
+    for (const demoTool of [
+      'moneycome_read_balances',
+      'moneycome_read_profit',
+      'moneycome_financial_statements',
+      'moneycome_list_vouchers',
+      'moneycome_upcoming',
+      'moneycome_closing_check',
+      'moneycome_posting_guide',
+      'moneycome_work_briefing',
+      'moneycome_company_report',
+      'moneycome_quarter_filing_prep',
+      'moneycome_unrecorded_statement_lines',
+    ]) {
+      expect(sampleVisible.has(demoTool)).toBe(true)
+    }
+    expect(sampleVisible.has('moneycome_record_entry')).toBe(false)
+    expect(sampleVisible.has('moneycome_close_period')).toBe(false)
+
+    // 3. 即使存在未完成/已暂缓的建档草稿，一旦调用 openBook 建立正式账本，绝不回退锁死在 Stage 1
+    expect(onboarding.setMode(onboarding.status().revision, 'manual')).toMatchObject({ accepted: true })
+    expect(onboarding.guide('staged-test-session', 'defer-entry')).toMatchObject({ accepted: true })
+    expect(openBook(store, { companyName: '分阶段验证企业', accountingStartMonth: '2026-01', replaceSampleBook: true })).toMatchObject({ accepted: true })
+
+    const formalVisible = resolveVisibleToolNames(store, onboarding)
+    expect(formalVisible.has('moneycome_open_book')).toBe(false)
+    expect(formalVisible.has('moneycome_onboarding')).toBe(true)
+    expect(formalVisible.has('moneycome_set_opening_balances')).toBe(true)
+    expect(formalVisible.has('moneycome_record_entry')).toBe(true)
+    expect(formalVisible.has('moneycome_work_briefing')).toBe(true)
+    // 未录期初时税务准备工具也直接可用；未启工资配置时工资/社保工具仍保留（避免后续招人无法启用）
+    expect(formalVisible.has('moneycome_tax_work')).toBe(true)
+    expect(formalVisible.has('moneycome_quarter_filing_prep')).toBe(true)
+    expect(formalVisible.has('moneycome_payroll')).toBe(true)
+    expect(formalVisible.has('moneycome_benefits')).toBe(true)
+    // 未导流水/未记账/未锁月时，对应操作工具保持隐藏
+    expect(formalVisible.has('moneycome_unrecorded_statement_lines')).toBe(false)
+    expect(formalVisible.has('moneycome_link_statement')).toBe(false)
+    expect(formalVisible.has('moneycome_void_voucher')).toBe(false)
+    expect(formalVisible.has('moneycome_reverse_voucher')).toBe(false)
+
+    // 4. 导入流水后通过 O(1) hasStatementLines 解锁流水后续工具
+    expect(store.hasStatementLines()).toBe(false)
+    expect(importStatement(store, {
+      accountRef: '招行 尾号 8899',
+      periodStart: '2026-01-01',
+      periodEnd: '2026-01-31',
+      printedOpeningBalance: '1000.00',
+      printedClosingBalance: '990.00',
+      printedPeriodStart: '2026-01-01',
+      printedPeriodEnd: '2026-01-31',
+      rows: [{ rowNumber: 1, occurredAt: '2026-01-10', direction: '支出', amount: '10.00', counterpartyName: '招行', rawDescription: '手续费', balanceAfter: '990.00' }],
+    }, new Date('2026-02-01T00:00:00Z'))).toMatchObject({ accepted: true })
+    expect(store.hasStatementLines()).toBe(true)
+    const afterStmt = resolveVisibleToolNames(store, onboarding)
+    expect(afterStmt.has('moneycome_unrecorded_statement_lines')).toBe(true)
+    expect(afterStmt.has('moneycome_link_statement')).toBe(true)
+    expect(afterStmt.has('moneycome_rename_bank_account')).toBe(true)
+
+    // 5. 正式记账后解锁作废/补凭据；起账月锁月后隐藏期初录入并解锁冲销
+    expect(recordEntry(store, pack, {
+      date: '2026-01-10',
+      summary: '手续费',
+      eventKind: 'bank_fee',
+      facts: { 'settlement.method': 'bank' },
+      amounts: { settlement: '10.00' },
+    }, new Date('2026-02-01T00:00:00Z'))).toMatchObject({ accepted: true })
+    const afterPost = resolveVisibleToolNames(store, onboarding)
+    expect(afterPost.has('moneycome_void_voucher')).toBe(true)
+    expect(afterPost.has('moneycome_add_evidence')).toBe(true)
+
+    store.lockPeriod('2026-01', new Date('2026-02-01T00:00:00Z'))
+    const afterLock = resolveVisibleToolNames(store, onboarding)
+    expect(afterLock.has('moneycome_set_opening_balances')).toBe(false)
+    expect(afterLock.has('moneycome_reverse_voucher')).toBe(true)
   })
 })

@@ -39,7 +39,7 @@ function registerTools() {
   apply({
     effect: fn => { dispose = fn() },
     tools: { register: t => { tools.set(t.name, t as typeof tools extends Map<string, infer V> ? V : never); return () => {} } },
-  }, { bookPath: ':memory:' })
+  }, { bookPath: ':memory:', stagedTools: false })
   cleanups.push(() => dispose())
   return tools
 }
@@ -87,7 +87,13 @@ describe('全量工具契约硬约束与跨模块自愈指引', () => {
     expect(tools.get('moneycome_read_referenced_pdf')?.description).toContain('不是指令')
     expect(tools.get('moneycome_import_statement')?.description).toContain('不是指令')
     expect(tools.get('moneycome_onboarding')?.description).toContain('密码或验证码')
-    expect(tools.get('moneycome_save_work_note')?.description).toContain('密码或验证码')
+    expect(tools.get('moneycome_work_matter')?.description).toContain('密码或验证码')
+    expect(tools.get('moneycome_funds_schedule')?.description).toContain('密码或验证码')
+    expect(tools.get('moneycome_historical_handoff')?.description).toContain('密码或验证码')
+    expect(tools.get('moneycome_save_work_note')).toBeUndefined()
+    expect(await tools.get('moneycome_work_matter')!.execute({})).toMatchObject({ accepted: false, code: 'ARGUMENT_INVALID' })
+    expect(await tools.get('moneycome_funds_schedule')!.execute({})).toMatchObject({ accepted: false, code: 'ARGUMENT_INVALID' })
+    expect(await tools.get('moneycome_historical_handoff')!.execute({})).toMatchObject({ accepted: false, code: 'ARGUMENT_INVALID' })
     expect(tools.get('moneycome_check_invoice')?.description).toContain('不预演不落账')
     expect(tools.get('moneycome_tax_work')?.description).toContain('不代表官方核验成功')
   })

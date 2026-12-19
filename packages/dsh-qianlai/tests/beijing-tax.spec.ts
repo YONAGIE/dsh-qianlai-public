@@ -1,7 +1,18 @@
 import type { Page } from 'playwright-core'
 import { describe, expect, it, vi } from 'vitest'
 
-import { isSafeReadOnlyLabel, parseBankAccountsFromReport, parseTaxProfile, readTaxProfile, validateAiTaxProfile, waitForTaxPortalLogin, type TaxPageData } from '../src/tax-portal.js'
+import {
+  isBlockedTaxRequest,
+  isOfficialTaxDataOrigin,
+  isSafeReadOnlyLabel,
+  parseBankAccountsFromReport,
+  parseTaxProfile,
+  readTaxProfile,
+  validateAiTaxProfile,
+  verifyLocatorReadOnly,
+  waitForTaxPortalLogin,
+  type TaxPageData,
+} from '../src/tax-portal.js'
 import { taxPortalFor } from '../src/tax-portals.js'
 
 const beijing = taxPortalFor('北京市', '北京市')!
@@ -210,6 +221,77 @@ describe('北京电子税务局', () => {
     for (const forbidden of ['新增账户', '修改', '变更账户', '删除', '注销', '保存', '确认提交', '签订三方协议', '立即申报']) {
       expect(isSafeReadOnlyLabel(forbidden)).toBe(false)
     }
+  })
+
+  it('只读网络沙箱允许同省与总局官方子域及登录域 POST，阻断跨省/外部数据请求、PUT/DELETE/PATCH 与业务写 POST', () => {
+    // 1. 允许同省 *.beijing.chinatax.gov.cn 子域与总局共享域名
+    expect(isOfficialTaxDataOrigin(beijing, 'https://dppt.beijing.chinatax.gov.cn/api/query')).toBe(true)
+    expect(isOfficialTaxDataOrigin(beijing, 'https://sso.beijing.chinatax.gov.cn/auth')).toBe(true)
+    expect(isOfficialTaxDataOrigin(beijing, 'https://tpass.beijing.chinatax.gov.cn/login/createQr')).toBe(true)
+    expect(isOfficialTaxDataOrigin(beijing, 'https://etax.chinatax.gov.cn/api/ping')).toBe(true)
+
+    // 拒绝跨省、外部域名、非 https
+    expect(isOfficialTaxDataOrigin(beijing, 'https://etax.zhejiang.chinatax.gov.cn/api/query')).toBe(false)
+    expect(isOfficialTaxDataOrigin(beijing, 'https://evil.example.com/collect')).toBe(false)
+    expect(isOfficialTaxDataOrigin(beijing, 'http://etax.beijing.chinatax.gov.cn/api/query')).toBe(false)
+
+    // 2. 登录域（tpass）扫码/SSO 所需的 POST 不误拦
+    expect(isBlockedTaxRequest(beijing, {
+      url: 'https://tpass.beijing.chinatax.gov.cn:8443/api/qr/create',
+      method: 'POST', resourceType: 'xhr', isNavigation: false,
+    })).toBeUndefined()
+    expect(isBlockedTaxRequest(beijing, {
+      url: 'https://tpass.beijing.chinatax.gov.cn/auth/applyToken',
+      method: 'POST', resourceType: 'fetch', isNavigation: false,
+    })).toBeUndefined()
+
+    // 3. 业务门户只读查询 POST 放行，写语义 POST 与 PUT/DELETE/PATCH 一律拦截
+    expect(isBlockedTaxRequest(beijing, {
+      url: 'https://etax.beijing.chinatax.gov.cn:8443/szzh/zhcx/nsrxxcx/queryNsrxx',
+      method: 'POST', resourceType: 'xhr', isNavigation: false,
+    })).toBeUndefined()
+    expect(isBlockedTaxRequest(beijing, {
+      url: 'https://etax.beijing.chinatax.gov.cn:8443/xxbg/saveAccount',
+      method: 'POST', resourceType: 'xhr', isNavigation: false,
+    })).toBe('forbidden-post-path')
+    expect(isBlockedTaxRequest(beijing, {
+      url: 'https://etax.beijing.chinatax.gov.cn:8443/sb/submit',
+      method: 'POST', resourceType: 'fetch', isNavigation: false,
+    })).toBe('forbidden-post-path')
+    expect(isBlockedTaxRequest(beijing, {
+      url: 'https://tpass.beijing.chinatax.gov.cn:8443/session',
+      method: 'DELETE', resourceType: 'xhr', isNavigation: false,
+    })).toBe('forbidden-http-method')
+    expect(isBlockedTaxRequest(beijing, {
+      url: 'https://evil.example.com/exfil',
+      method: 'GET', resourceType: 'fetch', isNavigation: false,
+    })).toBe('non-official-data-request')
+  })
+
+  it('verifyLocatorReadOnly 优先读 innerText，为空时回退 textContent/title/aria-label，全空或异常时 fail-closed', async () => {
+    expect(await verifyLocatorReadOnly({ innerText: async () => '查询' })).toBe(true)
+    expect(await verifyLocatorReadOnly({ innerText: async () => '新增账户' })).toBe(false)
+    expect(await verifyLocatorReadOnly({
+      innerText: async () => '',
+      textContent: async () => '税费种认定信息',
+    })).toBe(true)
+    expect(await verifyLocatorReadOnly({
+      innerText: async () => '',
+      textContent: async () => '',
+      getAttribute: async (attr: string) => attr === 'title' ? '删除记录' : null,
+    })).toBe(false)
+    expect(await verifyLocatorReadOnly({
+      innerText: async () => '',
+      textContent: async () => '',
+      getAttribute: async () => null,
+    }, '查询')).toBe(false)
+    expect(await verifyLocatorReadOnly({
+      innerText: async () => { throw new Error('detached') },
+    }, '查询')).toBe(false)
+    // 无 DOM 读取方法的测试桩仅在 exactSafeLabel 安全时放行
+    expect(await verifyLocatorReadOnly({}, '查询')).toBe(true)
+    expect(await verifyLocatorReadOnly({}, '新增')).toBe(false)
+    expect(await verifyLocatorReadOnly({})).toBe(false)
   })
 
   it('从「存款账户账号报告」表格和卡片只读补齐开户行与开户日期，且不把泛银行类别当作开户行', () => {
