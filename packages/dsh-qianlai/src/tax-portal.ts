@@ -3,6 +3,7 @@ import { setTimeout as pause } from 'node:timers/promises'
 import type { BrowserContext, Frame, Page } from 'playwright-core'
 
 import { isCalendarDate } from './period.js'
+import type { OfficialFilingCheckItem, OfficialFilingCheckSnapshot, OfficialFilingStatus, TaxFilingKind } from './tax-filing-guide.js'
 import type { TaxPortal } from './tax-portals.js'
 
 const QUERY_TITLES = ['纳税人信息查询', '纳税人信息', '纳税人基本信息', '基础信息']
@@ -1938,4 +1939,280 @@ export function validateAiTaxProfile(
   }
   if (bankAccounts.length) profile.bankAccounts = bankAccounts
   return profile
+}
+
+const SAFE_FILING_CHECKLIST_NAV_LABELS = new Set([
+  '我要查询',
+  '申报信息查询',
+  '已申报查询',
+  '办税进度及结果信息查询',
+  '我的待办',
+  '我的提醒',
+  '本期应申报',
+])
+
+const FILING_CHECKLIST_FORBIDDEN_CLICK = /(?:填写申报表|我要申报|立即申报|去申报|确认申报|提交申报|确认提交|缴款|扣款|作废|更正申报|删除|注销|签协议|签署|退税申请)/
+
+/**
+ * 严格校验「本期应申报」只读核对允许点击的菜单/页签文案：
+ * 仅放行显式白名单内的纯查询/待办展示入口，绝不触碰任何填写、申报、提交、缴款或更正按钮。
+ */
+export function isSafeFilingChecklistNavLabel(label: string | undefined | null): boolean {
+  if (!label) return false
+  const cleaned = label.normalize('NFKC').replace(/\s+/g, '').trim()
+  if (!cleaned || FILING_CHECKLIST_FORBIDDEN_CLICK.test(cleaned)) return false
+  return SAFE_FILING_CHECKLIST_NAV_LABELS.has(cleaned)
+}
+
+function inferChecklistTaxKind(taxItem: string): TaxFilingKind | undefined {
+  const flat = taxItem.replace(/\s+/g, '')
+  if (/增值税/.test(flat)) return 'vat'
+  if (/企业所得税.*(?:年度|汇算)/.test(flat)) return 'income-annual'
+  if (/企业所得税/.test(flat)) return 'income-prepayment'
+  if (/个人所得税/.test(flat)) return 'payroll-withholding'
+  return undefined
+}
+
+function normalizeChecklistPeriod(raw: string): string | undefined {
+  const joined = raw.normalize('NFKC').replace(/\s+/g, '')
+  const qCn = /(20\d{2})年第?([1-4])季/.exec(joined)
+  if (qCn) return `${qCn[1]}-Q${qCn[2]}`
+  const qEn = /(20\d{2})-?Q([1-4])/i.exec(joined)
+  if (qEn) return `${qEn[1]}-Q${qEn[2]}`
+  const range = /(20\d{2})[-/.年](1[0-2]|0?[1-9])[-/.月]0?1日?(?:至|~|到|-)(20\d{2})[-/.年](1[0-2]|0?[1-9])/.exec(joined)
+  if (range) {
+    const startM = Number(range[2])
+    const endM = Number(range[4])
+    if (range[1] === range[3] && endM - startM === 2 && startM % 3 === 1) {
+      return `${range[1]}-Q${Math.floor(endM / 3)}`
+    }
+    if (range[1] === range[3] && startM === 1 && endM === 12) return range[1]
+    return `${range[1]}-${String(startM).padStart(2, '0')}`
+  }
+  const ym = /(20\d{2})[-/.年](1[0-2]|0?[1-9])(?:月)?/.exec(joined)
+  if (ym) return `${ym[1]}-${String(Number(ym[2])).padStart(2, '0')}`
+  return undefined
+}
+
+function classifyChecklistStatus(raw: string): OfficialFilingStatus {
+  const flat = raw.replace(/\s+/g, '')
+  if (/(?:已申报|申报成功|已受理|已完税|已完成|已报送)/.test(flat)) return 'filed'
+  if (/(?:逾期未申报|已逾期|逾期未报|逾期)/.test(flat)) return 'overdue'
+  if (/(?:未申报|待申报|应申报|未填写|未提交|待办理)/.test(flat)) return 'unfiled'
+  return 'unknown'
+}
+
+export interface OfficialFilingChecklistInput {
+  readonly url: string
+  readonly text: string
+  readonly tables?: readonly (readonly (readonly string[])[])[]
+  readonly companyName?: string
+  readonly taxId?: string
+}
+
+/**
+ * 纯函数解析官方电子税务局页面中的「本期应申报 / 申报状态」清单（只读、零副作用，可脱离浏览器单测）。
+ * 如页面明确出现与当前建档不一致的企业名称或税号，立即抛出 TAX_IDENTITY_MISMATCH。
+ */
+export function parseOfficialFilingChecklist(
+  site: TaxPortal,
+  input: OfficialFilingChecklistInput,
+  expected: TaxSubject,
+  now: Date = new Date(),
+): OfficialFilingCheckSnapshot {
+  const parsedUrl = officialUrl(site, input.url, false)
+  if (!parsedUrl) {
+    throw new TaxPortalError('TAX_QUERY_UNRECOGNIZED', `当前页面不在${site.name}电子税务局官方域名内，无法核对申报状态。`)
+  }
+  const pageText = input.text.normalize('NFKC')
+  const detectedName = input.companyName?.trim()
+    || /(?:纳税人名称|企业名称)\s*[:：]\s*([^\n\r]{2,60}(?:有限公司|有限责任公司|股份有限公司|事务所|中心|工作室|经营部))/.exec(pageText)?.[1]?.trim()
+  const detectedTaxIdRaw = input.taxId?.trim()
+    || /(?:统一社会信用代码|纳税人识别号)\s*[:：]\s*([0-9A-Za-z]{15,20})/.exec(pageText)?.[1]?.trim()
+  const detectedTaxId = detectedTaxIdRaw ? identityId(detectedTaxIdRaw) : undefined
+
+  if ((detectedName && expected.companyName && normal(detectedName) !== normal(expected.companyName)) ||
+      (detectedTaxId && expected.taxId && detectedTaxId !== identityId(expected.taxId))) {
+    throw new TaxPortalError('TAX_IDENTITY_MISMATCH', '电子税务局当前登录企业与本机账本不一致，请先切换为对应企业后再核对。')
+  }
+
+  const items: OfficialFilingCheckItem[] = []
+  const seen = new Set<string>()
+  const pushItem = (item: OfficialFilingCheckItem) => {
+    const key = `${item.taxItem}|${item.periodKey ?? ''}|${item.officialStatus}`
+    if (seen.has(key)) return
+    seen.add(key)
+    items.push(item)
+  }
+
+  const TAX_ITEM_RE = /(增值税(?:及附加税费)?|企业所得税(?:季度预缴|年度纳税申报|汇算清缴)?|个人所得税|城市维护建设税|教育费附加|地方教育附加|印花税|房产税|城镇土地使用税|残疾人就业保障金|水利建设基金)/
+
+  for (const table of input.tables ?? []) {
+    if (table.length < 2) continue
+    const headers = table[0]!.map((c) => normal(c))
+    const taxCol = headers.findIndex((h) => /(?:征收项目|税种|申报表|申报项目|税费种)/.test(h))
+    const periodCol = headers.findIndex((h) => /(?:税款所属期|所属期|属期)/.test(h))
+    const dueCol = headers.findIndex((h) => /(?:申报期限|截止日期|限缴日期|申报截止)/.test(h))
+    const statusCol = headers.findIndex((h) => /(?:申报状态|办理状态|状态)/.test(h))
+    if (taxCol < 0 && statusCol < 0) continue
+    for (const row of table.slice(1)) {
+      const joinedRow = row.join(' ')
+      if (!joinedRow.trim() || /^(?:暂无数据|没有数据|无数据)$/.test(joinedRow.trim())) continue
+      const rawTax = (taxCol >= 0 ? row[taxCol] : undefined)?.trim() || TAX_ITEM_RE.exec(joinedRow)?.[1]
+      if (!rawTax) continue
+      const periodText = periodCol >= 0 ? (row[periodCol] ?? '') : joinedRow
+      const periodKey = normalizeChecklistPeriod(periodText)
+      const dueText = dueCol >= 0 ? (row[dueCol] ?? '') : joinedRow
+      const dueMatch = /(20\d{2})[-/.年](1[0-2]|0?[1-9])[-/.月](3[01]|[12]\d|0?[1-9])/.exec(dueText)
+      const dueDate = dueMatch ? `${dueMatch[1]}-${dueMatch[2]!.padStart(2, '0')}-${dueMatch[3]!.padStart(2, '0')}` : undefined
+      const rawStatus = (statusCol >= 0 ? row[statusCol] : undefined)?.trim()
+        || /(已申报|申报成功|已受理|已完税|逾期未申报|已逾期|未申报|待申报|应申报)/.exec(joinedRow)?.[1]
+      const officialStatus = classifyChecklistStatus(rawStatus ?? joinedRow)
+      const taxKind = inferChecklistTaxKind(rawTax)
+      pushItem({
+        taxItem: rawTax,
+        ...(taxKind ? { taxKind } : {}),
+        ...(periodKey ? { periodKey } : {}),
+        ...(dueDate ? { dueDate } : {}),
+        officialStatus,
+        ...(rawStatus ? { rawStatus } : {}),
+      })
+    }
+  }
+
+  if (items.length === 0) {
+    for (const line of pageText.split(/\r?\n/)) {
+      const trimmed = line.trim()
+      if (!trimmed || trimmed.length > 220) continue
+      const taxMatch = TAX_ITEM_RE.exec(trimmed)
+      if (!taxMatch) continue
+      const statusMatch = /(已申报|申报成功|已受理|已完税|逾期未申报|已逾期|未申报|待申报|应申报)/.exec(trimmed)
+      if (!statusMatch) continue
+      const rawTax = taxMatch[1]!
+      const periodKey = normalizeChecklistPeriod(trimmed)
+      const dueMatch = /(?:截止|期限)[^\d]{0,6}(20\d{2})[-/.年](1[0-2]|0?[1-9])[-/.月](3[01]|[12]\d|0?[1-9])/.exec(trimmed)
+      const dueDate = dueMatch ? `${dueMatch[1]}-${dueMatch[2]!.padStart(2, '0')}-${dueMatch[3]!.padStart(2, '0')}` : undefined
+      const taxKind = inferChecklistTaxKind(rawTax)
+      pushItem({
+        taxItem: rawTax,
+        ...(taxKind ? { taxKind } : {}),
+        ...(periodKey ? { periodKey } : {}),
+        ...(dueDate ? { dueDate } : {}),
+        officialStatus: classifyChecklistStatus(statusMatch[1]!),
+        rawStatus: statusMatch[1]!,
+      })
+    }
+  }
+
+  const filedCount = items.filter((i) => i.officialStatus === 'filed').length
+  const unfiledCount = items.filter((i) => i.officialStatus === 'unfiled').length
+  const overdueCount = items.filter((i) => i.officialStatus === 'overdue').length
+  const summary = items.length > 0
+    ? `官方页面共核对 ${items.length} 项：已申报 ${filedCount} 项、未申报 ${unfiledCount} 项${overdueCount > 0 ? `、逾期 ${overdueCount} 项` : ''}。`
+    : '已进入官方电子税务局，当前页未直接显示「本期应申报」列表；可点「人工接管」切到「申报信息查询 / 本期应申报」页后点「重新读取」。'
+
+  return {
+    checkedAt: now.toISOString(),
+    region: `${site.name}电子税务局`,
+    sourceUrl: parsedUrl.origin + parsedUrl.pathname,
+    companyName: detectedName || expected.companyName || '',
+    ...(detectedTaxId || expected.taxId ? { taxId: detectedTaxId ?? identityId(expected.taxId!) } : {}),
+    items,
+    summary,
+  }
+}
+
+/**
+ * 纯 UI 只读抓取官方电子税务局「本期应申报 / 申报信息查询」状态：
+ * - 严守只读安全红线：仅点白名单纯查询菜单，绝不点击填写申报表、提交、申报或缴款按钮；
+ * - 同步受网络层 `isBlockedTaxRequest` 保护（阻断 PUT/DELETE/PATCH 与业务写路径 POST）。
+ */
+export async function readTaxFilingChecklist(
+  site: TaxPortal,
+  page: Page,
+  expected: TaxSubject,
+  signal: AbortSignal,
+  now: Date = new Date(),
+): Promise<OfficialFilingCheckSnapshot> {
+  signal.throwIfAborted()
+  if (!officialUrl(site, page.url(), false)) {
+    throw new TaxPortalError('TAX_LOGIN_PENDING', '尚未进入企业业务门户，请先扫码登录并选择企业。')
+  }
+
+  const scrapeCurrent = async (): Promise<OfficialFilingCheckSnapshot> => {
+    const tables: string[][][] = []
+    const textParts: string[] = []
+    let activeUrl = page.url()
+    for (const frame of page.frames()) {
+      signal.throwIfAborted()
+      if (!officialUrl(site, frame.url(), false)) continue
+      const extracted = await frame.evaluate(() => {
+        const clean = (s: string | null | undefined) => (s ?? '').replace(/\s+/g, ' ').trim()
+        const isVis = (el: Element) => {
+          const r = el.getBoundingClientRect()
+          return r.width > 0 && r.height > 0
+        }
+        const readRows = (rows: HTMLCollectionOf<HTMLTableRowElement>) =>
+          Array.from(rows).filter(isVis).slice(0, 120).map(r => Array.from(r.cells).map(c => clean(c.textContent).slice(0, 140)))
+        const matrices: string[][][] = []
+        for (const t of Array.from(document.querySelectorAll('table')).filter(isVis)) {
+          const rows = readRows(t.rows)
+          if (rows.length >= 2) matrices.push(rows)
+        }
+        for (const w of Array.from(document.querySelectorAll('.el-table, .ant-table-container, .t-table'))) {
+          const h = w.querySelector<HTMLTableSectionElement>('.el-table__header-wrapper thead, .ant-table-header thead, .t-table__header thead')
+          const b = w.querySelector<HTMLTableSectionElement>('.el-table__body-wrapper tbody, .ant-table-body tbody, .t-table__body tbody')
+          if (h && b) {
+            const rows = [...readRows(h.rows), ...readRows(b.rows)]
+            if (rows.length >= 2) matrices.push(rows)
+          }
+        }
+        const bodyText = (document.body?.innerText ?? '').slice(0, 14_000)
+        return { url: location.origin + location.pathname, tables: matrices, text: bodyText }
+      }).catch(() => undefined)
+      if (!extracted) continue
+      if (extracted.tables.length) {
+        tables.push(...extracted.tables)
+        activeUrl = extracted.url
+      }
+      if (extracted.text) textParts.push(extracted.text)
+    }
+    return parseOfficialFilingChecklist(site, { url: activeUrl, text: textParts.join('\n'), tables }, expected, now)
+  }
+
+  emitActivity(signal, { detail: '正在只读检查当前官方页面中的「本期应申报」状态…', status: 'active', actionKind: 'scan', scanning: true })
+  let snapshot = await scrapeCurrent()
+  if (snapshot.items.length > 0) return snapshot
+
+  // 仅尝试白名单内的纯查询/待办展示入口，绝不碰任何申报填写/提交/缴款按钮
+  const navOrder = ['我的待办', '我要查询', '申报信息查询', '已申报查询', '办税进度及结果信息查询'] as const
+  for (const label of navOrder) {
+    signal.throwIfAborted()
+    if (!isSafeFilingChecklistNavLabel(label)) continue
+    let clicked = false
+    for (const frame of page.frames()) {
+      if (!officialUrl(site, frame.url(), false)) continue
+      const loc = frame.getByText(label, { exact: true }).filter({ visible: true }).first()
+      if ((await loc.count().catch(() => 0)) === 0) continue
+      const text = await loc.innerText().catch(() => '')
+      if (!isSafeFilingChecklistNavLabel(text)) continue
+      const cursor = await cursorForLocator(loc, `只读查看「${label}」`, 'click')
+      emitActivity(signal, {
+        detail: `正在只读打开「${label}」核对申报状态（绝不点击申报或缴款）…`,
+        status: 'active',
+        actionKind: 'click',
+        ...(cursor ? { cursor } : {}),
+      })
+      await dwellForCursor(cursor, signal)
+      await loc.click({ timeout: 8_000 }).catch(() => {})
+      clicked = true
+      await pause(1200, undefined, { signal })
+      break
+    }
+    if (clicked) {
+      snapshot = await scrapeCurrent()
+      if (snapshot.items.length > 0) return snapshot
+    }
+  }
+  return snapshot
 }

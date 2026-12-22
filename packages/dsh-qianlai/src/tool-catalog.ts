@@ -652,11 +652,12 @@ function registerPayrollBenefitTaxTools(deps: ToolCatalogDeps): (() => void)[] {
     ),
     tool(
       'moneycome_tax_work',
-      '本地核对税务准备与回执（不代申报不扣款不自算税）：status/prepare 查状态，attach 关联已读原件，review 凭最新 fingerprint 原生确认；回执待核时沿原申报/缴款查询不重复发起，上传原件不代表官方核验成功。',
+      '本地报税作战单与回执核对（不代申报不扣款不自算最终应纳税额）：filing-brief 一次汇总本期必报项、本月不用管项、已归档回执、应填参考底稿与保姆级办理步骤（无需 kind/periodKey）；status/prepare 查单税种状态，attach 关联已读申报/缴款回执自动消警，review 凭最新 fingerprint 原生确认；上传原件不代表官方核验成功。',
       {
-        action: { type: 'string', enum: ['status', 'prepare', 'attach', 'review'] },
-        kind: { type: 'string', enum: [...taxKinds], description: 'vat/income-prepayment/income-annual/payroll-withholding' },
-        periodKey: str('所属期 YYYY-MM / YYYY-Qn / YYYY'),
+        action: { type: 'string', enum: ['filing-brief', 'status', 'prepare', 'attach', 'review'] },
+        kind: { type: 'string', enum: [...taxKinds], description: 'status/prepare/attach/review 必填：vat/income-prepayment/income-annual/payroll-withholding' },
+        periodKey: str('所属期 YYYY-MM / YYYY-Qn / YYYY（filing-brief 可省）'),
+        asOfDate: str('filing-brief 可选基准日期 YYYY-MM-DD 或征期月 YYYY-MM，默认今天'),
         sourceCompany: str('原件抬头'),
         sourcePeriod: str('原件所属期'),
         sourceTaxKind: { type: 'string', enum: [...taxKinds] },
@@ -666,12 +667,15 @@ function registerPayrollBenefitTaxTools(deps: ToolCatalogDeps): (() => void)[] {
         evidenceAmount: str('原件金额（未知省）'),
         fingerprint: str('最新准备 fingerprint'),
       },
-      ['action', 'kind', 'periodKey'],
+      ['action'],
       async (a, signal, execution) => {
         if (isIntroductionSession(execution?.agent?.session.id) && (a.action === 'attach' || a.action === 'review'))
           return refuse('INTRODUCTION_READ_ONLY', '请在当前公司的业务会话继续核对。')
         const now = new Date()
-        const prior = store.transaction(() => taxWork(store, pack, a, now))
+        const isReadAction = a.action === 'filing-brief' || a.action === 'status' || a.action === 'prepare'
+        const prior = isReadAction
+          ? store.readTransaction(() => taxWork(store, pack, a, now))
+          : store.transaction(() => taxWork(store, pack, a, now))
         if (a.action !== 'review' || !prior.accepted || prior.alreadyReviewed) return prior
         const agent = execution?.agent
         const session = agent?.session

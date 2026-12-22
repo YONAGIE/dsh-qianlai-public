@@ -280,4 +280,133 @@ describe('C-8 右侧栏「张姐工作台」极简首页与二级子页轻跳转
     reportsBtn.props.onClick()
     expect(fetchBriefing).toHaveBeenCalledTimes(2)
   })
+
+  it('报表子页升级为「本期报税作战单」，支持拉起底稿步骤弹窗、上传回执消警与北京/浙江只读沙箱核对', async () => {
+    const runAction = vi.fn()
+    const onStartTaxFilingCheck = vi.fn(async () => {})
+    const workbenchClient = {
+      refresh: vi.fn(async () => sampleSnapshot),
+      setSubpage: vi.fn(),
+      runAction,
+      downloadReport: vi.fn(),
+    }
+    const jsx = (type, props, key) => ({ type, props, key })
+    let openGuideItem = null
+    const useState = (initial) => {
+      if (initial === null) {
+        return [openGuideItem, (next) => { openGuideItem = typeof next === 'function' ? next(openGuideItem) : next }]
+      }
+      return [typeof initial === 'function' ? initial() : initial, vi.fn()]
+    }
+    const { ZhangjieWorkbenchPanel } = createWorkbenchPanelComponents({
+      jsx,
+      useState,
+      workbenchClient,
+      onStartTaxFilingCheck,
+    })
+
+    const filingBrief = {
+      accepted: true,
+      asOfDate: '2026-12-10',
+      filingMonth: '2026-12',
+      filingMonthLabel: '2026年12月征期',
+      company: '北京初趣科技有限公司',
+      isSampleBook: false,
+      vatCadence: 'quarterly',
+      hasPayroll: true,
+      headline: '2026年12月征期只需关注 1 项（2026-11 工资个人所得税）；增值税及附加、企业所得税季度预缴本月不用管。',
+      reassurance: '看到电子税务局 App 提示申报期快到不用慌。',
+      actionItems: [{
+        taxKind: 'payroll-withholding',
+        title: '工资个人所得税',
+        periodKey: '2026-11',
+        cadence: 'monthly',
+        dueDate: '2026-12-15',
+        daysLeft: 5,
+        urgency: 'due-soon',
+        urgencyLabel: '距截止还有 5 天',
+        filingReadiness: 'ready-draft',
+        readinessLabel: '底稿已就绪',
+        readinessDetail: '已汇总 2026-11 共 2 人、应发 ¥36000.00。',
+        portalName: '自然人电子税务局（扣缴端 · 电脑软件）',
+        portalHint: '公司发薪代扣个税需在电脑端自然人扣缴端办理，不是手机电子税务局 App。',
+        draftFigures: [
+          { label: '税款所属期（实发工资月）', value: '2026-11' },
+          { label: '应发工资总额', value: '¥36000.00' },
+        ],
+        warnings: ['请确认工资确在 2026-11 实际发放。'],
+        steps: ['打开自然人电子税务局（扣缴端）', '报完把成功截图发回对话消警'],
+        officialCheck: { status: 'unfiled', checkedAt: '2026-12-10T11:00:00Z', label: '官方沙箱核对：尚未申报（请按下方底稿办理）' },
+      }],
+      exemptItems: [{
+        taxKind: 'vat',
+        title: '增值税及附加（按季）',
+        reason: '按季申报，12 月无需申报。',
+        nextPeriodKey: '2026-Q4',
+        nextDueDate: '2027-01-15',
+        daysUntilNext: 36,
+      }],
+      filedItems: [],
+      otherObligations: [],
+      sandboxCheck: {
+        supported: true,
+        province: '北京市',
+        city: '北京市',
+        regionLabel: '北京电子税务局',
+        reason: '当前企业支持打开内置只读北京电子税务局沙箱。',
+      },
+      complianceNotice: '以上数字仅作参考底稿，钱来张姐绝不静默代报或自动扣款。',
+    }
+
+    const snapWithBrief = {
+      ...sampleSnapshot,
+      company: { ...sampleSnapshot.company, name: '北京初趣科技有限公司' },
+      subpages: {
+        ...sampleSnapshot.subpages,
+        reports: { ...sampleSnapshot.subpages.reports, filingBrief },
+      },
+    }
+
+    const reportsTree = renderTree(ZhangjieWorkbenchPanel({
+      sessionId: 'sess-t20',
+      state: { snapshot: snapWithBrief, subpage: 'reports', loading: false },
+    }))
+    const text = collectText(reportsTree)
+    expect(text).toContain('2026年12月征期')
+    expect(text).toContain('工资个人所得税 · 2026-11')
+    expect(text).toContain('¥36000.00')
+    expect(text).toContain('本月不用管')
+    expect(text).toContain('官方沙箱核对：尚未申报')
+    expect(text).toContain('绝不静默代报')
+
+    const btns = collectButtons(reportsTree)
+    const uploadBtn = btns.find(b => b.props['data-qianlai-tax-upload-receipt'] === 'payroll-withholding')
+    expect(uploadBtn).toBeDefined()
+    uploadBtn.props.onClick()
+    expect(runAction).toHaveBeenCalledWith('sess-t20', { label: '上传回执消警', intent: 'pick-files' })
+
+    const sandboxBtn = btns.find(b => b.props['data-qianlai-tax-start-sandbox-check'] === 'true')
+    expect(sandboxBtn).toBeDefined()
+    await sandboxBtn.props.onClick()
+    expect(onStartTaxFilingCheck).toHaveBeenCalledWith('sess-t20', {
+      province: '北京市',
+      city: '北京市',
+      companyName: '北京初趣科技有限公司',
+    })
+
+    // 点击「看应填底稿与步骤」触发弹窗状态，再次渲染可看到完整底稿与步骤弹窗
+    const openGuideBtn = btns.find(b => b.props['data-qianlai-tax-open-guide'] === 'payroll-withholding')
+    expect(openGuideBtn).toBeDefined()
+    openGuideBtn.props.onClick()
+    expect(openGuideItem?.taxKind).toBe('payroll-withholding')
+
+    const withModalTree = renderTree(ZhangjieWorkbenchPanel({
+      sessionId: 'sess-t20',
+      state: { snapshot: snapWithBrief, subpage: 'reports', loading: false },
+    }))
+    const modalText = collectText(withModalTree)
+    expect(modalText).toContain('一、本机账本应填参考底稿')
+    expect(modalText).toContain('手把手办理步骤')
+    expect(modalText).toContain('报完了，上传回执 / 截图消警')
+  })
 })

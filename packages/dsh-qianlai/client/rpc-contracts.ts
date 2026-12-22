@@ -9,6 +9,16 @@ import type { OnboardingBrief } from '../src/onboarding-brief.js'
 import type { FormField } from '../src/onboarding-fields.js'
 import type { ReportKind } from '../src/report-export.js'
 import type {
+  OfficialFilingCheckItem,
+  OfficialFilingCheckSnapshot,
+  TaxFilingActionItem,
+  TaxFilingBrief,
+  TaxFilingDraftFigure,
+  TaxFilingExemptItem,
+  TaxFilingFiledItem,
+  TaxFilingKind,
+} from '../src/tax-filing-guide.js'
+import type {
   WorkBriefingAttentionItem,
   WorkBriefingExpenseItem,
   WorkBriefingResult,
@@ -39,6 +49,8 @@ import type {
 export type {
   FormField,
   MaterialTriage,
+  OfficialFilingCheckItem,
+  OfficialFilingCheckSnapshot,
   OnboardingBrief,
   OnboardingView,
   ReportKind,
@@ -52,6 +64,12 @@ export type {
   SankeyTrialItem,
   SankeyTrialLevers,
   SankeyTrialParseResult,
+  TaxFilingActionItem,
+  TaxFilingBrief,
+  TaxFilingDraftFigure,
+  TaxFilingExemptItem,
+  TaxFilingFiledItem,
+  TaxFilingKind,
   WorkBriefingAttentionItem,
   WorkBriefingExpenseItem,
   WorkBriefingResult,

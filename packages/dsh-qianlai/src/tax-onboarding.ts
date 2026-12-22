@@ -13,6 +13,7 @@ import {
   captureOfficialPortalForAi,
   isOfficialTaxUrl,
   openTaxPortalLogin,
+  readTaxFilingChecklist,
   readTaxProfile,
   TaxPortalError,
   validateAiTaxProfile,
@@ -27,6 +28,7 @@ import {
   type TaxTabKey,
   type TaxTabSnapshot,
 } from './tax-portal.js'
+import type { OfficialFilingCheckSnapshot } from './tax-filing-guide.js'
 import { isTaxRegion, taxPortalFor, type TaxPortal } from './tax-portals.js'
 import type { RpcConnection } from './wechat/control.js'
 
@@ -144,6 +146,7 @@ interface SavedTaxSnapshot {
 
 interface Flow {
   id: string
+  purpose: 'onboarding' | 'filing-check'
   target: TaxOnboardingTarget
   site: TaxPortal
   phase: Phase
@@ -164,6 +167,7 @@ interface Flow {
   pausedByHuman?: boolean
   browseOnly?: boolean
   profile?: TaxProfile
+  filingCheck?: OfficialFilingCheckSnapshot
   message?: string
   observations: Map<string, TaxPortalObservation>
   snapshots: Map<TaxTabKey, SavedTaxSnapshot>
@@ -194,9 +198,11 @@ type DraftAccessResult = { accepted: true } | { accepted: false; message: string
 export interface TaxDraftAccess {
   check(target: TaxOnboardingTarget, signal: AbortSignal, flowId: string): DraftAccessResult | Promise<DraftAccessResult>
   checkBrowse?(target: TaxOnboardingTarget, signal: AbortSignal): DraftAccessResult | Promise<DraftAccessResult>
+  checkFilingCheck?(target: TaxOnboardingTarget, signal: AbortSignal): DraftAccessResult | Promise<DraftAccessResult>
   isCurrent?(target: TaxOnboardingTarget, flowId: string): boolean
   isDraftOpen?(target: TaxOnboardingTarget): boolean
   apply(target: TaxOnboardingTarget, profile: TaxProfile, flowId: string, signal: AbortSignal): DraftAccessResult | Promise<DraftAccessResult>
+  applyFilingCheck?(target: TaxOnboardingTarget, snapshot: OfficialFilingCheckSnapshot, signal: AbortSignal): DraftAccessResult | Promise<DraftAccessResult>
 }
 
 export interface TaxOnboardingAiServices {
@@ -763,6 +769,7 @@ export function registerTaxOnboarding(
   }
 
   function stopIfObsolete(flow: Flow) {
+    if (flow.purpose === 'filing-check') return
     if (flow.phase === 'submitted' || flow.browseOnly) {
       if (access.isDraftOpen) {
         try {
@@ -783,9 +790,11 @@ export function registerTaxOnboarding(
     const draftCanChange = () => !['submitting', 'submitted', 'failed'].includes(flow.phase)
     if (!flow.checked || !draftCanChange()) return flow
     const signal = AbortSignal.any([requestSignal, flow.abort.signal])
-    const result = flow.browseOnly && access.checkBrowse
-      ? await access.checkBrowse(flow.target, signal)
-      : await access.check(flow.target, signal, flow.id)
+    const result = flow.purpose === 'filing-check' && access.checkFilingCheck
+      ? await access.checkFilingCheck(flow.target, signal)
+      : flow.browseOnly && access.checkBrowse
+        ? await access.checkBrowse(flow.target, signal)
+        : await access.check(flow.target, signal, flow.id)
     if (current !== flow || signal.aborted) return undefined
     if (!result.accepted && draftCanChange()) fail(flow, result.message)
     return flow
@@ -892,6 +901,88 @@ export function registerTaxOnboarding(
     }
   }
 
+  function fieldsFromFilingCheck(snapshot: OfficialFilingCheckSnapshot): TaxSandboxCapturedField[] {
+    const fields: TaxSandboxCapturedField[] = [
+      { key: 'companyName', label: '核对企业', value: snapshot.companyName || '当前企业', group: 'company' },
+      { key: 'authority', label: '官方站点', value: snapshot.region, group: 'tax' },
+    ]
+    if (snapshot.items.length === 0) {
+      fields.push({ key: 'obligations', label: '本期应申报', value: '当前页未见列表（可人工切到申报查询后点重读）', group: 'obligations' })
+      return fields
+    }
+    for (const [idx, item] of snapshot.items.slice(0, 6).entries()) {
+      const statusText = item.officialStatus === 'filed'
+        ? '已申报'
+        : item.officialStatus === 'overdue'
+          ? '已逾期'
+          : item.officialStatus === 'unfiled'
+            ? '未申报'
+            : (item.rawStatus || '待核对')
+      fields.push({
+        key: `filing-${idx}`,
+        label: item.taxItem + (item.periodKey ? `（${item.periodKey}）` : ''),
+        value: statusText + (item.dueDate ? ` · 截止 ${item.dueDate}` : ''),
+        group: 'obligations',
+      })
+    }
+    return fields
+  }
+
+  async function readFilingChecklist(flow: Flow, page: Page) {
+    const startedAt = Date.now()
+    const readAbort = new AbortController()
+    flow.readAbort = readAbort
+    const signal = AbortSignal.any([flow.abort.signal, readAbort.signal])
+    bindTaxPortalHooks(signal, {
+      onPage: nextPage => attachLivePage(flow, nextPage),
+      onActivity: event => pushSandboxActivity(flow, event),
+      onObserve: obs => recordObservation(flow, obs),
+      onSnapshot: snap => saveTabSnapshot(flow, snap),
+    })
+    try {
+      await revalidate(flow, signal)
+      if (signal.aborted) return
+      const snapshot = await readTaxFilingChecklist(
+        flow.site,
+        page,
+        { companyName: flow.target.companyName, taxId: flow.target.taxId },
+        signal,
+        new Date(),
+      )
+      await revalidate(flow, signal)
+      if (signal.aborted) return
+      if (access.applyFilingCheck) {
+        await access.applyFilingCheck(flow.target, snapshot, signal)
+      }
+      flow.filingCheck = snapshot
+      flow.sandbox.scanning = false
+      flow.sandbox.capturedFields = fieldsFromFilingCheck(snapshot)
+      flow.phase = 'ready'
+      flow.message = snapshot.summary
+      pushSandboxActivity(flow, {
+        detail: `${snapshot.summary}（严守只读红线，绝不自动点申报或缴款）`,
+        status: snapshot.items.length > 0 ? 'done' : 'warn',
+        actionKind: 'extract',
+        scanning: false,
+        capturedFields: flow.sandbox.capturedFields,
+      })
+      recordDiag('tax_filing_check_read', true, startedAt)
+    } catch (error) {
+      if (flow.abort.signal.aborted || readAbort.signal.aborted) return
+      const code = error instanceof TaxPortalError ? error.code : 'TAX_FILING_CHECK_FAILED'
+      recordDiag('tax_filing_check_read', false, startedAt, code)
+      flow.sandbox.scanning = false
+      flow.phase = 'waiting'
+      flow.retryRead = true
+      flow.message = error instanceof TaxPortalError
+        ? error.message
+        : '暂未读到官方「本期应申报」清单，可点「人工接管」进入申报查询页后再点「重新读取」。'
+      pushSandboxActivity(flow, { detail: flow.message, status: 'warn', scanning: false })
+    } finally {
+      if (flow.readAbort === readAbort) delete flow.readAbort
+    }
+  }
+
   function startRead(flow: Flow, page: Page) {
     if (current !== flow || !['waiting', 'ready'].includes(flow.phase) || flow.abort.signal.aborted) return
     attachLivePage(flow, page)
@@ -902,6 +993,10 @@ export function registerTaxOnboarding(
     flow.phase = 'reading'
     delete flow.message
     delete flow.retryRead
+    if (flow.purpose === 'filing-check') {
+      void readFilingChecklist(flow, page)
+      return
+    }
     void read(flow, page)
   }
 
@@ -1081,10 +1176,12 @@ export function registerTaxOnboarding(
       const refuse = (message: string) => reply({ ok: false, error: { code: 'invalid-argument', message, details: {} } })
       const payload = envelope.payload
       if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return refuse('请选择建档操作。')
-      const { action, id, province, city, companyName, taxId, sessionId, draftId, sandboxMode, lastFrameSeq, quality, tabKey, browseOnly } = payload
+      const { action, id, province, city, companyName, taxId, sessionId, draftId, sandboxMode, lastFrameSeq, quality, tabKey, browseOnly, purpose } = payload
+      const flowPurpose: 'onboarding' | 'filing-check' = purpose === 'filing-check' ? 'filing-check' : 'onboarding'
+      const validDraftId = typeof draftId === 'string' && (UUID.test(draftId) || (flowPurpose === 'filing-check' && draftId === 'filing-check'))
       if (typeof id !== 'string' || !UUID.test(id) || typeof action !== 'string'
           || typeof sessionId !== 'string' || !/^[\w-]{1,128}$/.test(sessionId)
-          || typeof draftId !== 'string' || !UUID.test(draftId)
+          || !validDraftId
           || !['start', 'status', 'read', 'reread-snapshots', 'snapshot', 'takeover', 'handback', 'cancel', 'submit', 'interact', 'configure'].includes(action)
           || request.signal.aborted) return refuse('请选择建档操作。')
       const seenSeq = typeof lastFrameSeq === 'number' && Number.isSafeInteger(lastFrameSeq) && lastFrameSeq > 0 ? lastFrameSeq : 0
@@ -1126,8 +1223,10 @@ export function registerTaxOnboarding(
       const value = (flow?: Flow) => reply({ ok: true, value: flow
         ? {
           phase: flow.phase,
+          purpose: flow.purpose,
           message: flow.message,
           profile: flow.profile,
+          ...(flow.filingCheck ? { filingCheck: flow.filingCheck } : {}),
           retryRead: flow.retryRead,
           sandbox: serializeSandbox(flow),
         }
@@ -1166,7 +1265,7 @@ export function registerTaxOnboarding(
         const effectiveTier = resolveQualityTier(requestedQuality)
         const isBrowseOnly = browseOnly === true
         const flow: Flow = {
-          id, target, site, phase: 'opening', abort: new AbortController(),
+          id, purpose: flowPurpose, target, site, phase: 'opening', abort: new AbortController(),
           ...(isBrowseOnly ? { browseOnly: true } : {}),
           observations: new Map(),
           snapshots: new Map(),
@@ -1201,9 +1300,11 @@ export function registerTaxOnboarding(
         signal.addEventListener('abort', abortStart, { once: true })
         try {
           signal.throwIfAborted()
-          const result = isBrowseOnly && access.checkBrowse
-            ? await access.checkBrowse(target, signal)
-            : await access.check(target, signal, id)
+          const result = flowPurpose === 'filing-check' && access.checkFilingCheck
+            ? await access.checkFilingCheck(target, signal)
+            : isBrowseOnly && access.checkBrowse
+              ? await access.checkBrowse(target, signal)
+              : await access.check(target, signal, id)
           if (current !== flow) return value()
           signal.throwIfAborted()
           if (!result.accepted) {

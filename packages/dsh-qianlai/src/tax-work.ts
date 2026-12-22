@@ -8,6 +8,7 @@ import type { LoadedPack } from './pack.js'
 import { isCalendarDate, monthRange, PERIOD_KEY, refuse, todayInChina, type Refusal } from './period.js'
 import { readStatements } from './reports.js'
 import type { BookStore } from './store.js'
+import { buildTaxFilingBrief } from './tax-filing-guide.js'
 
 export const taxKinds = ['vat', 'income-prepayment', 'income-annual', 'payroll-withholding'] as const
 type TaxKind = typeof taxKinds[number]
@@ -60,9 +61,18 @@ const evidenceKinds = ['tax-form', 'filing-receipt', 'payment-receipt'] as const
 type TaxWorkResult = { accepted: true; [field: string]: unknown } | Refusal
 
 export function taxWork(store: BookStore, pack: LoadedPack, args: Record<string, unknown>, now: Date, confirm = false): TaxWorkResult {
+  const { action, kind, periodKey } = args
+  if (action === 'filing-brief') {
+    const asOfDate = typeof args.asOfDate === 'string' && args.asOfDate.trim()
+      ? args.asOfDate.trim()
+      : typeof periodKey === 'string' && periodKey.trim()
+        ? periodKey.trim()
+        : undefined
+    const brief = buildTaxFilingBrief(store, pack, now, asOfDate ? { asOfDate } : {})
+    return brief.accepted ? { ...brief } : brief
+  }
   const company = store.company()
   if (!company || company.isSample) return refuse('TAX_BOOK_REQUIRED', '请先确认要办理的企业账本。')
-  const { action, kind, periodKey } = args
   if (!taxKinds.includes(kind as TaxKind) || typeof periodKey !== 'string')
     return refuse('TAX_SCOPE_REQUIRED', '请先在卡片里核对税种和期间。')
   const taxKind = kind as TaxKind

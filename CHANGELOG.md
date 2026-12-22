@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add the end-to-end **Tax Filing Guide & Screenshot Triage** workflow (`src/tax-filing-guide.ts`, `src/tax-work.ts`, `src/material-triage.ts`, `src/tax-portal.ts`, `src/tax-onboarding.ts`, `src/onboarding-rpc.ts`, `client/tax-filing-modal.ts`, `client/workbench-panel.ts`):
+  - Extend `moneycome_tax_work` with deterministic `action: 'filing-brief'` (zero new tool count) synthesizing registered tax obligations, payroll drafts/vouchers, monthly & quarterly VAT output invoices/revenue, YTD CIT profit, and archived filing receipts into 4 clear sections: **Action Items** (with exact integer-cent draft figures, zero-filing vs missing-books readiness, portal-confusion correction, and 3–5 step instructions), **Exempt This Month** (calming next due dates), **Archived Receipts**, and **Other Registered Obligations**.
+  - Add 13th deterministic triage category `tax_portal_screenshot` (recognizing e-tax App / IIT client screenshots and gently correcting portal confusion such as e-tax App vs desktop IIT withholding client) plus enhanced filing-success receipt auto-classification (`suggestedTaxKind` + auto-clear via `filing-receipt`).
+  - Upgrade the Workbench `报表与报税成果` subpage with live **Filing Brief** cards, a Top-Layer **Draft & Steps Modal** (`client/tax-filing-modal.ts`), one-click receipt upload to auto-clear alerts, and on-demand **Read-Only Official Filing Checklist** verification (`purpose: 'filing-check'`) via the embedded Beijing/Zhejiang tax sandbox (strict read-only nav whitelist + network write blocking; never silently files or pays).
+
 - Upgrade QR tax onboarding to a full **Embedded Read-Only Tax Sandbox** (`client/tax-sandbox.ts`, `src/tax-onboarding.ts`, `src/tax-portal.ts`, #141, #142):
   - Live CDP stream inside a dedicated right-sidebar `张姐税务沙箱` tab with adaptive quality/FPS tiers, comet AI cursor trail, locked read-only border, bidirectional **Human Takeover / Hand Back to AI**, and on-demand sandbox reopen (`browseOnly`) while onboarding is active.
   - Enforce a strict **pure-UI read-only redline** (`isSafeReadOnlyLabel` / `verifyLocatorReadOnly`) blocking add/edit/modify/delete/submit/save/sign/declare controls, with zero undocumented internal tax API calls and zero fabrication of missing fields.

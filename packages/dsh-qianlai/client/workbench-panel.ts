@@ -10,7 +10,8 @@ import {
   type QlIconName,
   type V11BadgeTone,
 } from './brand-v11.js'
-import type { WorkBriefingResult, WorkBriefingScope } from './rpc-contracts.js'
+import type { TaxFilingActionItem, TaxFilingBrief, WorkBriefingResult, WorkBriefingScope } from './rpc-contracts.js'
+import { createTaxFilingModal } from './tax-filing-modal.js'
 import { createWorkBriefingModal } from './work-briefing-modal.js'
 import { createWorkbenchSankeyComponent } from './workbench-sankey.js'
 
@@ -52,6 +53,7 @@ export function createWorkbenchPanelComponents({
   useEffect = noopEffect,
   useRef = fallbackRef,
   workbenchClient,
+  onStartTaxFilingCheck = undefined as ((sessionId: string, target: { province: string; city: string; companyName: string }) => Promise<void> | void) | undefined,
 }) {
   const muted = 'var(--dsw-alias-label-secondary, #5F665D)'
   const primary = 'var(--dsw-alias-label-primary, #1A1C1A)'
@@ -59,6 +61,7 @@ export function createWorkbenchPanelComponents({
   const surface = 'var(--dsw-alias-fill-primary, #FFFFFF)'
   const WorkbenchSankeyCard = createWorkbenchSankeyComponent({ jsx, useState, useEffect, useRef })
   const WorkBriefingModal = createWorkBriefingModal({ jsx, useState, useEffect })
+  const TaxFilingModal = createTaxFilingModal({ jsx, useEffect })
 
   const pillButton = (active = false) => ({
     font: 'inherit',
@@ -564,11 +567,34 @@ export function createWorkbenchPanelComponents({
     })
   }
 
-  function ReportsSubpage({ sessionId, snapshot, onOpenBriefing }) {
+  function ReportsSubpage({ sessionId, snapshot, onOpenBriefing, onOpenTaxGuide }) {
     const data = snapshot.subpages.reports
     const [dlMsg, setDlMsg] = useState('')
     const [busyId, setBusyId] = useState('')
+    const [exemptExpanded, setExemptExpanded] = useState(false)
+    const [sandboxBusy, setSandboxBusy] = useState(false)
+    const [sandboxErr, setSandboxErr] = useState('')
     const activePeriodLabel = snapshot.periods?.find(p => p.periodKey === snapshot.activePeriod)?.label || snapshot.activePeriod
+    const filingBrief: TaxFilingBrief | undefined = data.filingBrief
+
+    const handleStartSandboxCheck = async () => {
+      if (sandboxBusy || !onStartTaxFilingCheck || !filingBrief?.sandboxCheck.supported) return
+      const { province, city } = filingBrief.sandboxCheck
+      if (!province || !city) return
+      setSandboxBusy(true)
+      setSandboxErr('')
+      try {
+        await onStartTaxFilingCheck(sessionId, {
+          province,
+          city,
+          companyName: snapshot.company?.name || filingBrief.company,
+        })
+      } catch (err) {
+        setSandboxErr((err as Error)?.message || '暂时无法打开电税只读核对沙箱，请稍后重试。')
+      } finally {
+        setSandboxBusy(false)
+      }
+    }
 
     const handleDownload = async (kind, artifact) => {
       if (busyId) return
@@ -790,7 +816,274 @@ export function createWorkbenchPanelComponents({
             dlMsg ? jsx('p', { role: 'status', style: { margin: 0, fontSize: 12.5, color: V11.ink, background: V11.greenTint, padding: '6px 10px', borderRadius: 8 }, children: dlMsg }) : null,
           ],
         }),
-        data.taxItems.length ? jsx('section', {
+        filingBrief ? jsx('section', {
+          'aria-label': '本期报税作战单',
+          'data-qianlai-tax-filing-board': 'true',
+          style: { display: 'grid', gap: 10 },
+          children: [
+            // 顶部摘要条：一眼区分本期需关注 vs 本月不用管 vs 已归档
+            jsx('div', {
+              style: {
+                border: filingBrief.actionItems.length > 0 ? `1px solid ${V11.greenBorder}` : border,
+                borderRadius: 12,
+                padding: '12px 14px',
+                background: filingBrief.actionItems.length > 0
+                  ? 'linear-gradient(90deg, #F5FCEB 0%, #FFFFFF 100%)'
+                  : surface,
+                display: 'grid',
+                gap: 6,
+              },
+              children: [
+                jsx('div', {
+                  style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' },
+                  children: [
+                    jsx('h3', { style: { margin: 0, fontSize: 13.5, fontWeight: 750, color: primary }, children: `本期报税清单 · ${filingBrief.filingMonthLabel}` }),
+                    jsx('div', {
+                      style: { display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
+                      children: [
+                        badge(filingBrief.actionItems.length > 0 ? 'attention' : 'done', `本期关注 ${filingBrief.actionItems.length} 项`),
+                        filingBrief.exemptItems.length > 0 ? badge('neutral', `本月不用管 ${filingBrief.exemptItems.length} 项`) : null,
+                        filingBrief.filedItems.length > 0 ? badge('done', `已归档 ${filingBrief.filedItems.length} 项`) : null,
+                      ],
+                    }),
+                  ],
+                }),
+                jsx('p', { style: { margin: 0, fontSize: 12.5, fontWeight: 620, color: primary, lineHeight: 1.5 }, children: filingBrief.headline }),
+                jsx('p', { style: { margin: 0, fontSize: 12, color: muted, lineHeight: 1.5 }, children: filingBrief.reassurance }),
+              ],
+            }),
+
+            // 1. 本期必办 / 待确认卡片
+            ...filingBrief.actionItems.map((item) => {
+              const urgencyTone: V11BadgeTone = item.urgency === 'open' ? 'blue' : 'attention'
+              const readinessTone: V11BadgeTone = item.filingReadiness === 'ready-draft'
+                ? 'done'
+                : item.filingReadiness === 'zero-filing-candidate'
+                  ? 'blue'
+                  : 'attention'
+              const previewFigures = item.draftFigures.filter(f => f.label !== '税款所属期' && f.label !== '汇算年度').slice(0, 3)
+              return jsx('div', {
+                'data-qianlai-tax-action-card': item.taxKind,
+                style: {
+                  border: item.urgency === 'overdue-unconfirmed' ? `1px solid ${V11.coralBorder}` : border,
+                  borderRadius: 12,
+                  padding: '12px 14px',
+                  background: surface,
+                  display: 'grid',
+                  gap: 8,
+                },
+                children: [
+                  jsx('div', {
+                    style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' },
+                    children: [
+                      jsx('div', {
+                        style: { display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' },
+                        children: [
+                          jsx('strong', { style: { fontSize: 13.5, fontWeight: 750, color: primary }, children: `${item.title} · ${item.periodKey}` }),
+                          badge(readinessTone, item.readinessLabel),
+                        ],
+                      }),
+                      badge(urgencyTone, item.urgencyLabel),
+                    ],
+                  }),
+                  jsx('div', {
+                    className: 'ql-num',
+                    style: { fontSize: 12, color: muted, lineHeight: 1.5 },
+                    children: `常规截止：${item.dueDate} · 办理入口：${item.portalName}`,
+                  }),
+                  item.officialCheck ? jsx('div', {
+                    style: { display: 'flex', alignItems: 'center', gap: 6 },
+                    children: badge(item.officialCheck.status === 'filed' ? 'done' : 'attention', item.officialCheck.label),
+                  }) : null,
+                  previewFigures.length > 0 ? jsx('div', {
+                    style: {
+                      display: 'grid',
+                      gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))',
+                      gap: 6,
+                    },
+                    children: previewFigures.map((fig, idx) => jsx('div', {
+                      style: {
+                        border,
+                        borderRadius: 9,
+                        padding: '7px 9px',
+                        background: V11.paper,
+                        display: 'grid',
+                        gap: 2,
+                      },
+                      children: [
+                        jsx('span', { style: { fontSize: 11, color: muted }, children: fig.label }),
+                        jsx('strong', { className: 'ql-num', style: { fontSize: 12.5, fontWeight: 720, color: primary }, children: fig.value }),
+                      ],
+                    }, `${fig.label}-${idx}`)),
+                  }) : null,
+                  jsx('p', { style: { margin: 0, fontSize: 12, color: V11.body, lineHeight: 1.5 }, children: item.readinessDetail }),
+                  jsx('div', {
+                    style: { display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap', paddingTop: 2 },
+                    children: [
+                      jsx('button', {
+                        type: 'button',
+                        className: 'ql-btn-soft',
+                        'data-qianlai-tax-open-guide': item.taxKind,
+                        onClick: () => onOpenTaxGuide?.(item),
+                        style: { ...V11_SOFT_GREEN_BUTTON, padding: '6px 11px', fontSize: 12 },
+                        children: '看应填底稿与步骤',
+                      }),
+                      jsx('button', {
+                        type: 'button',
+                        className: 'ql-btn-primary',
+                        'data-qianlai-tax-upload-receipt': item.taxKind,
+                        onClick: () => workbenchClient.runAction(sessionId, { label: '上传回执消警', intent: 'pick-files' }),
+                        style: { ...V11_PRIMARY_BUTTON, padding: '6px 12px', fontSize: 12 },
+                        children: '上传回执消警',
+                      }),
+                    ],
+                  }),
+                ],
+              }, `${item.taxKind}-${item.periodKey}`)
+            }),
+
+            // 2. 本月不用管（先吃定心丸）
+            filingBrief.exemptItems.length > 0 ? jsx('div', {
+              'data-qianlai-tax-exempt-box': 'true',
+              style: { border, borderRadius: 11, padding: '10px 12px', background: surface, display: 'grid', gap: 6 },
+              children: [
+                jsx('div', {
+                  style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+                  children: [
+                    jsx('strong', { style: { fontSize: 12.5, fontWeight: 700, color: primary }, children: `本月不用管（${filingBrief.exemptItems.length} 项 · 安心清单）` }),
+                    jsx('button', {
+                      type: 'button',
+                      className: 'ql-btn-ghost',
+                      'data-qianlai-tax-toggle-exempt': true,
+                      onClick: () => setExemptExpanded((prev: boolean) => !prev),
+                      style: { ...V11_GHOST_BUTTON, padding: '3px 9px', fontSize: 11.5 },
+                      children: exemptExpanded ? '收起说明' : '展开详情',
+                    }),
+                  ],
+                }),
+                !exemptExpanded
+                  ? jsx('p', {
+                    className: 'ql-num',
+                    style: { margin: 0, fontSize: 12, color: muted, lineHeight: 1.55 },
+                    children: filingBrief.exemptItems.map(e =>
+                      `${e.title}${e.nextDueDate ? `（下次截止 ${e.nextDueDate}）` : ''}`,
+                    ).join(' · '),
+                  })
+                  : jsx('div', {
+                    style: { display: 'grid', gap: 7, paddingTop: 2 },
+                    children: filingBrief.exemptItems.map((e, idx) => jsx('div', {
+                      style: { borderTop: border, paddingTop: 7, display: 'grid', gap: 3 },
+                      children: [
+                        jsx('div', {
+                          style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' },
+                          children: [
+                            jsx('strong', { style: { fontSize: 12.5, color: primary }, children: e.title }),
+                            e.nextDueDate ? badge('neutral', `下次 ${e.nextPeriodKey ?? ''} · ${e.nextDueDate}`) : badge('neutral', '本月免管'),
+                          ],
+                        }),
+                        jsx('p', { style: { margin: 0, fontSize: 12, color: muted, lineHeight: 1.5 }, children: e.reason }),
+                        e.previewSummary ? jsx('p', { className: 'ql-num', style: { margin: 0, fontSize: 11.5, color: V11.body }, children: e.previewSummary }) : null,
+                      ],
+                    }, `${e.taxKind}-${idx}`)),
+                  }),
+              ],
+            }) : null,
+
+            // 3. 已归档回执（绿标不重催）
+            filingBrief.filedItems.length > 0 ? jsx('div', {
+              'data-qianlai-tax-filed-box': 'true',
+              style: { display: 'grid', gap: 6 },
+              children: filingBrief.filedItems.map((f, idx) => jsx('div', {
+                style: { border: `1px solid ${V11.greenBorder}`, borderRadius: 11, padding: '9px 12px', background: V11.greenTint, display: 'grid', gap: 3 },
+                children: [
+                  jsx('div', {
+                    style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+                    children: [
+                      jsx('strong', { style: { fontSize: 12.5, color: primary }, children: `${f.title} · ${f.periodKey}` }),
+                      badge('done', '已报归档（不重催）'),
+                    ],
+                  }),
+                  jsx('p', {
+                    className: 'ql-num',
+                    style: { margin: 0, fontSize: 11.5, color: V11.body },
+                    children: `回执：${f.receiptName}${f.filedDate ? ` · ${f.filedDate}` : ''}${f.amount ? ` · ¥${f.amount}` : ''}`,
+                  }),
+                ],
+              }, `${f.taxKind}-${f.periodKey}-${idx}`)),
+            }) : null,
+
+            // 4. 其他已认定税种（如印花税等，透明提醒不漏报）
+            filingBrief.otherObligations.length > 0 ? jsx('div', {
+              style: { border, borderRadius: 11, padding: '9px 12px', background: surface, display: 'grid', gap: 4 },
+              children: [
+                jsx('strong', { style: { fontSize: 12, color: primary }, children: '税种认定表中的其他税费项' }),
+                ...filingBrief.otherObligations.map((ob, idx) => jsx('p', {
+                  style: { margin: 0, fontSize: 11.5, color: ob.dueThisMonth ? primary : muted, lineHeight: 1.5 },
+                  children: `• ${ob.taxItem}${ob.filingCycle ? `（${ob.filingCycle}）` : ''}：${ob.note}`,
+                }, `${ob.taxItem}-${idx}`)),
+              ],
+            }) : null,
+
+            // 5. 按需官方只读核对入口（北京/浙江拉起内置只读沙箱，其余引导发截图）
+            jsx('div', {
+              'data-qianlai-tax-sandbox-check': 'true',
+              style: {
+                border,
+                borderRadius: 11,
+                padding: '10px 12px',
+                background: surface,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 10,
+                flexWrap: 'wrap',
+              },
+              children: [
+                jsx('div', {
+                  style: { display: 'grid', gap: 3, flex: '1 1 220px', minWidth: 0 },
+                  children: [
+                    jsx('strong', {
+                      style: { fontSize: 12.5, fontWeight: 700, color: primary },
+                      children: filingBrief.sandboxCheck.supported
+                        ? `想核实税局有没有挂漏报？支持${filingBrief.sandboxCheck.regionLabel}只读核对`
+                        : '想核实税局「本期应申报」清单？甩图即可核对',
+                    }),
+                    jsx('p', {
+                      style: { margin: 0, fontSize: 11.5, color: muted, lineHeight: 1.5 },
+                      children: filingBrief.sandboxCheck.latest
+                        ? `最近核对（${filingBrief.sandboxCheck.latest.checkedAt.slice(0, 16).replace('T', ' ')}）：${filingBrief.sandboxCheck.latest.summary}`
+                        : filingBrief.sandboxCheck.reason,
+                    }),
+                    sandboxErr ? jsx('p', { role: 'alert', style: { margin: 0, fontSize: 11.5, color: V11.coralDeep }, children: sandboxErr }) : null,
+                  ],
+                }),
+                filingBrief.sandboxCheck.supported && typeof onStartTaxFilingCheck === 'function'
+                  ? jsx('button', {
+                    type: 'button',
+                    className: 'ql-btn-ghost',
+                    'data-qianlai-tax-start-sandbox-check': 'true',
+                    disabled: sandboxBusy,
+                    onClick: () => void handleStartSandboxCheck(),
+                    style: { ...V11_GHOST_BUTTON, padding: '6px 11px', fontSize: 12, flexShrink: 0 },
+                    children: sandboxBusy ? '正在打开沙箱…' : '只读核对「本期应申报」',
+                  })
+                  : jsx('button', {
+                    type: 'button',
+                    className: 'ql-btn-ghost',
+                    'data-qianlai-tax-upload-screenshot': 'true',
+                    onClick: () => workbenchClient.runAction(sessionId, { label: '发税务截图核对', intent: 'pick-files' }),
+                    style: { ...V11_GHOST_BUTTON, padding: '6px 11px', fontSize: 12, flexShrink: 0 },
+                    children: '发税务截图给张姐核对',
+                  }),
+              ],
+            }),
+
+            jsx('p', {
+              style: { margin: 0, fontSize: 11, color: muted, lineHeight: 1.45 },
+              children: filingBrief.complianceNotice,
+            }),
+          ],
+        }) : data.taxItems.length ? jsx('section', {
           'aria-label': '报税进度与已报回执',
           style: { display: 'grid', gap: 8 },
           children: [
@@ -904,6 +1197,7 @@ export function createWorkbenchPanelComponents({
     const [briefingLoading, setBriefingLoading] = useState(false)
     const [briefingError, setBriefingError] = useState('')
     const [briefingData, setBriefingData] = useState(null as WorkBriefingResult | null)
+    const [taxGuideItem, setTaxGuideItem] = useState(null as TaxFilingActionItem | null)
     const briefingSeq = useRef(0)
 
     const loadBriefing = async (nextScope: WorkBriefingScope) => {
@@ -940,10 +1234,12 @@ export function createWorkbenchPanelComponents({
 
     const activeView = subpage === 'progress' ? jsx(ProgressSubpage, { sessionId, snapshot })
       : subpage === 'funds' ? jsx(FundsSubpage, { sessionId, snapshot })
-      : subpage === 'reports' ? jsx(ReportsSubpage, { sessionId, snapshot, onOpenBriefing })
+      : subpage === 'reports' ? jsx(ReportsSubpage, { sessionId, snapshot, onOpenBriefing, onOpenTaxGuide: (item: TaxFilingActionItem) => setTaxGuideItem(item) })
       : subpage === 'archive' ? jsx(ArchiveSubpage, { sessionId, snapshot })
       : subpage === 'profile' ? jsx(ProfileSubpage, { sessionId, snapshot })
       : jsx(HomeView, { sessionId, snapshot, loading: state.loading, trialLaunch: state.trialLaunch, onOpenBriefing })
+
+    const filingBrief: TaxFilingBrief | undefined = snapshot?.subpages?.reports?.filingBrief
 
     return jsx('section', {
       'aria-label': '张姐工作台',
@@ -972,6 +1268,18 @@ export function createWorkbenchPanelComponents({
           onClose: () => setBriefingOpen(false),
           onActionPrompt: (prompt, label) => workbenchClient.runAction(sessionId, { label, intent: 'send-prompt', prompt }),
         }) : null,
+        jsx(TaxFilingModal, {
+          item: taxGuideItem,
+          company: snapshot?.company?.name || filingBrief?.company || '',
+          complianceNotice: filingBrief?.complianceNotice || '仅作本机账本参考底稿，最终应纳税额以官方电子税务局为准，张姐绝不静默代报。',
+          onClose: () => setTaxGuideItem(null),
+          onUploadReceipt: () => workbenchClient.runAction(sessionId, { label: '上传回执消警', intent: 'pick-files' }),
+          onAskInChat: (item) => workbenchClient.runAction(sessionId, {
+            label: `咨询 ${item.title} 申报步骤`,
+            intent: 'send-prompt',
+            prompt: `请调用 moneycome_tax_work(action="filing-brief") 帮我对照底稿一步步办理 ${item.periodKey} 的${item.title}（不要代报，给我清晰步骤和要填的数字）。`,
+          }),
+        }),
       ],
     })
   }

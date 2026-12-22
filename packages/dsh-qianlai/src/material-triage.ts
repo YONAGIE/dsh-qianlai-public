@@ -5,6 +5,7 @@ export type TriageCategory =
   | 'tax_registration'
   | 'tax_receipt'
   | 'tax_form'
+  | 'tax_portal_screenshot'
   | 'opening_balance_sheet'
   | 'bank_statement'
   | 'payroll'
@@ -20,6 +21,7 @@ export const TRIAGE_CATEGORY_LABELS: Readonly<Record<TriageCategory, string>> = 
   tax_registration: '税务登记表',
   tax_receipt: '已申报回执',
   tax_form: '待申报税表',
+  tax_portal_screenshot: '税务端/报税提醒截图',
   opening_balance_sheet: '期初科目余额表',
   bank_statement: '银行对账单',
   payroll: '工资资料',
@@ -30,6 +32,8 @@ export const TRIAGE_CATEGORY_LABELS: Readonly<Record<TriageCategory, string>> = 
   voucher_summary: '票据汇总单',
   unknown: '待归类材料',
 }
+
+export type TaxPortalScreenshotKind = 'etax_app' | 'etax_web' | 'iit_client' | 'iit_app'
 
 export interface MaterialTriage {
   readonly fileName: string
@@ -43,6 +47,9 @@ export interface MaterialTriage {
   readonly invoiceNumber?: string
   readonly alreadyFiled?: boolean
   readonly obligations?: readonly ExtractedTaxObligation[]
+  readonly portalKind?: TaxPortalScreenshotKind
+  readonly portalHint?: string
+  readonly suggestedTaxKind?: 'vat' | 'income-prepayment' | 'income-annual' | 'payroll-withholding'
   readonly needsAttention: boolean
   readonly attentionReason?: string
   readonly suggestedMissing?: string
@@ -160,10 +167,17 @@ function classifyDocument(text: string, fileName: string): TriageCategory {
   if (/个人垫付费用(?:报销)?确认单|股东个人垫付费用|(?:个人垫付|员工垫付|股东垫付).{0,20}(?:报销单|确认单|明细)/.test(head)) return 'personal_advance'
   // 2. 税务登记及税（费）种认定信息表
   if (/税务登记及税[（(]费[）)]种认定信息表|纳税人税务登记|税[（(]费[）)]种认定/.test(head)) return 'tax_registration'
-  // 3. 已申报税务回执（优先于待申报税表）
-  if (/(?:申报回执|季报回执|月报回执|已申报成功|电子受理专用章|税收完税证明|电子缴款凭证)/.test(flattened)) return 'tax_receipt'
+  // 3. 已申报税务回执（优先于待申报税表与普通税务端首页截图；兼容电子税务局与自然人扣缴端申报成功截图）
+  if (/(?:申报回执|季报回执|月报回执|已申报成功|申报成功|受理成功|扣缴申报已完成|电子受理专用章|税收完税证明|电子缴款凭证|电子税务局申报回执)/.test(flattened)
+    && !/申报期截止至.{0,20}距离结束还有/.test(flattened)) {
+    return 'tax_receipt'
+  }
   // 4. 待申报税表/核对表
   if (/(?:申报数据核对表|待申报税表|待最终提交申报|增值税及附加税费申报表|扣缴个人所得税报告表)/.test(flattened)) return 'tax_form'
+  // 4.5 电子税务局 App / 网页版 / 自然人扣缴端 / 个税 App 报税提醒与首页截图（甩图即懂）
+  if (/(?:申报期截止至|距离(?:申报)?结束还有\d+天|办税进度及结果信息查询|纳税缴费信用管理|维护重要办税信息|全量发票查询|延期申报申请|本期应申报|自然人电子税务局|扣缴端|综合所得申报|扣缴义务人登录|我要办税)/.test(flattened)) {
+    return 'tax_portal_screenshot'
+  }
   // 5. 期初科目余额表（兼容金蝶/用友/好会计/柠檬云常见标题）
   if (/(?:科目余额表|发生额及余额表|总账科目余额表|试算平衡表)/.test(head)) return 'opening_balance_sheet'
   // 6. 数电/增值税发票（优先级高于银行对账单，防止备注栏的收款账号导致误判！）
@@ -260,9 +274,44 @@ function extractPeriodByCategory(category: TriageCategory, text: string, fileNam
   }
 }
 
+function inferSuggestedTaxKind(text: string): 'vat' | 'income-prepayment' | 'income-annual' | 'payroll-withholding' | undefined {
+  const flat = text.replace(/\s+/g, '')
+  if (/(?:个人所得税|扣缴个人所得税|综合所得申报|工资薪金所得|自然人电子税务局)/.test(flat)) return 'payroll-withholding'
+  if (/汇算清缴|企业所得税年度/.test(flat)) return 'income-annual'
+  if (/企业所得税/.test(flat)) return 'income-prepayment'
+  if (/(?:增值税|附加税费)/.test(flat)) return 'vat'
+  return undefined
+}
+
+function detectTaxPortalScreenshot(text: string): { portalKind: TaxPortalScreenshotKind; portalHint: string } {
+  const flat = text.replace(/\s+/g, '')
+  if (/(?:扣缴端|综合所得申报|正常工资薪金所得|扣缴义务人)/.test(flat)) {
+    return {
+      portalKind: 'iit_client',
+      portalHint: '这是电脑端「自然人电子税务局（扣缴端）」界面，专门用于申报公司发薪代扣个人所得税；可先调 moneycome_tax_work(action="filing-brief") 核对本期工资个税底稿。',
+    }
+  }
+  if (/(?:个人所得税APP|个人所得税App|综合所得年度汇算|专项附加扣除填报)/.test(flat)) {
+    return {
+      portalKind: 'iit_app',
+      portalHint: '这是个人使用的「个人所得税 App」界面，公司代扣代缴员工工资个税需在电脑端「自然人电子税务局（扣缴端）」办理，企业增值税/企税在「电子税务局」办理。',
+    }
+  }
+  if (/(?:办税进度及结果信息查询|纳税缴费信用管理|维护重要办税信息|办&查|身份切换|申报期截止至)/.test(flat)) {
+    return {
+      portalKind: 'etax_app',
+      portalHint: '这是手机「电子税务局 App」界面（不是公司个税扣缴端）；请立刻调用 moneycome_tax_work(action="filing-brief") 核对本月哪些税必报、哪些按季本月不用管，并写清对应办理入口与参考底稿。',
+    }
+  }
+  return {
+    portalKind: 'etax_web',
+    portalHint: '这是「电子税务局」企业办税页面；请调用 moneycome_tax_work(action="filing-brief") 对照本机账本核对本期必报项、免管项与应填参考底稿。',
+  }
+}
+
 /**
  * 0 模型费用的确定性单据分诊器：
- * 识别 12 类中国真实财税原件，抽取真实归属月/季、银行尾号、金额、税务周期和待补件提示。
+ * 识别 13 类中国真实财税原件与税务端提醒截图，抽取真实归属月/季、银行尾号、金额、税务周期和待补件提示。
  */
 export function triageDocumentText(fileName: string, text: string, expectedCompanyName?: string): MaterialTriage {
   const normalized = compactSpaces(text)
@@ -278,8 +327,16 @@ export function triageDocumentText(fileName: string, text: string, expectedCompa
     ? /发票号码\s*[:：]?\s*(\d{8,20})/.exec(normalized)?.[1]
     : undefined
   const obligations = category === 'tax_registration' ? extractTaxObligationsFromText(normalized) : undefined
+  const portalInfo = category === 'tax_portal_screenshot' ? detectTaxPortalScreenshot(normalized) : undefined
+  const suggestedTaxKind = category === 'tax_receipt' || category === 'tax_form'
+    ? inferSuggestedTaxKind(`${fileName}\n${normalized}`)
+    : undefined
 
   let companyName = extractLabeledCompany(normalized)
+  if (!companyName && category === 'tax_portal_screenshot') {
+    const m = /([^\s\n\r]{2,40}(?:有限公司|有限责任公司|股份有限公司|事务所|中心|工作室|经营部))/.exec(normalized)
+    if (m?.[1]) companyName = m[1].trim()
+  }
   let needsAttention = false
   let attentionReason: string | undefined
   let suggestedMissing: string | undefined
@@ -329,6 +386,8 @@ export function triageDocumentText(fileName: string, text: string, expectedCompa
     ...(invoiceNumber ? { invoiceNumber } : {}),
     ...(alreadyFiled ? { alreadyFiled } : {}),
     ...(obligations?.length ? { obligations } : {}),
+    ...(portalInfo ? { portalKind: portalInfo.portalKind, portalHint: portalInfo.portalHint } : {}),
+    ...(suggestedTaxKind ? { suggestedTaxKind } : {}),
     needsAttention,
     ...(attentionReason ? { attentionReason } : {}),
     ...(suggestedMissing ? { suggestedMissing } : {}),

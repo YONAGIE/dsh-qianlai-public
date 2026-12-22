@@ -343,11 +343,12 @@ function updateOnboardingTaxSandbox(sessionId: string, next: TaxSandboxHostState
     onboardingTaxSandboxFrames.delete(sessionId)
   }
   const nextPhase = next?.phase
+  const isFilingCheck = next?.draftId === 'filing-check'
   const enteringLive = Boolean(next && nextPhase && ['opening', 'waiting', 'reading'].includes(nextPhase)
     && (!prevPhase || !['opening', 'waiting', 'reading'].includes(prevPhase)))
   if (enteringLive && next?.sandbox?.mode !== 'window') {
     openTaxSandbox(sessionId)
-  } else if (nextPhase === 'ready' && prevPhase !== 'ready') {
+  } else if (nextPhase === 'ready' && prevPhase !== 'ready' && !isFilingCheck) {
     openOnboarding(sessionId)
     if (sandboxWidenedSessions.delete(sessionId)) {
       setRightbarWidthRatio(0.48)
@@ -1256,6 +1257,9 @@ function CompanyTaxSandboxTab({ sessionId }: { sessionId: string }) {
       message: typeof raw.message === 'string' ? raw.message : prev?.message,
       sandbox: sb ?? prev?.sandbox,
     })
+    if (detachedDraftId === 'filing-check' && raw.filingCheck && phase === 'ready' && prev?.phase !== 'ready') {
+      void workbenchClient?.refresh(sessionId)
+    }
   }, [sessionId, detachedFlowId, detachedDraftId])
 
   useEffect(() => {
@@ -1312,9 +1316,9 @@ function CompanyTaxSandboxTab({ sessionId }: { sessionId: string }) {
 
   const isCompleted = Boolean(draftView?.completed)
   useEffect(() => {
-    if (!isCompleted) return
+    if (!isCompleted || sandboxState?.draftId === 'filing-check') return
     closeTaxSandboxTab(sessionId, { focusOnboarding: true })
-  }, [isCompleted, sessionId])
+  }, [isCompleted, sandboxState?.draftId, sessionId])
 
   const canReopenSandbox = Boolean(
     draftView
@@ -1360,6 +1364,7 @@ function CompanyTaxSandboxTab({ sessionId }: { sessionId: string }) {
         onInteract: (payload: Record<string, unknown>) => { void sendDetached('interact', payload) },
         onTakeover: () => { void sendDetached('takeover') },
         onHandback: () => { void sendDetached('handback') },
+        ...(detachedDraftId === 'filing-check' ? { onRead: () => { void sendDetached('read') } } : {}),
         onChangeQuality: (quality: 'auto' | 'ultra' | 'balanced' | 'eco') => { void sendDetached('configure', { quality }) },
         onCancel: () => { void sendDetached('cancel') },
       } : {}),
@@ -1802,7 +1807,28 @@ export function apply(ctx: ClientContext) {
   const dockApi = registerWorkbenchDock(ctx, { jsx, useEffect, useState, usePreset, workbenchClient })
   WorkbenchHeaderPill = dockApi.WorkbenchHeaderPill
   useWorkbenchState = dockApi.useWorkbenchState
-  const panelApi = createWorkbenchPanelComponents({ jsx, useState, useEffect, useRef, workbenchClient })
+  const startTaxFilingCheck = async (
+    sessionId: string,
+    target: { province: string; city: string; companyName: string },
+  ) => {
+    const flowId = window.crypto.randomUUID()
+    const raw = await taxRequest('start', flowId, sessionId, 'filing-check', {
+      province: target.province,
+      city: target.city,
+      companyName: target.companyName,
+      taxId: '',
+      purpose: 'filing-check',
+    }) as Record<string, unknown>
+    updateOnboardingTaxSandbox(sessionId, {
+      flowId,
+      draftId: 'filing-check',
+      standalone: true,
+      phase: typeof raw?.phase === 'string' ? raw.phase : 'opening',
+      message: typeof raw?.message === 'string' ? raw.message : undefined,
+      sandbox: raw?.sandbox as TaxSandboxHostState['sandbox'],
+    })
+  }
+  const panelApi = createWorkbenchPanelComponents({ jsx, useState, useEffect, useRef, workbenchClient, onStartTaxFilingCheck: startTaxFilingCheck })
   ZhangjieWorkbenchPanel = panelApi.ZhangjieWorkbenchPanel
   registerBatchTriageChat(ctx, { jsx, useState, usePreset, toolResultText, panelSectionStyle, workbenchClient, pickOnboardingAttachment })
 }

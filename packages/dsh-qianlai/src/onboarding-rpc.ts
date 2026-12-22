@@ -1,6 +1,8 @@
 import type { CompanyOnboarding } from './company-onboarding.js'
 import { recognizeCompanyDocument, type DocumentRecognitionServices, type ModelSelection } from './onboarding-document.js'
 import { refuse } from './period.js'
+import type { BookStore } from './store.js'
+import { recordOfficialFilingCheck } from './tax-filing-guide.js'
 import type { TaxDraftAccess, TaxOnboardingTarget } from './tax-onboarding.js'
 import { isIntroductionSession, isWechatSession, type RpcConnection } from './wechat/control.js'
 
@@ -92,7 +94,11 @@ function modelOf(session: SessionSnapshot, services: OnboardingHostServices): Mo
   return services.agentDefaultModel?.currentSelection()
 }
 
-export function companyTaxDraftAccess(onboarding: CompanyOnboarding, sessions?: OnboardingSessions): TaxDraftAccess {
+export function companyTaxDraftAccess(
+  onboarding: CompanyOnboarding,
+  sessions?: OnboardingSessions,
+  store?: BookStore,
+): TaxDraftAccess {
   const isCurrent = (target: TaxOnboardingTarget, flowId: string) =>
     onboarding.isTaxScanCurrent(target.sessionId, target.draftId, flowId)
 
@@ -130,11 +136,26 @@ export function companyTaxDraftAccess(onboarding: CompanyOnboarding, sessions?: 
         return refuse('ONBOARDING_CHANGED', '当前建档草稿或税务地区已更新，请返回建档表单查看。')
       return { accepted: true as const }
     },
+    async checkFilingCheck(target, signal) {
+      if (!await inspectZhangjie(sessions, target.sessionId, signal)) return refuse('ONBOARDING_SESSION', '请在钱来张姐桌面或网页对话中打开税务只读核对。')
+      signal.throwIfAborted()
+      if (!store) return refuse('TAX_BOOK_REQUIRED', '请先确认正式账本后再使用电税只读核对。')
+      const company = store.readTransaction(() => store.company())
+      if (!company || company.isSample) return refuse('TAX_BOOK_REQUIRED', '示范账本不支持连接电子税务局，请先建立正式账本。')
+      return { accepted: true as const }
+    },
     async apply(target, profile, flowId, signal) {
       if (!await inspectZhangjie(sessions, target.sessionId, signal)) return refuse('ONBOARDING_SESSION', '请在钱来张姐对话中继续建档。')
       signal.throwIfAborted()
       const current = currentTarget(target)
       return current.accepted ? onboarding.applyTaxProfile(target.draftId, target.province, target.city, profile, flowId, target.sessionId) : current
+    },
+    async applyFilingCheck(target, snapshot, signal) {
+      if (!await inspectZhangjie(sessions, target.sessionId, signal)) return refuse('ONBOARDING_SESSION', '请在钱来张姐对话中核对申报状态。')
+      signal.throwIfAborted()
+      if (!store) return refuse('TAX_BOOK_REQUIRED', '本机账本暂不可用。')
+      store.transaction(() => recordOfficialFilingCheck(store, snapshot, new Date()))
+      return { accepted: true as const }
     },
   }
 }

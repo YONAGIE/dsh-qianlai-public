@@ -16,6 +16,7 @@ import { readPersonalAdvances } from './personal-advances.js'
 import { previewReport } from './report-export.js'
 import { readProfit } from './reports.js'
 import type { BookStore } from './store.js'
+import { buildTaxFilingBrief, type TaxFilingBrief } from './tax-filing-guide.js'
 import { buildWorkbenchSankey, type WorkbenchSankeyModel } from './workbench-sankey.js'
 
 export type WorkbenchSubpage = 'home' | 'progress' | 'funds' | 'reports' | 'archive' | 'profile'
@@ -171,6 +172,7 @@ export interface WorkbenchSnapshot {
         readonly statusText: string
         readonly note: string
       }[]
+      readonly filingBrief?: TaxFilingBrief
     }
     readonly archive: {
       readonly count: number
@@ -487,7 +489,9 @@ function readWorkbenchSnapshot(store: BookStore, pack: LoadedPack, now: Date, re
         dueDate: item.dueDate,
         status,
         statusText: status === 'filed' ? '已报回执（不重催）' : status === 'review-needed' ? '账变待复核' : status === 'overdue' ? '已逾期' : `距截止 ${item.daysLeft} 天`,
-        note: 'note' in item && typeof item.note === 'string' ? item.note : '',
+        note: status === 'filed'
+          ? ('note' in item && typeof item.note === 'string' ? item.note : '已归档申报回执，不再重复催报。')
+          : '暂未归档申报回执；可查看下方本机参考底稿与步骤，报完传回执自动消警。',
       })
     }
   }
@@ -893,6 +897,9 @@ function readWorkbenchSnapshot(store: BookStore, pack: LoadedPack, now: Date, re
     { label: '社保情况', value: hasSocial ? '正常参保' : '暂未参保' },
   ]
 
+  const filingBriefRes = buildTaxFilingBrief(store, pack, now)
+  const filingBrief = filingBriefRes.accepted ? filingBriefRes : undefined
+
   const onboardingBrief = buildOnboardingBrief(store, pack, now)
   const sankey = buildWorkbenchSankey(store, pack, activePeriod)
 
@@ -974,6 +981,7 @@ function readWorkbenchSnapshot(store: BookStore, pack: LoadedPack, now: Date, re
           latest: idx === 0,
         })),
         taxItems,
+        ...(filingBrief ? { filingBrief } : {}),
       },
       archive: {
         count: archiveFiles.length,
