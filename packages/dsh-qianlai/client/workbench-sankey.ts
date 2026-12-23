@@ -361,6 +361,7 @@ export function createWorkbenchSankeyComponent({
     onRunTrial,
     trialLaunch,
     onConsumeTrialLaunch,
+    onSampleStarted,
   }: {
     model: WorkbenchSankeyModel
     onAskNode: (prompt: string, label: string) => void
@@ -368,6 +369,7 @@ export function createWorkbenchSankeyComponent({
     onRunTrial?: SankeyTrialRpcFn
     trialLaunch?: { readonly mode: 'sample' | 'input'; readonly seq: number } | null
     onConsumeTrialLaunch?: () => void
+    onSampleStarted?: () => void
   }) {
     const [hover, setHover] = useState<HoverState | null>(null)
     const [trialDraft, setTrialDraft] = useState<SankeyTrialDraft | null>(null)
@@ -412,11 +414,12 @@ export function createWorkbenchSankeyComponent({
         setInputOpen(false)
         setGentleNotice('')
         setSelectedNodeId(null)
+        onSampleStarted?.()
       } else {
         setInputOpen(true)
       }
       onConsumeTrialLaunch?.()
-    }, [trialLaunch, onConsumeTrialLaunch])
+    }, [trialLaunch, onConsumeTrialLaunch, onSampleStarted])
 
     const isTrial = Boolean(trialDraft)
     const displayModel = trialDraft ? buildTrialSankeyModel(trialDraft, levers) : model
@@ -587,6 +590,7 @@ export function createWorkbenchSankeyComponent({
       setGentleNotice('')
       setSelectedNodeId(null)
       setEditItemId(null)
+      onSampleStarted?.()
     }
 
     const startCloneFormalTrial = () => {
@@ -922,7 +926,7 @@ export function createWorkbenchSankeyComponent({
                   className: 'ql-sankey-hint',
                   style: { fontSize: 11, color: V11.muted },
                   children: isEmpty
-                    ? '先玩一玩体验，记账落账后自动切换真账图'
+                    ? '先体验资金流向图，记账落账后自动切换真账图'
                     : isTrial
                       ? '悬停亮路径 · 点击节点下钻或改数'
                       : '悬停亮路径 · 点击节点下钻明细与测算',
@@ -959,7 +963,7 @@ export function createWorkbenchSankeyComponent({
             jsx('div', {
               style: { display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', color: '#275E18' },
               children: [
-                jsx('strong', { style: { fontWeight: 750 }, children: '● 独立试玩沙盘' }),
+                jsx('strong', { style: { fontWeight: 750 }, children: '● 独立演示沙盘' }),
                 jsx('span', { style: { color: '#456B3B' }, children: `${trialDraft.sourceLabel}（不写入正式账本、不影响张姐记忆）` }),
                 trialDraft.rawPreviewLines?.length ? jsx('button', {
                   type: 'button',
@@ -988,7 +992,7 @@ export function createWorkbenchSankeyComponent({
                   'data-qianlai-sankey-exit-trial': true,
                   onClick: exitTrial,
                   style: { ...V11_GHOST_BUTTON, padding: '3px 9px', fontSize: 11.5, background: V11.white },
-                  children: model.mode === 'empty' ? '退出试玩' : '返回正式账本',
+                  children: model.mode === 'empty' ? '退出体验' : '返回正式账本',
                 }),
               ],
             }),
@@ -1256,7 +1260,7 @@ export function createWorkbenchSankeyComponent({
                     },
                     children: [
                       jsx('span', { 'aria-hidden': true, style: { width: 6, height: 6, borderRadius: '50%', background: '#36A820' } }),
-                      '建档完成 · 先玩一玩桑基图',
+                      '建档完成 · 先体验公司资金流向图',
                     ],
                   }),
                   jsx('strong', {
@@ -1265,7 +1269,7 @@ export function createWorkbenchSankeyComponent({
                   }),
                   jsx('p', {
                     style: { margin: '0 0 6px', fontSize: 12.5, color: V11.body, lineHeight: 1.65 },
-                    children: '先用 3 秒看看公司钱怎么流、多招人或降本后净利剩多少——试玩全程在独立沙盘运行，绝不写入正式账本。',
+                    children: '先用 3 秒看看公司钱怎么流、多招人或降本后净利剩多少——体验全程在独立沙盘运行，绝不写入正式账本。',
                   }),
                   jsx('div', {
                     style: { display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10, flexWrap: 'wrap', marginTop: 2 },

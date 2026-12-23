@@ -811,7 +811,7 @@ export function buildWorkbenchSankey(
     // 完整 5 列真实利润表流向：收入来源 → 总营收 → 毛利与成本 → 利润与费用 → 最终去向（零交叉）
     colTitles = ['收入来源', '总营收', '毛利与成本', '利润与费用', '最终去向']
     const directLeafs = capSlices(directCostsAll, 2, 'cost_other', '其他直接成本', 'line.cost')
-    const taxLeafs = capSlices(taxExpensesAll, 2, 'tax_other', '其他税费', 'line.tax_surcharge')
+    const taxLeafs = capSlices(taxExpensesAll, 2, 'tax_other', '其他税费（不含增值税）', 'line.tax_surcharge')
     const periodLeafs = capSlices(periodExpensesAll, 4, 'opex_other', '其他期间费用', 'line.admin')
 
     nodes.push(
@@ -898,7 +898,7 @@ export function buildWorkbenchSankey(
         formattedAmount: formatCny(s.cents),
         pctText: formatPct(s.cents, base),
         tone: 'amber',
-        insight: `本期税费支出占总营收 ${formatPct(s.cents, base)}。`,
+        insight: `本期税费（不含增值税，含税金及附加与企业所得税）占总营收 ${formatPct(s.cents, base)}。`,
         askPrompt: `帮我核对 ${activePeriod}「${s.label}（${formatCny(s.cents)}）」的计提依据和申报时间`,
       })
       links.push({ source: 'op_profit', target: s.id, valueCents: toSafeNumber(s.cents), formattedAmount: formatCny(s.cents), pctText: formatPct(s.cents, base), tone: 'amber' })
@@ -1018,7 +1018,7 @@ export function buildWorkbenchSankey(
   } else if (useFourColsOp) {
     // 4 列模式 B：轻资产服务企业（无直接业务成本，但有多项期间费用/税费）
     colTitles = ['收入来源', '总营收', '利润与费用', '最终去向']
-    const taxLeafs = capSlices(taxExpensesAll, 2, 'tax_other', '其他税费', 'line.tax_surcharge')
+    const taxLeafs = capSlices(taxExpensesAll, 2, 'tax_other', '其他税费（不含增值税）', 'line.tax_surcharge')
     const periodLeafs = capSlices(periodExpensesAll, 5, 'opex_other', '其他期间费用', 'line.admin')
 
     nodes.push(
@@ -1076,7 +1076,7 @@ export function buildWorkbenchSankey(
         formattedAmount: formatCny(s.cents),
         pctText: formatPct(s.cents, base),
         tone: 'amber',
-        insight: `本期税费支出占总营收 ${formatPct(s.cents, base)}。`,
+        insight: `本期税费（不含增值税，含税金及附加与企业所得税）占总营收 ${formatPct(s.cents, base)}。`,
         askPrompt: `帮我核对 ${activePeriod}「${s.label}（${formatCny(s.cents)}）」的计提依据`,
       })
       links.push({ source: 'op_profit', target: s.id, valueCents: toSafeNumber(s.cents), formattedAmount: formatCny(s.cents), pctText: formatPct(s.cents, base), tone: 'amber' })
@@ -1132,12 +1132,16 @@ export function buildWorkbenchSankey(
     }
   }
 
+  const invoiceOnlyHint = totalExpense === 0n && totalRevenue > 0n
+    ? `${periodLabel}目前仅有已入账收入 ${formatCny(totalRevenue)}、尚未录成本与费用（暂不代表最终净利），补传银行流水、费用发票或工资表后将自动核平。`
+    : undefined
+
   return {
     mode: 'profit',
-    badge: `${periodLabel} · 本机账本实时驱动`,
-    badgeTone: 'green',
+    badge: totalExpense === 0n ? `${periodLabel} · 仅收入（待补成本费用）` : `${periodLabel} · 本机账本实时驱动`,
+    badgeTone: totalExpense === 0n ? 'amber' : 'green',
     title: '钱从哪来，又流去了哪？',
-    commentary: buildExecutiveCommentary({
+    commentary: invoiceOnlyHint ?? buildExecutiveCommentary({
       periodLabel,
       totalRevenueCents: toSafeNumber(totalRevenue),
       directCostCents: toSafeNumber(directTotal),
@@ -1148,11 +1152,13 @@ export function buildWorkbenchSankey(
     }),
     kpis: [
       { label: '本月总营收', value: formatCny(totalRevenue), sub: `${revenueSlices.length} 项收入`, tone: '' },
-      { label: '成本与费用', value: formatCny(totalExpense), sub: `占比 ${formatPct(totalExpense, base)}`, tone: '' },
+      { label: '成本与费用', value: formatCny(totalExpense), sub: totalExpense === 0n ? '待补录成本/费用' : `占比 ${formatPct(totalExpense, base)}`, tone: '' },
       {
-        label: '本月净利润',
+        label: totalExpense === 0n ? '暂估结余（待核费用）' : '本月净利润',
         value: formatCny(netProfit),
-        sub: directTotal > 0n ? `净利率 ${formatPct(netProfit, base)} · 毛利率 ${formatPct(grossProfit, base)}` : `净利率 ${formatPct(netProfit, base)}`,
+        sub: totalExpense === 0n
+          ? '尚未扣除成本、工资与税费'
+          : directTotal > 0n ? `净利率 ${formatPct(netProfit, base)} · 毛利率 ${formatPct(grossProfit, base)}` : `净利率 ${formatPct(netProfit, base)}`,
         tone: 'profit',
       },
     ],

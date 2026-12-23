@@ -6,6 +6,11 @@
 import type { OnboardingView } from '../src/company-onboarding.js'
 import type { MaterialTriage } from '../src/material-triage.js'
 import type { OnboardingBrief } from '../src/onboarding-brief.js'
+import type {
+  DailyPracticeTaskId,
+  OnboardingPracticeState,
+  PracticeTaskId,
+} from '../src/onboarding-practice.js'
 import type { FormField } from '../src/onboarding-fields.js'
 import type { ReportKind } from '../src/report-export.js'
 import type {
@@ -19,7 +24,18 @@ import type {
   TaxFilingKind,
 } from '../src/tax-filing-guide.js'
 import type {
+  BriefingBreakdownItem,
+  BriefingCashCard,
+  BriefingChecklistItem,
+  BriefingRadarDimension,
+  BriefingRiskDefenseItem,
+  BriefingTaxSavingItem,
+  RhythmCell,
+  RhythmRow,
+  RhythmTier,
+  WorkBriefingAnnualRhythm,
   WorkBriefingAttentionItem,
+  WorkBriefingDiagnostics,
   WorkBriefingExpenseItem,
   WorkBriefingResult,
   WorkBriefingScope,
@@ -52,7 +68,10 @@ export type {
   OfficialFilingCheckItem,
   OfficialFilingCheckSnapshot,
   OnboardingBrief,
+  OnboardingPracticeState,
   OnboardingView,
+  PracticeTaskId,
+  DailyPracticeTaskId,
   ReportKind,
   SankeyDrillItem,
   SankeyLinkData,
@@ -70,7 +89,18 @@ export type {
   TaxFilingExemptItem,
   TaxFilingFiledItem,
   TaxFilingKind,
+  BriefingBreakdownItem,
+  BriefingCashCard,
+  BriefingChecklistItem,
+  BriefingRadarDimension,
+  BriefingRiskDefenseItem,
+  BriefingTaxSavingItem,
+  RhythmCell,
+  RhythmRow,
+  RhythmTier,
+  WorkBriefingAnnualRhythm,
   WorkBriefingAttentionItem,
+  WorkBriefingDiagnostics,
   WorkBriefingExpenseItem,
   WorkBriefingResult,
   WorkBriefingScope,
@@ -111,6 +141,12 @@ export interface WorkbenchRpcDismissBriefRequest {
   readonly action: 'dismiss-brief'
 }
 
+export interface WorkbenchRpcPracticeCompleteRequest {
+  readonly sessionId: string
+  readonly action: 'practice-complete'
+  readonly taskId: PracticeTaskId
+}
+
 export interface WorkbenchRpcBriefingRequest {
   readonly sessionId: string
   readonly action: 'briefing'
@@ -142,6 +178,7 @@ export interface RpcMethodMap {
       | WorkbenchRpcSnapshotRequest
       | WorkbenchRpcDownloadRequest
       | WorkbenchRpcDismissBriefRequest
+      | WorkbenchRpcPracticeCompleteRequest
       | WorkbenchRpcBriefingRequest
       | WorkbenchRpcSankeyTrialRequest
     response:
@@ -150,6 +187,7 @@ export interface RpcMethodMap {
       | WorkBriefingResult
       | ({ readonly accepted: true } & SankeyTrialParseResult)
       | { readonly accepted: true; readonly dismissedAt: string }
+      | { readonly accepted: true; readonly taskId: PracticeTaskId; readonly practice: OnboardingPracticeState }
       | RpcRefusal
   }
   'qianlai/company-onboarding': {

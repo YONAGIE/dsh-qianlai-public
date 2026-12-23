@@ -199,7 +199,7 @@ export function buildExecutiveCommentary(params: {
   return `${prefix}${periodLabel}${grossPct}净利率 ${netPct}，${health}${topHint}。${uncertainTail}`
 }
 
-/** 建档后「桑基图玩一玩」内置示例（接地气小微科技服务公司月度手记，严格仅在沙盘内存运行）。 */
+/** 建档后「公司资金流向图」内置示例（接地气小微科技服务公司月度手记，严格仅在沙盘内存运行）。 */
 export const SAMPLE_SANKEY_TRIAL: SankeyTrialDraft = {
   title: '示例企业 · 11 月经营资金流向',
   sourceLabel: '示例：微信手记 + 零散账单（3 秒自动成图）',
@@ -232,7 +232,7 @@ export const SAMPLE_SANKEY_TRIAL: SankeyTrialDraft = {
       uncertain: true,
       uncertainReason: '示例手写草稿写着「大概 6,000？」——点击这里可直接改数体验实时重算',
     },
-    { id: 'sm_tx_1', label: '税费及所得税', amountCents: 320_000, category: 'tax' },
+    { id: 'sm_tx_1', label: '税费（不含增值税）', amountCents: 320_000, category: 'tax' },
   ],
 }
 
@@ -329,7 +329,7 @@ export function buildTrialSankeyModel(
     levers.extraHeadcount > 0 ? `+${levers.extraHeadcount}人` : '',
     levers.opexCutPct > 0 ? `费用-${levers.opexCutPct}%` : '',
   ].filter(Boolean).join(' · ')
-  const badgePrefix = draft.documentClass === 'sample' ? '试玩示例' : '试算沙盘'
+  const badgePrefix = draft.documentClass === 'sample' ? '演示示例' : '试算沙盘'
   const badgeSuffix = leverTag ? ` · 推演(${leverTag})` : ' · 不写入正式账本'
 
   if (totalRevenue === 0 && totalExpense === 0) {
@@ -356,7 +356,7 @@ export function buildTrialSankeyModel(
   const revGroups = capTrialGroup(revs, 5, 'tr_rev_other', '其他收入', 'revenue')
   const directGroups = capTrialGroup(directs, 3, 'tr_dc_other', '其他成本', 'direct_cost')
   const opexGroups = capTrialGroup(opexs, 5, 'tr_op_other', '其他费用', 'opex')
-  const taxGroups = capTrialGroup(taxes, 2, 'tr_tx_other', '其他税费', 'tax')
+  const taxGroups = capTrialGroup(taxes, 2, 'tr_tx_other', '其他税费（不含增值税）', 'tax')
 
   const commentary = buildExecutiveCommentary({
     periodLabel: '本次试算',
@@ -899,7 +899,7 @@ export function buildTrialSankeyModel(
     }
     const netSource = operatingProfit > 0 ? 'operating_profit' : 'gross_profit'
     pushNetNode(netSource)
-    if (hasTax) pushGroupList(netSource, taxGroups, ['amber', 'costSoft'], '税费支出')
+    if (hasTax) pushGroupList(netSource, taxGroups, ['amber', 'costSoft'], '税费（不含增值税）')
     if (hasOpex) pushGroupList('period_expense', opexGroups, OPEX_TONES, '期间费用')
     pushGroupList('direct_cost', directGroups, DIRECT_TONES, '直接成本')
   } else if (useFourCols) {
@@ -969,7 +969,7 @@ export function buildTrialSankeyModel(
       links.push({ source: 'rev_total', target: 'period_expense', valueCents: opexTotal, formattedAmount: formatTrialCny(opexTotal), pctText: formatTrialPct(opexTotal, totalRevenue), tone: 'costWarm' })
       const netSource = operatingProfit > 0 ? 'operating_profit' : 'rev_total'
       pushNetNode(netSource)
-      if (hasTax) pushGroupList(netSource, taxGroups, ['amber', 'costSoft'], '税费支出')
+      if (hasTax) pushGroupList(netSource, taxGroups, ['amber', 'costSoft'], '税费（不含增值税）')
       pushGroupList('period_expense', opexGroups, OPEX_TONES, '期间费用')
     }
   } else {
@@ -1061,7 +1061,7 @@ function cleanTrialLabel(raw: string, category: SankeyTrialCategory): string {
   if (cleaned.length >= 2) return cleaned.slice(0, 12)
   if (category === 'revenue') return '经营收入'
   if (category === 'direct_cost') return '直接成本'
-  if (category === 'tax') return '税费支出'
+  if (category === 'tax') return '税费（不含增值税）'
   return '日常费用'
 }
 

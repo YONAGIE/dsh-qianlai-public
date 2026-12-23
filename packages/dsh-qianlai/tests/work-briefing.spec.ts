@@ -405,24 +405,61 @@ describe('t11 确定性老板工作汇报（月报 / 周报 / 工具与 RPC / �
     expect(body.result.value.cashAndProfit.revenue).toBe('150000.00')
   })
 
-  it('WorkBriefingModal 渲染 4 大板块、支持周报切换与一键复制转发', async () => {
+  it('1221 V2 双 Tab 老板工作汇报：极简顶栏（砍掉打印/复制）、30万/500万红线、五维参考分与非官方声明、全年法定节奏与空态演示样例', () => {
     const store = onboarded('2026-11')
     populateNovBook(store)
     const briefing = readWorkBriefing(store, pack, { scope: 'month', periodKey: '2026-11' }, NOW_DEC)
     expect(briefing.accepted).toBe(true)
     if (!briefing.accepted) return
 
+    // 后端双 Tab 诊断与全年法定节奏确定性字段
+    expect(briefing.diagnostics).toBeDefined()
+    expect(briefing.annualRhythm).toBeDefined()
+    const diag = briefing.diagnostics!
+    expect(diag.dataCompleteness).toBe('full')
+    expect(diag.overview.mode).toBe('profit')
+    expect(diag.overview.taxExclVatYuan).toBe('3,000.00')
+    expect(diag.taxThresholds.quarterVat.quarterKey).toBe('2026-Q4')
+    expect(diag.taxThresholds.quarterVat.usedYuan).toBe('150,000.00')
+    expect(diag.taxThresholds.quarterVat.usedPct).toBe(50)
+    expect(diag.taxThresholds.quarterVat.ruleNote).toContain('≤ 30 万（含本数）')
+    expect(diag.taxThresholds.quarterVat.ruleNote).toContain('高风险预警')
+    expect(diag.taxThresholds.rolling12m500w.usedYuan).toBe('150,000.00')
+    expect(diag.taxSavings.hasAnyItem).toBe(true)
+    expect(diag.healthRadar.evaluatedCount).toBe(5)
+    expect(diag.healthRadar.overallScore).not.toBeNull()
+    expect(diag.healthRadar.disclaimer).toContain('非税务机关官方纳税信用评级')
+    expect(diag.riskDefenses.items).toHaveLength(3)
+    expect(diag.riskDefenses.items[2]!.detail).toContain('按次纳税个人')
+
+    // 全年法定节奏动态年份与三梯队
+    expect(briefing.annualRhythm!.year).toBe(2026)
+    expect(briefing.annualRhythm!.tiers.map(t => t.key)).toEqual(['redline', 'coop', 'auto'])
+
+    // Stateful 渲染弹窗：验证极简顶栏、砍掉打印与复制、Tab 切换与只看需我出面
     const jsx = (type: unknown, props: Record<string, unknown>, key?: unknown) => ({ type, props, key })
-    const useState = <S,>(initial: S | (() => S)): [S, (next: S | ((prev: S) => S)) => void] => [
-      typeof initial === 'function' ? (initial as () => S)() : initial,
-      vi.fn(),
-    ]
+    const makeStatefulModal = () => {
+      const slots: unknown[] = []
+      let cursor = 0
+      const useState = <S,>(initial: S | (() => S)): [S, (next: S | ((prev: S) => S)) => void] => {
+        const idx = cursor++
+        if (!(idx in slots)) slots[idx] = typeof initial === 'function' ? (initial as () => S)() : initial
+        const setState = (next: S | ((prev: S) => S)) => {
+          slots[idx] = typeof next === 'function' ? (next as (prev: S) => S)(slots[idx] as S) : next
+        }
+        return [slots[idx] as S, setState]
+      }
+      const Modal = createWorkBriefingModal({ jsx, useState })
+      return (props: Parameters<typeof Modal>[0]) => {
+        cursor = 0
+        return renderTree(Modal(props))
+      }
+    }
 
     const onChangeScope = vi.fn()
     const onClose = vi.fn()
-    const onActionPrompt = vi.fn()
-    const WorkBriefingModal = createWorkBriefingModal({ jsx, useState })
-    const modalTree = renderTree(WorkBriefingModal({
+    const renderModal = makeStatefulModal()
+    const tree1 = renderModal({
       open: true,
       scope: 'month',
       loading: false,
@@ -430,34 +467,79 @@ describe('t11 确定性老板工作汇报（月报 / 周报 / 工具与 RPC / �
       briefing,
       onChangeScope,
       onClose,
-      onActionPrompt,
-    }))
-    const modalText = collectText(modalTree)
-    expect(modalText).toContain('一、干了啥')
-    expect(modalText).toContain('二、钱在哪与赚多少')
-    expect(modalText).toContain('三、花在哪')
-    expect(modalText).toContain('四、还差啥')
-    expect(modalText).toContain('不构成税务筹划或经营决策建议')
+    })
+    const text1 = collectText(tree1)
+    expect(text1).toContain('本期财税诊断报告')
+    expect(text1).toContain('全年法定节奏')
+    expect(text1).toContain('税费（不含增值税）')
+    expect(text1).toContain('五维财税健康参考分')
+    expect(text1).toContain('非税务机关官方纳税信用评级')
+    expect(text1).toContain('法定减免参考测算')
+    // 明确已按要求砍掉打印 PDF 与一键复制微信转发按钮
+    expect(text1).not.toContain('打印 / 存 PDF')
+    expect(text1).not.toContain('一键复制转发')
 
-    const modalBtns = collectButtons(modalTree)
-    const weekTab = modalBtns.find(b => b.props['data-qianlai-briefing-scope'] === 'week')
+    const btns1 = collectButtons(tree1)
+    expect(btns1.find(b => b.props['data-qianlai-briefing-copy'])).toBeUndefined()
+    const weekTab = btns1.find(b => b.props['data-qianlai-briefing-scope'] === 'week')
     expect(weekTab).toBeDefined()
     ;(weekTab!.props.onClick as () => void)()
     expect(onChangeScope).toHaveBeenCalledWith('week')
 
-    const writeText = vi.fn(async () => {})
-    const origWin = globalThis.window
-    Object.defineProperty(globalThis, 'window', {
-      configurable: true,
-      value: { navigator: { clipboard: { writeText } } },
+    // 切换 30 万免税线月度柱状图
+    const qToggle = btns1.find(b => b.props['data-qianlai-quarter-view-toggle'])!
+    ;(qToggle.props.onClick as () => void)()
+    const treeBars = renderModal({ open: true, scope: 'month', loading: false, error: '', briefing, onChangeScope, onClose })
+    expect(collectText(treeBars)).toContain('11月')
+
+    // 切换到 Tab 2 全年法定节奏并勾选「只看需我出面」
+    const rhythmTabBtn = collectButtons(treeBars).find(b => b.props['data-qianlai-briefing-tab'] === 'rhythm')!
+    ;(rhythmTabBtn.props.onClick as () => void)()
+    const treeRhythm = renderModal({ open: true, scope: 'month', loading: false, error: '', briefing, onChangeScope, onClose })
+    const rhythmTxt = collectText(treeRhythm)
+    expect(rhythmTxt).toContain('法定报税红线')
+    expect(rhythmTxt).toContain('张姐全托管')
+    expect(rhythmTxt).toContain('2026 年 · 动态办税日历')
+
+    const needMeBtn = collectButtons(treeRhythm).find(b => b.props['data-qianlai-rhythm-need-me'])!
+    ;(needMeBtn.props.onClick as () => void)()
+    const treeNeedMe = renderModal({ open: true, scope: 'month', loading: false, error: '', briefing, onChangeScope, onClose })
+    expect(collectText(treeNeedMe)).not.toContain('03 张姐全托管')
+
+    // 空账诚实降级：缺流水绝不造假分、不显示公私安全 ¥0 安全，且提供前端脱敏演示样例与常驻退出条
+    const emptyStore = onboarded('2026-11')
+    const emptyBriefing = readWorkBriefing(emptyStore, pack, { scope: 'month', periodKey: '2026-11' }, NOW_DEC)
+    expect(emptyBriefing.accepted).toBe(true)
+    if (!emptyBriefing.accepted) return
+    expect(emptyBriefing.diagnostics!.dataCompleteness).toBe('empty')
+    expect(emptyBriefing.diagnostics!.healthRadar.overallScore).toBeNull()
+    expect(emptyBriefing.diagnostics!.healthRadar.headline).toContain('已核')
+    expect(emptyBriefing.diagnostics!.overview.cashCards.some(c => c.id === 'shareholder_loan')).toBe(false)
+
+    const renderEmptyModal = makeStatefulModal()
+    const emptyTree = renderEmptyModal({
+      open: true,
+      scope: 'month',
+      loading: false,
+      error: '',
+      briefing: emptyBriefing,
+      onChangeScope,
+      onClose,
     })
-    try {
-      const copyBtn = modalBtns.find(b => b.props['data-qianlai-briefing-copy'])
-      expect(copyBtn).toBeDefined()
-      await (copyBtn!.props.onClick as () => Promise<void>)()
-      expect(writeText).toHaveBeenCalledWith(briefing.copyText)
-    } finally {
-      Object.defineProperty(globalThis, 'window', { configurable: true, value: origWin })
-    }
+    expect(collectText(emptyTree)).toContain('暂时信息不足，暂未读取到可用的财税数据')
+    const enterDemoBtn = collectButtons(emptyTree).find(b => b.props['data-qianlai-briefing-enter-demo'] === 'empty')!
+    ;(enterDemoBtn.props.onClick as () => void)()
+    const demoTree = renderEmptyModal({
+      open: true,
+      scope: 'month',
+      loading: false,
+      error: '',
+      briefing: emptyBriefing,
+      onChangeScope,
+      onClose,
+    })
+    expect(collectText(demoTree)).toContain('当前为纯前端静态脱敏演示样例')
+    expect(collectText(demoTree)).toContain('退出演示 · 返回真实状态')
+    expect(emptyStore.vouchers({ periodKey: '2026-11' })).toHaveLength(0)
   })
 })

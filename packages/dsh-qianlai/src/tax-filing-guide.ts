@@ -131,7 +131,11 @@ export interface TaxFilingBrief {
 
 const REVENUE_LINE = 'line.revenue'
 const VAT_QUARTER_EXEMPT_THRESHOLD_CENTS = 300_000_00n
+const VAT_QUARTER_APPROACH_THRESHOLD_CENTS = 240_000_00n
 const VAT_MONTH_EXEMPT_THRESHOLD_CENTS = 100_000_00n
+const VAT_MONTH_APPROACH_THRESHOLD_CENTS = 80_000_00n
+export const NON_INVOICE_PERSONAL_LIMIT_NOTE =
+  '1,000 元以下无需发票仅适用于依法无需办理税务登记的按次纳税个人（单次/日 < ¥1,000），对方为企业时无论金额大小均须取得合规发票。'
 const COMPLIANCE_NOTICE =
   '以上数字均据本机账本确定性汇总，仅作报税核对参考底稿；最终应纳税额、免征适用与申报状态以电子税务局 / 自然人电子税务局官方计算为准。钱来张姐绝不静默代报或自动扣款。'
 
@@ -297,10 +301,16 @@ function buildMonthlyVatDraft(store: BookStore, pack: LoadedPack, month: string)
   if (unrecordedCount > 0) warnings.push(`有 ${unrecordedCount} 张销项发票尚未生成凭证。`)
   if (diffCents !== null && diffCents !== 0n) warnings.push('账上收入与销项开票金额存在差额，填表前请核对是否有未开票收入或漏记发票。')
   const baseForThreshold = invoicedNetCents !== null && invoicedNetCents > revenueCents ? invoicedNetCents : revenueCents
-  if (baseForThreshold > 0n && baseForThreshold <= VAT_MONTH_EXEMPT_THRESHOLD_CENTS) {
-    warnings.push('本机账上月度销售额在 10 万元以内；若为小规模纳税人且开具普票，是否免征增值税请以电子税务局实际计算为准（专票部分不免）。')
+  if (baseForThreshold > 0n && baseForThreshold < VAT_MONTH_EXEMPT_THRESHOLD_CENTS) {
+    if (baseForThreshold >= VAT_MONTH_APPROACH_THRESHOLD_CENTS) {
+      warnings.push('高风险预警：本机账上月度销售额（含普票、专票及未开票收入口径）已接近 10 万元免征临界线；法定月度 ≤ 10 万元（含本数）普票免征增值税，专票部分不免，请控制后续开票节奏并以电子税务局实际计算为准。')
+    } else {
+      warnings.push('本机账上月度销售额（含普票、专票及未开票收入口径）在 10 万元以内；法定月度 ≤ 10 万元（含本数）普票免征增值税，专票部分不免，接近或达到 10 万元将触发高风险预警（最终以电子税务局实际计算为准）。')
+    }
+  } else if (baseForThreshold === VAT_MONTH_EXEMPT_THRESHOLD_CENTS) {
+    warnings.push('高风险预警：本机账上月度销售额已正好达到 10 万元临界点；法定 ≤ 10 万元（含本数）普票免征，但只要再增加任何普票、专票或未开票收入即超线全额计税，请务必核对当月全部收入并在电子税务局最终确认。')
   } else if (baseForThreshold > VAT_MONTH_EXEMPT_THRESHOLD_CENTS) {
-    warnings.push('本机账上月度销售额超过 10 万元参考口径，请核对适用征收率及附加税费（最终以电子税务局计算为准）。')
+    warnings.push('本机账上月度销售额（含普票、专票及未开票收入口径）已超过 10 万元免征线，将按规定全额计税，请核对适用征收率及附加税费（最终以电子税务局计算为准）。')
   }
 
   const hasActivity = invoiceCount > 0 || revenueCents !== 0n
@@ -365,10 +375,16 @@ function buildQuarterlyVatDraft(store: BookStore, pack: LoadedPack, quarterKey: 
   const revCents = parseAmountToCents(prep.revenueOnBooks) ?? 0n
   const invCents = prep.invoicedAmountExclTax ? (parseAmountToCents(prep.invoicedAmountExclTax) ?? 0n) : 0n
   const maxSales = invCents > revCents ? invCents : revCents
-  if (maxSales > 0n && maxSales <= VAT_QUARTER_EXEMPT_THRESHOLD_CENTS) {
-    warnings.push('本机账上季度销售额在 30 万元以内；若为小规模纳税人且开具普票，是否免征增值税请以电子税务局计算为准（专票部分不免）。')
+  if (maxSales > 0n && maxSales < VAT_QUARTER_EXEMPT_THRESHOLD_CENTS) {
+    if (maxSales >= VAT_QUARTER_APPROACH_THRESHOLD_CENTS) {
+      warnings.push('高风险预警：本机账上季度销售额（含普票、专票及未开票收入口径）已接近 30 万元免征临界线；法定季度 ≤ 30 万元（含本数）普票免征增值税，专票部分不免，请控制后续开票节奏并以电子税务局计算为准。')
+    } else {
+      warnings.push('本机账上季度销售额（含普票、专票及未开票收入口径）在 30 万元以内；法定季度 ≤ 30 万元（含本数）普票免征增值税，专票部分不免，接近或达到 30 万元将触发高风险预警（最终以电子税务局计算为准）。')
+    }
+  } else if (maxSales === VAT_QUARTER_EXEMPT_THRESHOLD_CENTS) {
+    warnings.push('高风险预警：本机账上季度销售额已正好达到 30 万元临界点；法定 ≤ 30 万元（含本数）普票免征，但只要再增加任何普票、专票或未开票收入即超线全额计税，请务必核对当季全部收入并在电子税务局最终确认。')
   } else if (maxSales > VAT_QUARTER_EXEMPT_THRESHOLD_CENTS) {
-    warnings.push('本机账上季度销售额超过 30 万元参考口径，请核对适用征收率及附加税费（最终以电子税务局计算为准）。')
+    warnings.push('本机账上季度销售额（含普票、专票及未开票收入口径）已超过 30 万元免征线，将按规定全额计税，请核对适用征收率及附加税费（最终以电子税务局计算为准）。')
   }
 
   const hasActivity = prep.outputInvoices.length > 0 || revCents !== 0n

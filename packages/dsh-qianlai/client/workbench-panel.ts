@@ -10,7 +10,14 @@ import {
   type QlIconName,
   type V11BadgeTone,
 } from './brand-v11.js'
-import type { TaxFilingActionItem, TaxFilingBrief, WorkBriefingResult, WorkBriefingScope } from './rpc-contracts.js'
+import type {
+  PracticeTaskId,
+  TaxFilingActionItem,
+  TaxFilingBrief,
+  WorkBriefingResult,
+  WorkBriefingScope,
+} from './rpc-contracts.js'
+import { createOnboardingPracticeModal } from './onboarding-practice-modal.js'
 import { createTaxFilingModal } from './tax-filing-modal.js'
 import { createWorkBriefingModal } from './work-briefing-modal.js'
 import { createWorkbenchSankeyComponent } from './workbench-sankey.js'
@@ -61,6 +68,7 @@ export function createWorkbenchPanelComponents({
   const surface = 'var(--dsw-alias-fill-primary, #FFFFFF)'
   const WorkbenchSankeyCard = createWorkbenchSankeyComponent({ jsx, useState, useEffect, useRef })
   const WorkBriefingModal = createWorkBriefingModal({ jsx, useState, useEffect })
+  const OnboardingPracticeModal = createOnboardingPracticeModal({ jsx, useState, useEffect })
   const TaxFilingModal = createTaxFilingModal({ jsx, useEffect })
 
   const pillButton = (active = false) => ({
@@ -129,10 +137,11 @@ export function createWorkbenchPanelComponents({
     })
   }
 
-  function HomeView({ sessionId, snapshot, loading, trialLaunch, onOpenBriefing }) {
+  function HomeView({ sessionId, snapshot, loading, trialLaunch, onOpenBriefing, onOpenPractice, onCompletePractice }) {
     const hero = snapshot.hero
     const periods = snapshot.periods || []
     const menu = snapshot.menu || []
+    const practice = snapshot.practice
     const heroAttention = snapshot.pill?.tone === 'attention'
     const progressData = snapshot.subpages?.progress
     const attentionCount = (progressData?.exceptions?.length || 0)
@@ -207,22 +216,34 @@ export function createWorkbenchPanelComponents({
               ],
             }),
             jsx('div', {
-              style: { display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0 },
+              style: { display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0, flexWrap: 'wrap' },
               children: [
                 typeof onOpenBriefing === 'function' ? jsx('button', {
                   type: 'button',
                   className: 'ql-btn-soft',
                   'data-qianlai-open-briefing': 'home',
                   onClick: () => onOpenBriefing('month'),
-                  style: { ...V11_SOFT_GREEN_BUTTON, padding: '4px 10px', fontSize: 11.5, display: 'inline-flex', alignItems: 'center', gap: 4 },
+                  style: { ...V11_SOFT_GREEN_BUTTON, borderRadius: 999, padding: '4px 11px', fontSize: 11.5, display: 'inline-flex', alignItems: 'center', gap: 4 },
                   children: [qlIcon(jsx, 'brief', 13), '老板简报'],
+                }) : null,
+                typeof onOpenPractice === 'function' ? jsx('button', {
+                  type: 'button',
+                  className: 'ql-btn-ghost',
+                  'data-qianlai-open-practice': 'header',
+                  onClick: onOpenPractice,
+                  style: practice?.allDone
+                    ? { ...V11_GHOST_BUTTON, borderRadius: 999, padding: '4px 10px', fontSize: 11.5 }
+                    : { ...V11_GHOST_BUTTON, borderRadius: 999, padding: '4px 10px', fontSize: 11.5, borderColor: V11.greenBorder, background: '#F6FAF3', color: '#2D5E1E', fontWeight: 650 },
+                  children: practice
+                    ? (practice.allDone ? '✓ 演练 6/6' : `新手演练 ${practice.completedCount}/${practice.totalCount}`)
+                    : '新手演练',
                 }) : null,
                 jsx('button', {
                   type: 'button',
                   className: 'ql-btn-ghost',
                   'data-qianlai-nav': 'profile',
                   onClick: () => workbenchClient.setSubpage(sessionId, 'profile'),
-                  style: { ...V11_GHOST_BUTTON, padding: '4px 10px', fontSize: 11.5 },
+                  style: { ...V11_GHOST_BUTTON, borderRadius: 999, padding: '4px 10px', fontSize: 11.5 },
                   children: '企业档案 ›',
                 }),
               ],
@@ -242,6 +263,57 @@ export function createWorkbenchPanelComponents({
           ...(typeof workbenchClient.clearTrialLaunch === 'function'
             ? { onConsumeTrialLaunch: () => workbenchClient.clearTrialLaunch(sessionId) }
             : {}),
+          ...(typeof onCompletePractice === 'function'
+            ? { onSampleStarted: () => onCompletePractice('sankey') }
+            : {}),
+        }) : null,
+
+        // 空账期新手演练轻引导条（仅在空账且未全完成时展露；有真账时绝不隐藏或抢占正常业务待办）
+        snapshot.sankey?.mode === 'empty' && typeof onOpenPractice === 'function' && !practice?.allDone ? jsx('section', {
+          'aria-label': '新手日常财税小任务',
+          'data-qianlai-practice-card': 'home',
+          style: {
+            border: `1px solid ${V11.blueBorder}`,
+            borderRadius: 14,
+            padding: '10px 14px',
+            background: 'linear-gradient(90deg, #F3F8FE 0%, #FFFFFF 100%)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 10,
+            flexWrap: 'wrap',
+            flexShrink: 0,
+          },
+          children: [
+            jsx('div', {
+              style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', flex: '1 1 260px', minWidth: 0 },
+              children: [
+                badge('blue', '新手任务'),
+                jsx('strong', { style: { fontSize: 13, fontWeight: 750, color: primary, whiteSpace: 'nowrap' }, children: '体验 5 个日常财税小任务' }),
+                jsx('span', { style: { fontSize: 12, color: muted }, children: '发票 · 30万免税 · 报表 · 工资个税 · 缺票核账' }),
+              ],
+            }),
+            jsx('button', {
+              type: 'button',
+              className: 'ql-btn-soft',
+              'data-qianlai-open-practice': 'card',
+              onClick: onOpenPractice,
+              style: {
+                borderRadius: 999,
+                border: `1px solid ${V11.blueBorder}`,
+                background: V11.blueTint,
+                color: '#1D5E9E',
+                padding: '5px 14px',
+                font: 'inherit',
+                fontSize: 12,
+                fontWeight: 700,
+                cursor: 'pointer',
+                flexShrink: 0,
+                whiteSpace: 'nowrap',
+              },
+              children: `去体验（${practice?.dailyCompletedCount ?? 0}/5）›`,
+            }),
+          ],
         }) : null,
 
         // 第 3 层：纤细一行「本月下一步行动条」（取代原大块文字进度卡）
@@ -648,7 +720,7 @@ export function createWorkbenchPanelComponents({
                 jsx('p', {
                   style: { margin: 0, fontSize: 12.5, color: muted, lineHeight: 1.55 },
                   children: snapshot.sankey.mode === 'empty'
-                    ? '正式记账后每月自动更新经营桑基图，下方资产负债表/利润表作为专业明细层；手边还没票，可以先 3 秒试玩看看效果。'
+                    ? '正式记账后每月自动更新经营桑基图，下方资产负债表/利润表作为专业明细层；手边还没票，可以先用示例 3 秒体验效果。'
                     : (snapshot.sankey.commentary || '正式账本实时驱动的资金流向视图，下方保留资产负债表与利润表 XLSX 专业明细。'),
                 }),
               ],
@@ -671,7 +743,7 @@ export function createWorkbenchPanelComponents({
                     'data-qianlai-reports-try-sankey': true,
                     onClick: () => workbenchClient.openSankeyTrial(sessionId, 'sample'),
                     style: { ...V11_PRIMARY_BUTTON, padding: '6px 13px', fontSize: 12 },
-                    children: '用示例 3 秒玩一玩 ›',
+                    children: '用示例 3 秒体验 ›',
                   })
                   : jsx('button', {
                     type: 'button',
@@ -703,7 +775,7 @@ export function createWorkbenchPanelComponents({
                 jsx('strong', { style: { fontSize: 13.5, fontWeight: 750, color: primary }, children: '老板工作汇报 · 30 秒看完本月经营' }),
                 jsx('p', {
                   style: { margin: 0, fontSize: 12.5, color: muted, lineHeight: 1.55 },
-                  children: '除下方会计 XLSX 报表外，可一键生成给老板和合伙人看的月度/周度简报并直接复制转发微信群。',
+                  children: '除下方会计 XLSX 报表外，可一键打开双 Tab 老板工作汇报，查看本期财税诊断与全年法定办税节奏。',
                 }),
               ],
             }),
@@ -1197,8 +1269,15 @@ export function createWorkbenchPanelComponents({
     const [briefingLoading, setBriefingLoading] = useState(false)
     const [briefingError, setBriefingError] = useState('')
     const [briefingData, setBriefingData] = useState(null as WorkBriefingResult | null)
+    const [practiceOpen, setPracticeOpen] = useState(false)
     const [taxGuideItem, setTaxGuideItem] = useState(null as TaxFilingActionItem | null)
     const briefingSeq = useRef(0)
+
+    const onCompletePractice = (taskId: PracticeTaskId) => {
+      if (typeof workbenchClient.completePracticeTask === 'function') {
+        void workbenchClient.completePracticeTask(sessionId, taskId)
+      }
+    }
 
     const loadBriefing = async (nextScope: WorkBriefingScope) => {
       if (!canOpenBriefing) return
@@ -1237,7 +1316,15 @@ export function createWorkbenchPanelComponents({
       : subpage === 'reports' ? jsx(ReportsSubpage, { sessionId, snapshot, onOpenBriefing, onOpenTaxGuide: (item: TaxFilingActionItem) => setTaxGuideItem(item) })
       : subpage === 'archive' ? jsx(ArchiveSubpage, { sessionId, snapshot })
       : subpage === 'profile' ? jsx(ProfileSubpage, { sessionId, snapshot })
-      : jsx(HomeView, { sessionId, snapshot, loading: state.loading, trialLaunch: state.trialLaunch, onOpenBriefing })
+      : jsx(HomeView, {
+          sessionId,
+          snapshot,
+          loading: state.loading,
+          trialLaunch: state.trialLaunch,
+          onOpenBriefing,
+          onOpenPractice: () => setPracticeOpen(true),
+          onCompletePractice,
+        })
 
     const filingBrief: TaxFilingBrief | undefined = snapshot?.subpages?.reports?.filingBrief
 
@@ -1266,8 +1353,21 @@ export function createWorkbenchPanelComponents({
           briefing: briefingData,
           onChangeScope: next => void loadBriefing(next),
           onClose: () => setBriefingOpen(false),
-          onActionPrompt: (prompt, label) => workbenchClient.runAction(sessionId, { label, intent: 'send-prompt', prompt }),
         }) : null,
+        jsx(OnboardingPracticeModal, {
+          open: practiceOpen,
+          practice: snapshot?.practice,
+          onClose: () => setPracticeOpen(false),
+          onCompleteTask: onCompletePractice,
+          onOpenSankeySample: () => {
+            if (typeof workbenchClient.openSankeyTrial === 'function') {
+              workbenchClient.openSankeyTrial(sessionId, 'sample')
+            } else {
+              workbenchClient.setSubpage(sessionId, 'home')
+            }
+          },
+          onTriggerRealAction: action => workbenchClient.runAction(sessionId, action),
+        }),
         jsx(TaxFilingModal, {
           item: taxGuideItem,
           company: snapshot?.company?.name || filingBrief?.company || '',

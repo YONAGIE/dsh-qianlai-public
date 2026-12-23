@@ -15,7 +15,47 @@ import type { LoadedPack } from './pack.js'
 import { monthRange, PERIOD_KEY, previousPeriod, refuse, todayInChina } from './period.js'
 import { balanceTransferItems, readProfit } from './reports.js'
 import type { BookStore } from './store.js'
+import {
+  buildWorkBriefingDiagnosticsAndRhythm,
+  HEALTH_RADAR_DISCLAIMER,
+  type BriefingBreakdownItem,
+  type BriefingCashCard,
+  type BriefingChecklistItem,
+  type BriefingOverviewMode,
+  type BriefingQuarterMonthPoint,
+  type BriefingRadarDimension,
+  type BriefingRiskDefenseItem,
+  type BriefingTaxSavingItem,
+  type ChecklistThreeState,
+  type DataCompleteness,
+  type RhythmCell,
+  type RhythmCellState,
+  type RhythmRow,
+  type RhythmTier,
+  type WorkBriefingAnnualRhythm,
+  type WorkBriefingDiagnostics,
+} from './work-briefing-diagnostics.js'
 import { readWorkbench } from './workbench.js'
+
+export {
+  HEALTH_RADAR_DISCLAIMER,
+  type BriefingBreakdownItem,
+  type BriefingCashCard,
+  type BriefingChecklistItem,
+  type BriefingOverviewMode,
+  type BriefingQuarterMonthPoint,
+  type BriefingRadarDimension,
+  type BriefingRiskDefenseItem,
+  type BriefingTaxSavingItem,
+  type ChecklistThreeState,
+  type DataCompleteness,
+  type RhythmCell,
+  type RhythmCellState,
+  type RhythmRow,
+  type RhythmTier,
+  type WorkBriefingAnnualRhythm,
+  type WorkBriefingDiagnostics,
+}
 
 export type WorkBriefingScope = 'month' | 'week'
 
@@ -97,6 +137,8 @@ export interface WorkBriefingResult {
   }
   readonly boundaryNote: string
   readonly copyText: string
+  readonly diagnostics?: WorkBriefingDiagnostics
+  readonly annualRhythm?: WorkBriefingAnnualRhythm
 }
 
 const BOUNDARY_NOTE = '说明：以上数据仅基于本机已入账凭证与归档材料客观汇总，不构成税务筹划或经营决策建议。'
@@ -512,6 +554,19 @@ export function readWorkBriefing(
         ? `本周新记 ${scopedVouchers.length} 张凭证，账上银行余额 ${formatMoneyBadge(fundsData.totalBalance)}，${dedupAttention.length > 0 ? `当前有 ${dedupAttention.length} 项待您确认。` : '目前暂无阻塞待办。'}`
         : `${periodLabel}已记 ${scopedVouchers.length} 张凭证，银行余额 ${formatMoneyBadge(fundsData.totalBalance)}，本月${netCents >= 0n ? '净利润' : '净亏损'} ${formatMoneyBadge(totals.profit)}${netMarginText && netCents >= 0n ? `（净利率 ${netMarginText}）` : ''}，${dedupAttention.length > 0 ? `还剩 ${dedupAttention.length} 项待您确认。` : '本月账务已齐备。'}`
 
+    const { diagnostics, annualRhythm } = buildWorkBriefingDiagnosticsAndRhythm({
+      store,
+      pack,
+      wb,
+      activePeriod,
+      revCents,
+      expCents,
+      netCents,
+      directCostCents,
+      receivableCents,
+      now,
+    })
+
     const base: Omit<WorkBriefingResult, 'copyText'> = {
       accepted: true,
       scope,
@@ -558,6 +613,8 @@ export function readWorkBriefing(
         nextAction,
       },
       boundaryNote: BOUNDARY_NOTE,
+      diagnostics,
+      annualRhythm,
     }
 
     return {

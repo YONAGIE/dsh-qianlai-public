@@ -209,6 +209,41 @@ export function createWorkbenchClient({ getConnection, openSidebar, toggleSideba
     notify(sessionId)
   }
 
+  async function completePracticeTask(sessionId: string, taskId: string) {
+    const entry = ensure(sessionId)
+    if (entry.snapshot?.practice && !entry.snapshot.practice.completedIds.includes(taskId)) {
+      const nextIds = [...entry.snapshot.practice.completedIds, taskId]
+      const dailyDone = nextIds.filter(id => id !== 'sankey').length
+      entry.snapshot = {
+        ...entry.snapshot,
+        practice: {
+          ...entry.snapshot.practice,
+          completedIds: nextIds,
+          completedCount: nextIds.length,
+          dailyCompletedCount: dailyDone,
+          allDone: nextIds.length >= 6,
+        },
+      }
+      notify(sessionId)
+    }
+    const conn = getConnection()
+    if (!sessionId || !conn?.rpc?.call) return { accepted: false, message: '服务暂未就绪。' }
+    try {
+      const response = await conn.rpc.call('/api', 'qianlai/workbench', {
+        action: 'practice-complete',
+        sessionId,
+        taskId,
+      }, typeof AbortSignal?.timeout === 'function' ? AbortSignal.timeout(8_000) : undefined)
+      if (response?.ok && response.value?.accepted && response.value.practice && entry.snapshot) {
+        entry.snapshot = { ...entry.snapshot, practice: response.value.practice }
+        notify(sessionId)
+      }
+      return response?.ok ? response.value : { accepted: false, message: '演练进度保存失败。' }
+    } catch {
+      return { accepted: false, message: '演练进度保存超时。' }
+    }
+  }
+
   function clearTrialLaunch(sessionId) {
     const entry = ensure(sessionId)
     if (!entry.trialLaunch) return
@@ -250,6 +285,7 @@ export function createWorkbenchClient({ getConnection, openSidebar, toggleSideba
     fetchBriefing,
     runSankeyTrial,
     openSankeyTrial,
+    completePracticeTask,
     clearTrialLaunch,
     runAction,
   }

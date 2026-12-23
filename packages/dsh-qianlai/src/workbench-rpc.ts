@@ -1,4 +1,5 @@
 import { dismissOnboardingBrief } from './onboarding-brief.js'
+import { completeOnboardingPracticeTask, isPracticeTaskId } from './onboarding-practice.js'
 import { inspectZhangjie, type OnboardingHostServices, type OnboardingSessions } from './onboarding-rpc.js'
 import type { LoadedPack } from './pack.js'
 import { PERIOD_KEY, refuse } from './period.js'
@@ -64,6 +65,12 @@ export function registerWorkbench(
       }
       if (action === 'dismiss-brief') {
         return reply(dismissOnboardingBrief(store, now()))
+      }
+      if (action === 'practice-complete') {
+        if (!isPracticeTaskId(payload.taskId)) {
+          return reply(refuse('PRACTICE_TASK_INVALID', '无效的新手演练项目。'))
+        }
+        return reply(completeOnboardingPracticeTask(store, payload.taskId, now()))
       }
       if (action === 'briefing') {
         const scope: WorkBriefingScope = payload.scope === 'week' ? 'week' : 'month'

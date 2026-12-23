@@ -8,7 +8,12 @@ import { triageDocumentText } from '../src/material-triage.js'
 import { loadPack } from '../src/pack.js'
 import { reviewPayroll, savePayroll } from '../src/payroll-work.js'
 import { BookStore } from '../src/store.js'
-import { buildTaxFilingBrief, recordOfficialFilingCheck, type TaxFilingBrief } from '../src/tax-filing-guide.js'
+import {
+  buildTaxFilingBrief,
+  NON_INVOICE_PERSONAL_LIMIT_NOTE,
+  recordOfficialFilingCheck,
+  type TaxFilingBrief,
+} from '../src/tax-filing-guide.js'
 import { isSafeFilingChecklistNavLabel, parseOfficialFilingChecklist, TaxPortalError } from '../src/tax-portal.js'
 import { taxPortalFor } from '../src/tax-portals.js'
 import { taxWork } from '../src/tax-work.js'
@@ -372,6 +377,34 @@ describe('t20 报税期省心闭环：确定性作战单、甩图纠偏、回执
       expect(wb.subpages.reports.taxItems.every(t => !t.note.includes('插件不知道'))).toBe(true)
     } finally {
       store.close()
+    }
+  })
+
+  it('1221 V2 税负临界提示口径：季度 30 万区分安全 / 临近高风险 / 正好 30 万临界 / 超线，并导出 1,000 元按次纳税个人限定', () => {
+    expect(NON_INVOICE_PERSONAL_LIMIT_NOTE).toContain('按次纳税个人')
+    expect(NON_INVOICE_PERSONAL_LIMIT_NOTE).toContain('对方为企业时无论金额大小均须取得合规发票')
+
+    // 正好 30 万元临界点：触发「正好达到 30 万元临界点」高风险预警，同时写明法定 ≤ 30 万（含本数）
+    const storeExact = makeFormalBook('2026-10')
+    try {
+      const res = recordEntry(storeExact, pack, {
+        date: '2026-11-15',
+        summary: '季度技术服务收入',
+        eventKind: 'sale_service',
+        facts: { 'settlement.method': 'bank' },
+        amounts: { invoice_total: '303000.00', invoice_net: '300000.00', invoice_tax: '3000.00' },
+      }, new Date('2027-01-05T10:00:00+08:00'))
+      expect(res.accepted).toBe(true)
+      const brief = buildTaxFilingBrief(storeExact, pack, new Date('2027-01-05T10:00:00+08:00'))
+      expect(brief.accepted).toBe(true)
+      if (!brief.accepted) return
+      const vat = brief.actionItems.find(a => a.taxKind === 'vat')
+      expect(vat).toBeDefined()
+      const warnText = vat!.warnings.join(' ')
+      expect(warnText).toContain('正好达到 30 万元临界点')
+      expect(warnText).toContain('≤ 30 万元（含本数）')
+    } finally {
+      storeExact.close()
     }
   })
 })

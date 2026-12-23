@@ -9,6 +9,7 @@ import { deadlineTaxKind, recordedFilingReceipts, registeredVatCadence, upcoming
 import { missingEvidenceRoles } from './entries.js'
 import { bankSubjectCode, payrollAndSocialEventKinds } from './pack-meta.js'
 import { buildOnboardingBrief, type OnboardingBrief } from './onboarding-brief.js'
+import { readOnboardingPractice, type OnboardingPracticeState } from './onboarding-practice.js'
 import type { LoadedPack } from './pack.js'
 import { reviewPayroll } from './payroll-work.js'
 import { monthRange, PERIOD_KEY, previousPeriod, todayInChina } from './period.js'
@@ -79,6 +80,7 @@ export interface WorkbenchSnapshot {
     readonly ctaSubpage?: WorkbenchSubpage
   }
   readonly onboardingBrief?: OnboardingBrief
+  readonly practice?: OnboardingPracticeState
   readonly sankey?: WorkbenchSankeyModel
   readonly menu: readonly {
     readonly key: WorkbenchMenuKey
@@ -926,6 +928,7 @@ function readWorkbenchSnapshot(store: BookStore, pack: LoadedPack, now: Date, re
     dock,
     hero,
     ...(onboardingBrief ? { onboardingBrief } : {}),
+    practice: readOnboardingPractice(store, { hasRealVouchers: store.postedPeriods().length > 0 }),
     sankey,
     menu,
     subpages: {
