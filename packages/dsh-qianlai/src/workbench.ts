@@ -928,7 +928,11 @@ function readWorkbenchSnapshot(store: BookStore, pack: LoadedPack, now: Date, re
     dock,
     hero,
     ...(onboardingBrief ? { onboardingBrief } : {}),
-    practice: readOnboardingPractice(store, { hasRealVouchers: store.postedPeriods().length > 0 }),
+    practice: readOnboardingPractice(store, {
+      hasRealVouchers: store.postedPeriods().length > 0,
+      activePeriod,
+      hasPayroll,
+    }),
     sankey,
     menu,
     subpages: {

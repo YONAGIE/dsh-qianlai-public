@@ -6,6 +6,14 @@ import {
   v11BadgeStyle,
   v11DotColor,
 } from './brand-v11.js'
+import {
+  computeWorkbenchDelta,
+  type WorkbenchDeltaKey,
+  type WorkbenchLiveDelta,
+  type WorkbenchWorkingStatus,
+} from './workbench-delta.js'
+
+export { computeWorkbenchDelta, type WorkbenchDeltaKey, type WorkbenchLiveDelta, type WorkbenchWorkingStatus }
 
 export function createWorkbenchClient({ getConnection, openSidebar, toggleSidebar, sendReply, pickFiles }) {
   const states = new Map()
@@ -21,11 +29,15 @@ export function createWorkbenchClient({ getConnection, openSidebar, toggleSideba
         loading: false,
         error: '',
         seq: 0,
+        deltaSeq: 0,
         initialized: false,
         briefOpen: false,
         briefMode: 'steps',
         briefAutoShown: false,
         trialLaunch: null as null | { readonly mode: 'sample' | 'input'; readonly seq: number },
+        workingStatus: null as WorkbenchWorkingStatus | null,
+        liveDelta: null as WorkbenchLiveDelta | null,
+        liveDeltaTimer: null as ReturnType<typeof setTimeout> | null,
       }
       states.set(sessionId, entry)
     }
@@ -77,12 +89,29 @@ export function createWorkbenchClient({ getConnection, openSidebar, toggleSideba
       const value = response.value
       entry.loading = false
       if (value?.accepted === true) {
+        const prevSnapshot = entry.snapshot
         entry.snapshot = value
         if (value.ready && value.activePeriod) entry.periodKey = value.activePeriod
         if (value.ready && value.onboardingBrief?.autoShow && !entry.briefAutoShown) {
           entry.briefAutoShown = true
           entry.briefOpen = true
           entry.briefMode = 'steps'
+        }
+        const delta = computeWorkbenchDelta(prevSnapshot, value, ++entry.deltaSeq)
+        if (delta) {
+          entry.liveDelta = delta
+          if (entry.liveDeltaTimer !== null && typeof window !== 'undefined' && typeof window.clearTimeout === 'function') {
+            window.clearTimeout(entry.liveDeltaTimer)
+          }
+          if (typeof window !== 'undefined' && typeof window.setTimeout === 'function') {
+            entry.liveDeltaTimer = window.setTimeout(() => {
+              entry.liveDeltaTimer = null
+              if (entry.liveDelta?.seq === delta.seq) {
+                entry.liveDelta = null
+                notify(sessionId)
+              }
+            }, 10_000)
+          }
         }
         entry.error = ''
       } else {
@@ -244,6 +273,28 @@ export function createWorkbenchClient({ getConnection, openSidebar, toggleSideba
     }
   }
 
+  function setWorkingStatus(sessionId: string, status: WorkbenchWorkingStatus | null) {
+    const entry = ensure(sessionId)
+    const prevActive = entry.workingStatus?.active ?? false
+    const prevLabel = entry.workingStatus?.label ?? ''
+    const nextActive = status?.active ?? false
+    const nextLabel = status?.label ?? ''
+    if (prevActive === nextActive && prevLabel === nextLabel) return
+    entry.workingStatus = status
+    notify(sessionId)
+  }
+
+  function clearLiveDelta(sessionId: string) {
+    const entry = ensure(sessionId)
+    if (entry.liveDeltaTimer !== null && typeof window !== 'undefined' && typeof window.clearTimeout === 'function') {
+      window.clearTimeout(entry.liveDeltaTimer)
+      entry.liveDeltaTimer = null
+    }
+    if (!entry.liveDelta) return
+    entry.liveDelta = null
+    notify(sessionId)
+  }
+
   function clearTrialLaunch(sessionId) {
     const entry = ensure(sessionId)
     if (!entry.trialLaunch) return
@@ -286,6 +337,8 @@ export function createWorkbenchClient({ getConnection, openSidebar, toggleSideba
     runSankeyTrial,
     openSankeyTrial,
     completePracticeTask,
+    setWorkingStatus,
+    clearLiveDelta,
     clearTrialLaunch,
     runAction,
   }

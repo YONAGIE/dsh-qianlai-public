@@ -17,7 +17,7 @@ import type {
   WorkBriefingResult,
   WorkBriefingScope,
 } from './rpc-contracts.js'
-import { createOnboardingPracticeModal } from './onboarding-practice-modal.js'
+import { createOnboardingPracticeLauncher } from './onboarding-practice-launcher.js'
 import { createTaxFilingModal } from './tax-filing-modal.js'
 import { createWorkBriefingModal } from './work-briefing-modal.js'
 import { createWorkbenchSankeyComponent } from './workbench-sankey.js'
@@ -68,7 +68,7 @@ export function createWorkbenchPanelComponents({
   const surface = 'var(--dsw-alias-fill-primary, #FFFFFF)'
   const WorkbenchSankeyCard = createWorkbenchSankeyComponent({ jsx, useState, useEffect, useRef })
   const WorkBriefingModal = createWorkBriefingModal({ jsx, useState, useEffect })
-  const OnboardingPracticeModal = createOnboardingPracticeModal({ jsx, useState, useEffect })
+  const OnboardingPracticeLauncher = createOnboardingPracticeLauncher({ jsx, useEffect })
   const TaxFilingModal = createTaxFilingModal({ jsx, useEffect })
 
   const pillButton = (active = false) => ({
@@ -137,12 +137,26 @@ export function createWorkbenchPanelComponents({
     })
   }
 
-  function HomeView({ sessionId, snapshot, loading, trialLaunch, onOpenBriefing, onOpenPractice, onCompletePractice }) {
+  function HomeView({
+    sessionId,
+    snapshot,
+    loading,
+    trialLaunch,
+    workingStatus,
+    liveDelta,
+    practiceOpen,
+    onOpenBriefing,
+    onTogglePractice,
+    onClosePractice,
+    onCompletePractice,
+    onClearLiveDelta,
+  }) {
     const hero = snapshot.hero
     const periods = snapshot.periods || []
     const menu = snapshot.menu || []
     const practice = snapshot.practice
     const heroAttention = snapshot.pill?.tone === 'attention'
+    const changedSet = new Set(liveDelta?.changedKeys ?? [])
     const progressData = snapshot.subpages?.progress
     const attentionCount = (progressData?.exceptions?.length || 0)
       || (progressData?.items || []).filter(item => item.status === 'attention').length
@@ -226,11 +240,12 @@ export function createWorkbenchPanelComponents({
                   style: { ...V11_SOFT_GREEN_BUTTON, borderRadius: 999, padding: '4px 11px', fontSize: 11.5, display: 'inline-flex', alignItems: 'center', gap: 4 },
                   children: [qlIcon(jsx, 'brief', 13), '老板简报'],
                 }) : null,
-                typeof onOpenPractice === 'function' ? jsx('button', {
+                typeof onTogglePractice === 'function' ? jsx('button', {
                   type: 'button',
                   className: 'ql-btn-ghost',
                   'data-qianlai-open-practice': 'header',
-                  onClick: onOpenPractice,
+                  'aria-expanded': Boolean(practiceOpen),
+                  onClick: onTogglePractice,
                   style: practice?.allDone
                     ? { ...V11_GHOST_BUTTON, borderRadius: 999, padding: '4px 10px', fontSize: 11.5 }
                     : { ...V11_GHOST_BUTTON, borderRadius: 999, padding: '4px 10px', fontSize: 11.5, borderColor: V11.greenBorder, background: '#F6FAF3', color: '#2D5E1E', fontWeight: 650 },
@@ -251,7 +266,89 @@ export function createWorkbenchPanelComponents({
           ],
         }),
 
-        // 第 2 层（绝对 C 位）：真账驱动浅白汇报 60fps 动态流光桑基图（自动拉伸铺满剩余视口高度，支持独立试玩沙盘与下钻）
+        // 实时变化与 AI 工作进度感知条（左对话干活时实时亮起进度，干完立刻标出刚改了哪几项）
+        workingStatus?.active ? jsx('div', {
+          role: 'status',
+          'aria-live': 'polite',
+          'data-qianlai-live-watch': 'working',
+          style: {
+            padding: '7px 12px',
+            borderRadius: 11,
+            background: 'linear-gradient(90deg, #EEF7E9 0%, #F8FCF5 100%)',
+            border: `1px solid ${V11.greenBorder}`,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+            fontSize: 12,
+            color: '#2D5E1E',
+            fontWeight: 650,
+            flexShrink: 0,
+          },
+          children: [
+            jsx('span', {
+              className: 'ql-live-dot',
+              'aria-hidden': true,
+              style: { width: 7, height: 7, borderRadius: '50%', background: V11.greenDeep, flexShrink: 0 },
+            }),
+            jsx('span', { children: `左对话处理中 · ${workingStatus.label}` }),
+          ],
+        }) : liveDelta ? jsx('div', {
+          role: 'status',
+          'aria-live': 'polite',
+          'data-qianlai-live-watch': 'updated',
+          style: {
+            padding: '7px 12px',
+            borderRadius: 11,
+            background: 'linear-gradient(90deg, #F3FBE9 0%, #FFFFFF 100%)',
+            border: `1px solid ${V11.greenDeep}`,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 8,
+            flexWrap: 'wrap',
+            fontSize: 12,
+            color: '#1D6B36',
+            flexShrink: 0,
+          },
+          children: [
+            jsx('div', {
+              style: { display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
+              children: [
+                jsx('strong', { children: '✓ 刚刚已自动同步' }),
+                ...liveDelta.chips.map((chip, idx) => jsx('span', {
+                  className: 'ql-num',
+                  style: { ...v11BadgeStyle('done'), fontSize: 11, padding: '2px 8px' },
+                  children: chip,
+                }, `delta-${idx}`)),
+              ],
+            }),
+            typeof onClearLiveDelta === 'function' ? jsx('button', {
+              type: 'button',
+              'aria-label': '关闭同步提示',
+              onClick: onClearLiveDelta,
+              style: { border: 'none', background: 'transparent', color: V11.muted, cursor: 'pointer', fontSize: 13, lineHeight: 1, padding: '0 4px' },
+              children: '×',
+            }) : null,
+          ],
+        }) : null,
+
+        // 新手演练轻量左对话投喂面板（点击顶栏「新手演练」或下方蓝卡展开，直接向左侧原生对话派发任务，不套娃假聊天窗）
+        jsx(OnboardingPracticeLauncher, {
+          open: Boolean(practiceOpen),
+          practice,
+          onClose: onClosePractice,
+          onCompleteTask: onCompletePractice,
+          onOpenSankeySample: () => {
+            if (typeof workbenchClient.openSankeyTrial === 'function') {
+              workbenchClient.openSankeyTrial(sessionId, 'sample')
+            } else {
+              workbenchClient.setSubpage(sessionId, 'home')
+            }
+          },
+          onFeedChatAction: action => workbenchClient.runAction(sessionId, action),
+        }),
+
+        // 第 2 层（绝对 C 位）：真账驱动浅白汇报 60fps 动态流光桑基图（自动拉伸铺满剩余视口高度，支持独立演示沙盘与下钻）
         snapshot.sankey ? jsx(WorkbenchSankeyCard, {
           model: snapshot.sankey,
           onAskNode: (prompt, label) => workbenchClient.runAction(sessionId, { label, intent: 'send-prompt', prompt }),
@@ -268,8 +365,8 @@ export function createWorkbenchPanelComponents({
             : {}),
         }) : null,
 
-        // 空账期新手演练轻引导条（仅在空账且未全完成时展露；有真账时绝不隐藏或抢占正常业务待办）
-        snapshot.sankey?.mode === 'empty' && typeof onOpenPractice === 'function' && !practice?.allDone ? jsx('section', {
+        // 空账期新手演练轻引导条（仅在空账且未全完成且面板未展开时展露；有真账时绝不隐藏或抢占正常业务待办）
+        snapshot.sankey?.mode === 'empty' && typeof onTogglePractice === 'function' && !practice?.allDone && !practiceOpen ? jsx('section', {
           'aria-label': '新手日常财税小任务',
           'data-qianlai-practice-card': 'home',
           style: {
@@ -289,7 +386,7 @@ export function createWorkbenchPanelComponents({
               style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', flex: '1 1 260px', minWidth: 0 },
               children: [
                 badge('blue', '新手任务'),
-                jsx('strong', { style: { fontSize: 13, fontWeight: 750, color: primary, whiteSpace: 'nowrap' }, children: '体验 5 个日常财税小任务' }),
+                jsx('strong', { style: { fontSize: 13, fontWeight: 750, color: primary, whiteSpace: 'nowrap' }, children: '在左对话体验 5 项日常财税业务' }),
                 jsx('span', { style: { fontSize: 12, color: muted }, children: '发票 · 30万免税 · 报表 · 工资个税 · 缺票核账' }),
               ],
             }),
@@ -297,7 +394,7 @@ export function createWorkbenchPanelComponents({
               type: 'button',
               className: 'ql-btn-soft',
               'data-qianlai-open-practice': 'card',
-              onClick: onOpenPractice,
+              onClick: onTogglePractice,
               style: {
                 borderRadius: 999,
                 border: `1px solid ${V11.blueBorder}`,
@@ -311,7 +408,7 @@ export function createWorkbenchPanelComponents({
                 flexShrink: 0,
                 whiteSpace: 'nowrap',
               },
-              children: `去体验（${practice?.dailyCompletedCount ?? 0}/5）›`,
+              children: `挑一项在对话里试（${practice?.dailyCompletedCount ?? 0}/5）›`,
             }),
           ],
         }) : null,
@@ -320,7 +417,7 @@ export function createWorkbenchPanelComponents({
         jsx('section', {
           'aria-label': '本月状态结论',
           'data-qianlai-workbench-hero': true,
-          className: 'ql-wb-hero',
+          className: changedSet.has('hero') ? 'ql-wb-hero ql-live-changed' : 'ql-wb-hero',
           style: {
             border: heroAttention ? `1px solid ${V11.coralBorder}` : `1px solid ${V11.greenBorder}`,
             borderLeft: `4px solid ${heroAttention ? V11.coral : V11.green}`,
@@ -397,7 +494,7 @@ export function createWorkbenchPanelComponents({
                   : '#36A820'
             return jsx('button', {
               type: 'button',
-              className: 'ql-menu-card',
+              className: changedSet.has(row.key) ? 'ql-menu-card ql-live-changed' : 'ql-menu-card',
               'data-qianlai-nav': row.key,
               onClick: () => workbenchClient.setSubpage(sessionId, row.key),
               style: {
@@ -1321,9 +1418,14 @@ export function createWorkbenchPanelComponents({
           snapshot,
           loading: state.loading,
           trialLaunch: state.trialLaunch,
+          workingStatus: state.workingStatus,
+          liveDelta: state.liveDelta,
+          practiceOpen,
           onOpenBriefing,
-          onOpenPractice: () => setPracticeOpen(true),
+          onTogglePractice: () => setPracticeOpen(prev => !prev),
+          onClosePractice: () => setPracticeOpen(false),
           onCompletePractice,
+          onClearLiveDelta: () => workbenchClient.clearLiveDelta?.(sessionId),
         })
 
     const filingBrief: TaxFilingBrief | undefined = snapshot?.subpages?.reports?.filingBrief
@@ -1354,20 +1456,6 @@ export function createWorkbenchPanelComponents({
           onChangeScope: next => void loadBriefing(next),
           onClose: () => setBriefingOpen(false),
         }) : null,
-        jsx(OnboardingPracticeModal, {
-          open: practiceOpen,
-          practice: snapshot?.practice,
-          onClose: () => setPracticeOpen(false),
-          onCompleteTask: onCompletePractice,
-          onOpenSankeySample: () => {
-            if (typeof workbenchClient.openSankeyTrial === 'function') {
-              workbenchClient.openSankeyTrial(sessionId, 'sample')
-            } else {
-              workbenchClient.setSubpage(sessionId, 'home')
-            }
-          },
-          onTriggerRealAction: action => workbenchClient.runAction(sessionId, action),
-        }),
         jsx(TaxFilingModal, {
           item: taxGuideItem,
           company: snapshot?.company?.name || filingBrief?.company || '',

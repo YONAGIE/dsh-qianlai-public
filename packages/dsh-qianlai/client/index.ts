@@ -16,6 +16,7 @@ import {
   V11_PRIMARY_BUTTON,
   V11_SOFT_GREEN_BUTTON,
 } from './brand-v11.js'
+import { registerClosingActionChat } from './closing-action-chat.js'
 import { registerInvoiceUpload } from './invoice-chat.js'
 import { registerMaterialArchiveChat } from './material-archive-chat.js'
 import { registerMaterialRetry } from './material-chat.js'
@@ -26,6 +27,8 @@ import { registerPayrollForm } from './payroll-work.js'
 import { createQianlaiSelect } from './qianlai-select.js'
 import { registerCompanyReportChat } from './report-chat.js'
 import type { ClientContext, ClientInjectScope, OnboardingView, WorkbenchClientState } from './rpc-contracts.js'
+import { registerStatementClaimChat } from './statement-claim-chat.js'
+import { registerTaxFilingChat } from './tax-filing-chat.js'
 import { TaxSandboxPanel, type TaxSandboxHostState } from './tax-sandbox.js'
 import { createWorkbenchClient, registerWorkbenchDock } from './workbench-dock.js'
 import { createWorkbenchPanelComponents, workbenchTabLabel } from './workbench-panel.js'
@@ -418,6 +421,25 @@ const WORKBENCH_MUTATING_TOOLS = new Set([
   'moneycome_read_referenced_pdf',
 ])
 
+const WORKING_TOOL_LABELS: Readonly<Record<string, string>> = {
+  moneycome_read_upload: '正在读取并识别上传原件…',
+  moneycome_read_referenced_pdf: '正在读取并解析附件原件…',
+  moneycome_check_invoice: '正在核验发票抬头、金额与税额…',
+  moneycome_import_statement: '正在自查并导入银行对账单流水…',
+  moneycome_unrecorded_statement_lines: '正在整理待认领的银行流水…',
+  moneycome_link_statement: '正在把银行流水关联到对应凭证…',
+  moneycome_record_entry: '正在匹配规则并生成会计凭证…',
+  moneycome_add_evidence: '正在补挂合同或凭据原件…',
+  moneycome_payroll: '正在核对工资表、社保与个税…',
+  moneycome_benefits: '正在核对社保与公积金缴费明细…',
+  moneycome_tax_work: '正在核算本期报税底稿与回执…',
+  moneycome_closing_check: '正在执行月末结账体检…',
+  moneycome_close_period: '正在执行月末结转并锁定账期…',
+  moneycome_company_report: '正在编制月度资产负债表与利润表…',
+  moneycome_work_briefing: '正在汇总老板财务工作汇报…',
+  moneycome_book_status: '正在核对当前账本进度…',
+}
+
 function watchOnboarding(sessionId) {
   const source = sessions?.binding(sessionId)?.eventSource
   if (!source) return
@@ -466,17 +488,24 @@ function watchOnboarding(sessionId) {
     }
     if (!incremental || next.change.kind !== 'append') return
     for (const { event } of next.change.entries) {
+      if (event.type === 'turn/start') {
+        workbenchClient?.setWorkingStatus?.(sessionId, { active: true, label: '张姐正在处理您的对话安排…' })
+      }
       if (event.type === 'turn/end') {
         const shouldRefresh = event.data?.reason?.kind === 'completed' || mutatedInTurn
         starts.clear()
         openings.clear()
         mutatingCalls.clear()
         mutatedInTurn = false
+        workbenchClient?.setWorkingStatus?.(sessionId, null)
         if (shouldRefresh) scheduleWorkbenchRefresh(true)
       }
       if (event.type === 'tool/call') {
         const toolName = event.data?.name
         const callId = event.data?.callId
+        if (typeof toolName === 'string' && Object.hasOwn(WORKING_TOOL_LABELS, toolName)) {
+          workbenchClient?.setWorkingStatus?.(sessionId, { active: true, label: WORKING_TOOL_LABELS[toolName]! })
+        }
         if (toolName === 'moneycome_onboarding' && callId) {
           const action = parseJson(event.data.arguments)?.action
           if (action === 'start') starts.add(callId)
@@ -1831,5 +1860,17 @@ export function apply(ctx: ClientContext) {
   const panelApi = createWorkbenchPanelComponents({ jsx, useState, useEffect, useRef, workbenchClient, onStartTaxFilingCheck: startTaxFilingCheck })
   ZhangjieWorkbenchPanel = panelApi.ZhangjieWorkbenchPanel
   registerBatchTriageChat(ctx, { jsx, useState, usePreset, toolResultText, panelSectionStyle, workbenchClient, pickOnboardingAttachment })
+  registerStatementClaimChat(ctx, { jsx, useState, usePreset, toolResultText, panelSectionStyle, sendReply: sendOnboardingReply, pickFiles: pickOnboardingAttachment })
+  registerTaxFilingChat(ctx, {
+    jsx,
+    useState,
+    usePreset,
+    toolResultText,
+    panelSectionStyle,
+    pickFiles: pickOnboardingAttachment,
+    openReportsSubpage: sid => workbenchClient.openSubpage(sid, 'reports'),
+    onStartTaxFilingCheck: startTaxFilingCheck,
+  })
+  registerClosingActionChat(ctx, { jsx, useState, usePreset, toolResultText, panelSectionStyle, sendReply: sendOnboardingReply, pickFiles: pickOnboardingAttachment })
 }
 

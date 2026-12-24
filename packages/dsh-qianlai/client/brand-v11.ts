@@ -344,6 +344,20 @@ const GLOBAL_CSS = `
   accent-color: #1A1C1A;
 }
 .ql-num { font-variant-numeric: tabular-nums; }
+@keyframes ql-live-dot-pulse {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.35); opacity: 0.55; }
+}
+@keyframes ql-live-card-glow {
+  0% { box-shadow: 0 0 0 0 rgba(92, 187, 58, 0.36); border-color: #5CBB3A; }
+  70% { box-shadow: 0 0 0 6px rgba(92, 187, 58, 0); border-color: #9AE36D; }
+  100% { box-shadow: 0 0 0 0 rgba(92, 187, 58, 0); }
+}
+.ql-live-dot { animation: ql-live-dot-pulse 1.5s ease-in-out infinite; }
+.ql-live-changed { animation: ql-live-card-glow 1.8s ease-out 2; border-color: #7BD352 !important; background: linear-gradient(180deg, #F4FBE9 0%, #FFFFFF 100%) !important; }
+@media (prefers-reduced-motion: reduce) {
+  .ql-live-dot, .ql-live-changed { animation: none !important; }
+}
 .ql-wb-dock { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
 @container (max-width: 500px) {
   .ql-wb-dock { grid-template-columns: repeat(2, minmax(0, 1fr)); }

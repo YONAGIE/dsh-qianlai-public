@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
-  calculatePracticeVatDemo,
-  createOnboardingPracticeModal,
-  DAILY_PRACTICE_TASKS,
-} from '../client/onboarding-practice-modal.js'
+  createOnboardingPracticeLauncher,
+  DAILY_PRACTICE_LAUNCH_TASKS,
+} from '../client/onboarding-practice-launcher.js'
 import { CompanyOnboarding } from '../src/company-onboarding.js'
 import { recordEntry } from '../src/entries.js'
+import { checkInvoice } from '../src/invoices.js'
 import { completeOnboardingPracticeTask, readOnboardingPractice } from '../src/onboarding-practice.js'
 import { loadPack } from '../src/pack.js'
 import { BookStore } from '../src/store.js'
@@ -38,7 +38,7 @@ const baseEnterprise = {
   accounts: [],
 }
 
-function onboarded() {
+function onboarded(payroll: 'scheduled' | 'none' = 'scheduled') {
   const store = new BookStore(':memory:')
   stores.push(store)
   const wizard = new CompanyOnboarding(store, () => NOW)
@@ -46,7 +46,9 @@ function onboarded() {
   if (!s1.accepted) throw Error(s1.message)
   const s2 = wizard.save(2, s1.revision, { history: 'new', lastMonth: '', startMonth: '2026-11' })
   if (!s2.accepted) throw Error(s2.message)
-  const s3 = wizard.save(3, s2.revision, { payroll: 'scheduled', payday: 15, social: 'all' })
+  const s3 = wizard.save(3, s2.revision, payroll === 'none'
+    ? { payroll: 'none', social: 'none' }
+    : { payroll: 'scheduled', payday: 15, social: 'all' })
   if (!s3.accepted) throw Error(s3.message)
   const done = wizard.confirm(s3.revision, false)
   if (!done.accepted) throw Error(done.message)
@@ -80,9 +82,9 @@ function collectText(node: unknown): string {
   return String(node ?? '')
 }
 
-describe('t17 合并升级 1221 V2：新手演练 X/6 持久化、零污染双通道弹窗与 30 万测算', () => {
-  it('SQLite 持久化记录 6 项演练进度（不写入任何凭证/发票/流水），真账入账后自动点亮 sankey', async () => {
-    const store = onboarded()
+describe('新手演练 X/6（左对话直驱投喂 + 真活自动点亮 + 零正式账本污染）', () => {
+  it('SQLite 持久化记录显式演练（不写凭证/流水），且完成真实业务后自动点亮对应项', async () => {
+    const store = onboarded('scheduled')
     expect(readOnboardingPractice(store)).toMatchObject({
       completedCount: 0,
       totalCount: 6,
@@ -121,21 +123,31 @@ describe('t17 合并升级 1221 V2：新手演练 X/6 持久化、零污染双�
         type: 'client-request',
         rpcId: 'p-ok',
         method: 'qianlai/workbench',
-        payload: { action: 'practice-complete', sessionId: 'zhangjie-desktop', taskId: 'invoice' },
+        payload: { action: 'practice-complete', sessionId: 'zhangjie-desktop', taskId: 'vat' },
       }),
     }))
-    const okBody = await okResp.json() as { result: { value: { accepted: boolean; practice: { completedCount: number; dailyCompletedCount: number } } } }
+    const okBody = await okResp.json() as { result: { value: { accepted: boolean; practice: { completedCount: number } } } }
     expect(okBody.result.value.accepted).toBe(true)
     expect(okBody.result.value.practice.completedCount).toBe(1)
-    expect(okBody.result.value.practice.dailyCompletedCount).toBe(1)
 
-    // 幂等重复记录不重复计数，且不污染正式凭证与流水
-    completeOnboardingPracticeTask(store, 'invoice', NOW)
+    // 幂等重复记录不重复计数，且零污染正式凭证/流水
+    completeOnboardingPracticeTask(store, 'vat', NOW)
     expect(readOnboardingPractice(store).completedCount).toBe(1)
     expect(store.vouchers({ periodKey: '2026-11' })).toHaveLength(0)
     expect(store.hasStatementLines()).toBe(false)
 
-    // 一旦正式账本有了真凭证，WorkbenchSnapshot.practice 自动计入 sankey
+    // 真活自动点亮：核对过一张真发票 + 记了一笔真凭证 -> invoice 与 sankey 自动变已完成
+    checkInvoice(store, {
+      invoiceNumber: '26332000002611000099',
+      issueDate: '2026-11-05',
+      sellerName: '杭州云岫数字科技有限公司',
+      sellerTaxId: '91330106MA2K880099',
+      buyerName: '星澜互动有限公司',
+      amountExclTax: '10000.00',
+      taxAmount: '100.00',
+      totalInclTax: '10100.00',
+      taxRate: '1%',
+    }, NOW)
     const posted = recordEntry(store, pack, {
       date: '2026-11-05',
       summary: '技术服务收入',
@@ -148,121 +160,63 @@ describe('t17 合并升级 1221 V2：新手演练 X/6 持久化、零污染双�
     const snap = readWorkbench(store, pack, NOW, '2026-11')
     expect(snap.practice?.completedIds).toContain('sankey')
     expect(snap.practice?.completedIds).toContain('invoice')
-    expect(snap.practice?.completedCount).toBe(2)
+    expect(snap.practice?.completedIds).toContain('vat')
+    expect(snap.practice?.completedCount).toBe(3)
+
+    // 暂不发薪的企业自动免除 payroll 演练项
+    const noPayStore = onboarded('none')
+    const noPaySnap = readWorkbench(noPayStore, pack, NOW, '2026-11')
+    expect(noPaySnap.practice?.completedIds).toContain('payroll')
   })
 
-  it('增值税 30 万免征线演练计算器严格区分安全区间、临近高风险、正好 30 万临界与超线全额计税', () => {
-    const safe = calculatePracticeVatDemo('18.6万')
-    expect(safe.salesYuan).toBe(186_000)
-    expect(safe.exempt).toBe(true)
-    expect(safe.atEdge).toBe(false)
-    expect(safe.totalTaxYuan).toBe(0)
-
-    const approaching = calculatePracticeVatDemo('26.8万')
-    expect(approaching.exempt).toBe(true)
-    expect(approaching.atEdge).toBe(true)
-    expect(approaching.statusLabel).toContain('高风险预警')
-
-    const exact = calculatePracticeVatDemo('30万')
-    expect(exact.exempt).toBe(true)
-    expect(exact.statusLabel).toContain('正好 30 万临界点')
-    expect(exact.detailNote).toContain('≤ 30 万（含本数）')
-
-    const over = calculatePracticeVatDemo('34.5万')
-    expect(over.exempt).toBe(false)
-    expect(over.vatYuan).toBe(3450)
-    expect(over.surchargeYuan).toBe(207)
-    expect(over.totalTaxYuan).toBe(3657)
-  })
-
-  it('OnboardingPracticeModal 覆盖 5 项双通道演练、折叠摘要、一次性锁灰、1000 元个人按次限定且无游戏化词', () => {
-    expect(DAILY_PRACTICE_TASKS).toHaveLength(5)
+  it('OnboardingPracticeLauncher 不套娃假聊天弹窗，点击直接将示范指令或文件上传送入左侧原生对话且无游戏化词', () => {
+    expect(DAILY_PRACTICE_LAUNCH_TASKS).toHaveLength(5)
     const jsx = (type: unknown, props: Record<string, unknown>, key?: unknown) => ({ type, props, key })
-    const slots: unknown[] = []
-    let cursor = 0
-    const useState = <S,>(initial: S | (() => S)): [S, (next: S | ((prev: S) => S)) => void] => {
-      const idx = cursor++
-      if (!(idx in slots)) slots[idx] = typeof initial === 'function' ? (initial as () => S)() : initial
-      const setState = (next: S | ((prev: S) => S)) => {
-        slots[idx] = typeof next === 'function' ? (next as (prev: S) => S)(slots[idx] as S) : next
-      }
-      return [slots[idx] as S, setState]
-    }
-
-    const Modal = createOnboardingPracticeModal({ jsx, useState })
+    const Launcher = createOnboardingPracticeLauncher({ jsx })
     const onClose = vi.fn()
     const onCompleteTask = vi.fn()
     const onOpenSankeySample = vi.fn()
-    const onTriggerRealAction = vi.fn()
+    const onFeedChatAction = vi.fn()
 
-    let completed: ('sankey' | 'invoice' | 'vat' | 'report' | 'payroll' | 'missing')[] = []
-    const render = () => {
-      cursor = 0
-      return renderTree(Modal({
-        open: true,
-        practice: {
-          completedIds: completed,
-          completedCount: completed.length,
-          totalCount: 6,
-          dailyCompletedCount: completed.filter(x => x !== 'sankey').length,
-          dailyTotalCount: 5,
-          allDone: completed.length === 6,
-        },
-        onClose,
-        onCompleteTask: id => {
-          onCompleteTask(id)
-          if (!completed.includes(id)) completed = [...completed, id]
-        },
-        onOpenSankeySample,
-        onTriggerRealAction,
-      }))
-    }
+    const tree = renderTree(Launcher({
+      open: true,
+      practice: {
+        completedIds: ['sankey'],
+        completedCount: 1,
+        totalCount: 6,
+        dailyCompletedCount: 0,
+        dailyTotalCount: 5,
+        allDone: false,
+      },
+      onClose,
+      onCompleteTask,
+      onOpenSankeySample,
+      onFeedChatAction,
+    }))
+    const text = collectText(tree)
+    expect(text).toContain('新手演练 · 点一下交由左对话张姐带您走一遍')
+    expect(text).toContain('1 / 6')
+    expect(text).not.toMatch(/玩一玩|试玩|重玩|闯关|通关/)
 
-    // 1. 初始页：无游戏化词汇，点击「发一张示范办公采购发票」弹出折叠思考摘要 + 确认按钮
-    const t1 = render()
-    const txt1 = collectText(t1)
-    expect(txt1).toContain('上传发票 · 自动识别')
-    expect(txt1).not.toMatch(/玩一玩|试玩|重玩|闯关|通关/)
-    const officeBtn = collectButtons(t1).find(b => b.props['data-qianlai-practice-demo'] === 'invoice-office')!
-    ;(officeBtn.props.onClick as () => void)()
-
-    const t2 = render()
-    const txt2 = collectText(t2)
-    expect(txt2).toContain('已完成发票要素识别与费用归类')
-    expect(txt2).toContain('¥8,900.00')
-
-    // 点击确认按钮后即刻落 completed 并锁定为「✓ 已体验」禁用态
-    const confirmBtn = collectButtons(t2).find(b => b.props['data-qianlai-practice-confirm'] === 'invoice')!
-    ;(confirmBtn.props.onClick as () => void)()
-    expect(onCompleteTask).toHaveBeenCalledWith('invoice')
-
-    const t3 = render()
-    const lockedBtn = collectButtons(t3).find(b => b.props['data-qianlai-practice-confirm'] === 'invoice')!
-    expect(lockedBtn.props.disabled).toBe(true)
-    expect(collectText(lockedBtn)).toContain('✓ 已体验')
-
-    // 2. 切到第 5 项「缺票账目」：含 1,000 元个人按次限定 + 点击用途后整组锁灰
-    const missingNav = collectButtons(t3).find(b => b.props['data-qianlai-practice-nav'] === 'missing')!
-    ;(missingNav.props.onClick as () => void)()
-    const t4 = render()
-    const missingDemoBtn = collectButtons(t4).find(b => b.props['data-qianlai-practice-demo'] === 'missing-3500')!
-    ;(missingDemoBtn.props.onClick as () => void)()
-    const t5 = render()
-    expect(collectText(t5)).toContain('按次纳税个人')
-    expect(collectText(t5)).toContain('对方为企业时无论金额大小均须取得合规发票')
-
-    const choiceBtn = collectButtons(t5).find(b => b.props['data-qianlai-missing-choice'] === 'outsource')!
-    ;(choiceBtn.props.onClick as () => void)()
-    expect(onCompleteTask).toHaveBeenCalledWith('missing')
-
-    const t6 = render()
-    const allChoices = collectButtons(t6).filter(b => b.props['data-qianlai-missing-choice'])
-    expect(allChoices.every(b => b.props.disabled === true)).toBe(true)
-
-    // 3. 点击真实通道按钮直连本机真实工具（pick-files）
-    const realBtn = collectButtons(t6).find(b => b.props['data-qianlai-practice-real'] === 'missing')!
-    ;(realBtn.props.onClick as () => void)()
+    const btns = collectButtons(tree)
+    // 点击第 2 项「在对话里演练 ›」直接投喂到左侧原生对话，附带【新手演练·示范（不写入正式账本）】边界
+    const vatDemoBtn = btns.find(b => b.props['data-qianlai-practice-feed-demo'] === 'vat')!
+    ;(vatDemoBtn.props.onClick as () => void)()
+    expect(onCompleteTask).toHaveBeenCalledWith('vat')
     expect(onClose).toHaveBeenCalled()
-    expect(onTriggerRealAction).toHaveBeenCalledWith(expect.objectContaining({ intent: 'pick-files' }))
+    expect(onFeedChatAction).toHaveBeenCalledWith(expect.objectContaining({
+      intent: 'send-prompt',
+      prompt: expect.stringContaining('【新手演练·示范（不写入正式账本）】'),
+    }))
+
+    // 点击「传真发票」直接拉起原生文件选择器
+    const realInvBtn = btns.find(b => b.props['data-qianlai-practice-feed-real'] === 'invoice')!
+    ;(realInvBtn.props.onClick as () => void)()
+    expect(onFeedChatAction).toHaveBeenCalledWith(expect.objectContaining({ intent: 'pick-files' }))
+
+    // 点击桑基图行打开右侧独立演示沙盘
+    const sankeyBtn = btns.find(b => b.props['data-qianlai-practice-open-sankey'])!
+    ;(sankeyBtn.props.onClick as () => void)()
+    expect(onOpenSankeySample).toHaveBeenCalled()
   })
 })

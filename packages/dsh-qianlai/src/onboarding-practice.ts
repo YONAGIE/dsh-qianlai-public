@@ -1,16 +1,18 @@
 /**
- * 钱来张姐 · 新手演练（X/6）持久化状态引擎（1221 V2 适配 + 合并升级 t17）。
+ * 钱来张姐 · 新手演练（X/6）持久化与真活自动点亮引擎（左对话直驱 + 右工作台看进度）。
  *
  * 6 项演练构成：
- * - 1 项「生成第一张公司资金流向图」（sankey）
- * - 5 项「日常财税小任务」（invoice / vat / report / payroll / missing）
+ * - 1 项「公司资金流向图」（sankey）
+ * - 5 项「日常财税业务体验」（invoice / vat / report / payroll / missing）
  *
  * 铁律：
- * 1. 通过 store.recordWork 轻量落盘（零 SQLite 表结构迁移）；
- * 2. 示范体验全程不向凭证、发票、流水或余额表写入任何虚构数据，绝不污染正式账本；
- * 3. 若正式账本已有真实入账凭证，资金流向图（sankey）自动视为已达标。
+ * 1. 通过 store.recordWork 轻量落盘（零 SQLite 表结构迁移），示范演练绝不污染正式凭证/流水/余额表；
+ * 2. 只要老板在左对话完成了对应的真实业务（发过票、核过税、出过报表、算过工资或暂不发薪、关联过流水/补过凭据），
+ *    对应演练项自动点亮，绝不强迫真账用户重复做假练习。
  */
+import { TAX_WORK_EVENT } from './deadlines.js'
 import type { BookStore } from './store.js'
+import { TAX_FILING_CHECK_EVENT } from './tax-filing-guide.js'
 
 export const PRACTICE_WORK_EVENT = 'local-work:onboarding-practice'
 
@@ -41,17 +43,66 @@ export function isPracticeTaskId(value: unknown): value is PracticeTaskId {
 
 export function readOnboardingPractice(
   store: BookStore,
-  options: { readonly hasRealVouchers?: boolean } = {},
+  options: {
+    readonly hasRealVouchers?: boolean
+    readonly activePeriod?: string
+    readonly hasPayroll?: boolean
+  } = {},
 ): OnboardingPracticeState {
   const done = new Set<PracticeTaskId>()
+
+  // 1. 显式点选演练或演示沙盘落盘的完成记录
   for (const event of store.workEventsByOperation(PRACTICE_WORK_EVENT)) {
     if (event.request.action !== 'complete') continue
     const taskId = event.request.taskId
     if (isPracticeTaskId(taskId)) done.add(taskId)
   }
-  if (options.hasRealVouchers) {
+
+  // 2. 真活自动点亮：在左侧真实对话做过对应业务即自动达标
+  const postedPeriods = store.postedPeriods()
+  const hasRealVouchers = options.hasRealVouchers ?? postedPeriods.length > 0
+  if (hasRealVouchers) {
     done.add('sankey')
   }
+
+  if (!done.has('invoice')) {
+    const hasInvoices = store.pendingInvoices().length > 0
+      || store.invoices({ from: '2000-01-01', to: '2099-12-31' }).length > 0
+    if (hasInvoices) done.add('invoice')
+  }
+
+  if (!done.has('vat')) {
+    const hasTaxActivity = store.workEventsByOperation(TAX_WORK_EVENT, { limit: 1 }).length > 0
+      || store.workEventsByOperation(TAX_FILING_CHECK_EVENT, { limit: 1 }).length > 0
+    if (hasTaxActivity) done.add('vat')
+  }
+
+  if (!done.has('report')) {
+    const periodsToCheck = new Set<string>(postedPeriods)
+    if (options.activePeriod) periodsToCheck.add(options.activePeriod)
+    for (const p of periodsToCheck) {
+      if (store.reportArtifacts(p, 'financial').length > 0) {
+        done.add('report')
+        break
+      }
+    }
+  }
+
+  if (!done.has('payroll')) {
+    if (options.hasPayroll === false) {
+      done.add('payroll')
+    } else if (store.workEventsByOperation('local-work:payroll-draft', { limit: 1 }).length > 0) {
+      done.add('payroll')
+    }
+  }
+
+  if (!done.has('missing')) {
+    const hasLinkedLine = store.hasStatementLines()
+      && store.statementLines({}).some(l => l.voucherNo !== null)
+    const hasEvidenceEvent = store.workEventsByOperation('local-work:add-evidence', { limit: 1 }).length > 0
+    if (hasLinkedLine || hasEvidenceEvent) done.add('missing')
+  }
+
   const completedIds = PRACTICE_TASK_IDS.filter(id => done.has(id))
   const dailyCompletedCount = DAILY_PRACTICE_TASK_IDS.filter(id => done.has(id)).length
   return {
@@ -79,8 +130,11 @@ export function completeOnboardingPracticeTask(
         now,
       )
     }
-    const hasRealVouchers = store.postedPeriods().length > 0
-    return readOnboardingPractice(store, { hasRealVouchers })
+    const facts = store.companyFacts()
+    return readOnboardingPractice(store, {
+      hasRealVouchers: store.postedPeriods().length > 0,
+      hasPayroll: facts['entity.has_payroll'] !== 'no',
+    })
   })
   return { accepted: true, taskId, practice }
 }

@@ -471,7 +471,10 @@ export function createWorkBriefingModal({
                 overview?.mode === 'loss' || overview?.mode === 'expense-only'
                   ? jsx('span', { style: v11BadgeStyle('attention'), children: '收支数字卡（退化态）' })
                   : overview?.mode === 'invoice-only'
-                    ? jsx('span', { style: v11BadgeStyle('blue'), children: '票据收支简卡（待补费用与流水）' })
+                    ? jsx('span', {
+                        style: v11BadgeStyle('blue'),
+                        children: diag?.dataSources.hasStatements ? '收入已录（待补费用凭证）' : '票据收支简卡（待补费用与流水）',
+                      })
                     : jsx('span', { style: v11BadgeStyle('done'), children: '利润口径不含增值税' }),
               ],
             }),

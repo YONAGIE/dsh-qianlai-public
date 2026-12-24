@@ -791,7 +791,9 @@ export function buildWorkBriefingDiagnosticsAndRhythm(params: {
           : `本期营收 ¥${formatGroupedYuan(revCents)}，扣减成本、费用与税费（不含增值税）后净利 ¥${formatGroupedYuan(netCents)}。`
 
   const overviewNote = overviewMode === 'invoice-only'
-    ? '当前仅见收入票据或收入凭证，尚未导入银行流水、费用发票与工资表，利润尚未核平。'
+    ? (hasAnyStatements
+        ? '当前已入账收入凭证，尚缺成本、费用或工资入账凭证，利润尚未核平。'
+        : '当前仅见收入票据或收入凭证，尚未导入银行流水、费用发票与工资表，利润尚未核平。')
     : overviewMode === 'loss' || overviewMode === 'expense-only'
       ? '为避免亏损或零开票态造成流向图失真，此处以简洁收支数字卡如实呈现。'
       : '说明：利润口径中的「税费（不含增值税）」仅包含税金及附加与企业所得税，价外增值税不计入费用。'
