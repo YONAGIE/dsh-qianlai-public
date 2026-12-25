@@ -392,54 +392,7 @@ export function createWorkbenchPanelComponents({
           }),
         }) : null,
 
-        // 空账期新手演练轻引导条（V1.1 净白卡 + 蓝左 3px 细条）
-        snapshot.sankey?.mode === 'empty' && typeof onTogglePractice === 'function' && !practice?.allDone && !practiceOpen ? jsx('section', {
-          'aria-label': '新手日常财税小任务',
-          'data-qianlai-practice-card': 'home',
-          style: {
-            border,
-            borderLeft: `3px solid ${V11.blueDeep}`,
-            borderRadius: 12,
-            padding: '10px 14px',
-            background: surface,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 10,
-            flexWrap: 'wrap',
-            flexShrink: 0,
-          },
-          children: [
-            jsx('div', {
-              style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', flex: '1 1 260px', minWidth: 0 },
-              children: [
-                badge('blue', '新手任务'),
-                jsx('strong', { style: { fontSize: 13.5, fontWeight: 700, color: primary, whiteSpace: 'nowrap' }, children: '在左对话体验 5 项日常财税业务' }),
-                jsx('span', { style: { fontSize: 12.5, color: muted }, children: '发票 · 30万免税 · 报表 · 工资个税 · 缺票核账' }),
-              ],
-            }),
-            jsx('button', {
-              type: 'button',
-              className: 'ql-btn-ghost',
-              'data-qianlai-open-practice': 'card',
-              onClick: onTogglePractice,
-              style: {
-                ...V11_GHOST_BUTTON,
-                background: V11.blueTint,
-                border: '1px solid transparent',
-                color: V11.ink,
-                padding: '6px 14px',
-                fontSize: 12.5,
-                fontWeight: 650,
-                flexShrink: 0,
-                whiteSpace: 'nowrap',
-              },
-              children: `挑一项在对话里试（${practice?.dailyCompletedCount ?? 0}/5）›`,
-            }),
-          ],
-        }) : null,
-
-        // 第 3 层：V1.1 净白一行「本月下一步行动条」（左 3px 语义细条，绝不用彩色套框）
+        // 第 3 层：V1.1 净白一行「本月下一步行动条」（左 3px 语义细条，绝不用彩色套框；新手演练已归位左对话行动条与本页顶栏）
         jsx('section', {
           'aria-label': '本月状态结论',
           'data-qianlai-workbench-hero': true,

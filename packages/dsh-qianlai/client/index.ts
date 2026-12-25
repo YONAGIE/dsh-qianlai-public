@@ -278,26 +278,33 @@ function previewOnboardingTax(sessionId, profile, draftId) {
   for (const update of onboardingListeners) update(sessionId, {})
 }
 
-function setRightbarWidthRatio(ratio: number, minChatClearance = 0) {
+function setRightbarWidthRatio(ratio: number, minChatClearance = 0, minWorkbenchWidth = 580) {
   const setRightbar = layoutHost?.panels?.setRightbar
-  if (typeof setRightbar !== 'function') return
+  if (typeof setRightbar !== 'function') return false
   const vw = typeof window !== 'undefined' && typeof window.innerWidth === 'number' ? window.innerWidth : 0
-  if (vw < 800) return
-  const desired = Math.round(vw * ratio)
-  const width = minChatClearance > 0 ? Math.min(desired, Math.max(580, vw - minChatClearance)) : desired
+  if (vw < 800) return false
+  const desired = Math.max(minWorkbenchWidth, Math.round(vw * ratio))
+  const maxSafe = minChatClearance > 0
+    ? Math.min(Math.round(vw * 0.68), Math.max(640, vw - minChatClearance))
+    : Math.round(vw * 0.72)
+  const width = Math.min(desired, maxSafe)
   try {
     setRightbar(width)
+    return true
   } catch {
     // 宿主不支持或当前处于折叠态时静默跳过
+    return false
   }
 }
 
-function widenWorkbenchOnce(sessionId: string) {
+function widenWorkbenchOnce(sessionId: string, force = false) {
   if (!sessionId || workbenchWidenedSessions.has(sessionId)) return
-  if (!sidebarRight?.isExpanded()) return
+  if (!force && !sidebarRight?.isExpanded()) return
   workbenchWidenedSessions.add(sessionId)
-  setRightbarWidthRatio(0.56, 750)
-  setTimeout(() => setRightbarWidthRatio(0.56, 750), 60)
+  const applyWide = () => { setRightbarWidthRatio(0.62, 440, 820) }
+  applyWide()
+  setTimeout(applyWide, 80)
+  setTimeout(applyWide, 240)
 }
 
 function closeTaxSandboxTab(sessionId: string, { focusOnboarding = false }: { focusOnboarding?: boolean } = {}) {
@@ -393,7 +400,7 @@ function toggleOnboardingSidebar(sessionId: string) {
     return true
   }
   sidebar.openTabFromTarget(ONBOARDING_TAB, target)
-  if (workbenchClient.getState(sessionId)?.snapshot?.ready) widenWorkbenchOnce(sessionId)
+  if (workbenchClient.getState(sessionId)?.snapshot?.ready) widenWorkbenchOnce(sessionId, true)
   return true
 }
 
@@ -403,11 +410,11 @@ function openOnboarding(sessionId: string, { view }: { view?: OnboardingView; mo
   const target = sidebar?.commandTarget(null)
   if (!sidebar || !target || target.sessionId !== sessionId) return false
   if (sidebar.isExpanded() && sidebar.active()?.kind === ONBOARDING_TAB) {
-    if (workbenchClient.getState(sessionId)?.snapshot?.ready) widenWorkbenchOnce(sessionId)
+    if (workbenchClient.getState(sessionId)?.snapshot?.ready) widenWorkbenchOnce(sessionId, true)
     return true
   }
   sidebar.openTabFromTarget(ONBOARDING_TAB, target)
-  if (workbenchClient.getState(sessionId)?.snapshot?.ready) widenWorkbenchOnce(sessionId)
+  if (workbenchClient.getState(sessionId)?.snapshot?.ready) widenWorkbenchOnce(sessionId, true)
   return true
 }
 

@@ -1178,34 +1178,45 @@ export function createWorkbenchSankeyComponent({
         // 温和容错/存疑提示条
         gentleBanner,
 
-        // 紧凑单行 KPI 条
+        // 大字清晰 KPI 指标栏（3 等分大号金额，严格对齐 V1.1 色板）
         jsx('div', {
           className: 'ql-sankey-kpi',
           style: {
-            padding: '7px 16px',
-            background: '#FAFBF9',
+            padding: '10px 18px',
+            background: V11.paper,
             borderBottom: `1px solid ${V11.lineSoft}`,
-            display: 'flex',
-            alignItems: 'center',
-            gap: 18,
-            flexWrap: 'wrap',
+            display: 'grid',
+            gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+            gap: 14,
             flexShrink: 0,
           },
           children: displayModel.kpis.map(k => jsx('div', {
-            style: { display: 'inline-flex', alignItems: 'baseline', gap: 6 },
+            style: { display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0 },
             children: [
-              jsx('span', { className: 'ql-sankey-kpi-label', style: { fontSize: 11.5, color: V11.muted, fontWeight: 600 }, children: k.label }),
-              jsx('strong', {
-                className: 'ql-num ql-sankey-kpi-val',
-                style: {
-                  fontSize: 15.5,
-                  fontWeight: 800,
-                  letterSpacing: '-0.02em',
-                  color: k.tone === 'profit' ? '#1E7311' : k.tone === 'loss' ? '#C53030' : V11.ink,
-                },
-                children: k.value,
+              jsx('span', { className: 'ql-sankey-kpi-label', style: { fontSize: 12.5, color: V11.muted, fontWeight: 600 }, children: k.label }),
+              jsx('div', {
+                style: { display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' },
+                children: [
+                  jsx('strong', {
+                    className: 'ql-num ql-sankey-kpi-val',
+                    style: {
+                      fontSize: 22,
+                      fontWeight: 800,
+                      lineHeight: 1.15,
+                      letterSpacing: '-0.025em',
+                      color: k.tone === 'loss' ? V11.danger : V11.ink,
+                    },
+                    children: k.value,
+                  }),
+                  k.sub ? jsx('span', {
+                    className: 'ql-sankey-kpi-sub',
+                    style: k.tone === 'profit'
+                      ? { fontSize: 11.5, fontWeight: 650, color: V11.ink, background: V11.greenTint, padding: '1px 7px', borderRadius: 6, whiteSpace: 'nowrap' }
+                      : { fontSize: 12, color: V11.muted, whiteSpace: 'nowrap' },
+                    children: k.sub,
+                  }) : null,
+                ],
               }),
-              k.sub ? jsx('span', { className: 'ql-sankey-kpi-sub', style: { fontSize: 11, color: V11.muted }, children: k.sub }) : null,
             ],
           }, k.label)),
         }),

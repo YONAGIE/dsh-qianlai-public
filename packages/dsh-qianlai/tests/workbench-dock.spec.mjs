@@ -260,4 +260,107 @@ describe('C-6 conversation.input.dock 行动条与顶栏进度丸', () => {
     workbenchClient.setWorkingStatus('sess-auto-home', { active: true, label: '张姐正在处理您的对话安排…' })
     expect(workbenchClient.getState('sess-auto-home').subpage).toBe('home')
   })
+
+  it('顶部待办为核对流水（secondarySubpage=funds）时仍展示左对话「待确认 (N)」，空账期同步展示左对话「新手任务」抽屉', async () => {
+    const openSidebar = vi.fn()
+    const sendReply = vi.fn(async () => {})
+    const pickFiles = vi.fn(() => true)
+    const snapFundsAndEmpty = {
+      accepted: true,
+      ready: true,
+      activePeriod: '2026-11',
+      pill: { text: '11月账 · 待处理 1 项', tone: 'attention' },
+      dock: {
+        kind: 'unexplained_transaction',
+        label: '核对流水',
+        summary: '2026-11 还有 3 笔银行流水待核对用途。',
+        primaryAction: { label: '开始核对', intent: 'send-prompt', prompt: '核对 2026-11 未关联银行流水' },
+        secondarySubpage: 'funds',
+        secondaryLabel: '看资金对账',
+      },
+      sankey: { mode: 'empty' },
+      practice: {
+        completedIds: ['sankey'],
+        completedCount: 1,
+        totalCount: 6,
+        dailyCompletedCount: 0,
+        dailyTotalCount: 5,
+        allDone: false,
+      },
+      subpages: {
+        progress: {
+          exceptions: [
+            {
+              id: 'unexplained',
+              title: '尚有 3 笔银行流水待核对用途',
+              detail: '例如 2026-11-05 92,920.00 元。',
+              actionLabel: '逐笔核对流水',
+              intent: 'send-prompt',
+              prompt: '核对 2026-11 未关联银行流水',
+            },
+          ],
+          items: [],
+        },
+      },
+    }
+    const workbenchClient = createWorkbenchClient({
+      getConnection: () => ({ rpc: { call: async () => ({ ok: true, value: snapFundsAndEmpty }) } }),
+      openSidebar,
+      toggleSidebar: vi.fn(),
+      sendReply,
+      pickFiles,
+    })
+    await workbenchClient.refresh('sess-funds-dock')
+
+    const slots = []
+    let cursor = 0
+    const useState = (init) => {
+      const idx = cursor++
+      if (!(idx in slots)) slots[idx] = typeof init === 'function' ? init() : init
+      return [slots[idx], (next) => { slots[idx] = typeof next === 'function' ? next(slots[idx]) : next }]
+    }
+    let DockComponent
+    registerWorkbenchDock({
+      slots: {
+        inject(_name, mount) { mount() },
+        register(desc, component) {
+          if (desc.name === 'conversation.input.dock') DockComponent = component
+        },
+      },
+    }, {
+      jsx: (type, props) => ({ type, ...props }),
+      useEffect: () => {},
+      useState,
+      usePreset: () => 'moneycome-zhangjie',
+      workbenchClient,
+    })
+
+    const render = () => {
+      cursor = 0
+      return DockComponent({ sessionId: 'sess-funds-dock', useSessions: () => {} })
+    }
+
+    const closedTree = render()
+    const pendingBtn = collectButtons(closedTree).find(b => b['data-qianlai-dock-pending-toggle'] === 'true')
+    expect(pendingBtn).toBeDefined()
+    expect(pendingBtn.children).toBe('待确认 (1) ▾')
+    expect(collectText(closedTree)).not.toContain('看资金对账')
+
+    // 点「待确认 (1) ▾」在左对话弹出清单，不踢去右侧工作台
+    pendingBtn.onClick()
+    expect(openSidebar).not.toHaveBeenCalled()
+    expect(collectText(render())).toContain('尚有 3 笔银行流水待核对用途')
+
+    // 空账期左对话直接提供「新手任务 (1/6) ▾」抽屉入口，点选任一项直接喂进左对话
+    const practiceBtn = collectButtons(render()).find(b => b['data-qianlai-dock-practice-toggle'] === 'true')
+    expect(practiceBtn).toBeDefined()
+    expect(practiceBtn.children).toBe('新手任务 (1/6) ▾')
+    practiceBtn.onClick()
+    const practiceOpenTree = render()
+    expect(collectText(practiceOpenTree)).toContain('点一下直接体验')
+    const invoiceItem = collectButtons(practiceOpenTree).find(b => b['data-qianlai-dock-practice-item'] === 'invoice')
+    expect(invoiceItem).toBeDefined()
+    invoiceItem.onClick()
+    expect(sendReply).toHaveBeenCalledWith('sess-funds-dock', expect.stringContaining('新手演练'))
+  })
 })

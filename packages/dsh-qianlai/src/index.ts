@@ -421,6 +421,20 @@ export function apply(ctx: Context, config: Config = {}): void {
       const question = (questions[0] as { question?: unknown } | null | undefined)?.question
       if (questions.length > 1 || (typeof question === 'string' && asksSeveralFacts(question)))
         return '每次只确认一个事实，请只问当前阻塞的一项。'
+      const biasedOptionPattern = /[（([【]\s*(?:推荐|建议|首选|recommended)\s*[）)\]】]|(?:推荐选|建议选|优先选|强烈推荐|strongly recommended|\brecommended\b)/iu
+      for (const item of questions) {
+        const opts = (item as { options?: unknown } | null | undefined)?.options
+        if (!Array.isArray(opts)) continue
+        for (const opt of opts) {
+          const rec = opt as { label?: unknown; description?: unknown } | null | undefined
+          if (
+            (typeof rec?.label === 'string' && biasedOptionPattern.test(rec.label)) ||
+            (typeof rec?.description === 'string' && biasedOptionPattern.test(rec.description))
+          ) {
+            return '财务与税务事实确认必须实事求是、保持客观中立，严禁在选项中添加「（推荐）」等倾向性引导词。请去掉推荐字样后重新发起选择卡。'
+          }
+        }
+      }
       if (turn && typeof question === 'string' && question.trim()) {
         turn.question = 'waiting'
         if (execution.callId) turn.questionCallId = execution.callId

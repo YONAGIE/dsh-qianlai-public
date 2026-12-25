@@ -498,9 +498,9 @@ const GLOBAL_CSS = `
   .ql-sankey-badge { font-size: 12.5px !important; padding: 3px 10px !important; }
   .ql-sankey-hint { font-size: 12.5px !important; }
   .ql-sankey-action { font-size: 13px !important; padding: 5px 12px !important; }
-  .ql-sankey-kpi { padding: 10px 20px !important; gap: 24px !important; }
+  .ql-sankey-kpi { padding: 12px 20px !important; gap: 20px !important; }
   .ql-sankey-kpi-label { font-size: 13px !important; }
-  .ql-sankey-kpi-val { font-size: 18px !important; }
+  .ql-sankey-kpi-val { font-size: 25px !important; }
   .ql-sankey-kpi-sub { font-size: 12.5px !important; }
   .ql-sankey-drill { padding: 13px 20px !important; gap: 10px !important; }
   .ql-drill-title { font-size: 15px !important; }
@@ -530,10 +530,10 @@ const GLOBAL_CSS = `
   .ql-sankey-badge { font-size: 13.5px !important; padding: 4px 12px !important; }
   .ql-sankey-hint { font-size: 13.5px !important; }
   .ql-sankey-action { font-size: 14px !important; padding: 6px 14px !important; }
-  .ql-sankey-kpi { padding: 12px 24px !important; gap: 30px !important; }
-  .ql-sankey-kpi-label { font-size: 14.5px !important; }
-  .ql-sankey-kpi-val { font-size: 21px !important; }
-  .ql-sankey-kpi-sub { font-size: 13.5px !important; }
+  .ql-sankey-kpi { padding: 14px 24px !important; gap: 24px !important; }
+  .ql-sankey-kpi-label { font-size: 14px !important; }
+  .ql-sankey-kpi-val { font-size: 28px !important; }
+  .ql-sankey-kpi-sub { font-size: 13px !important; }
   .ql-sankey-drill { padding: 16px 24px !important; gap: 12px !important; }
   .ql-drill-title { font-size: 17px !important; }
   .ql-drill-amt { font-size: 16px !important; }

@@ -4,6 +4,7 @@ import { join } from 'node:path'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
+import { accountDigits, bankFromRef, sameBank } from '../src/bank-accounts.js'
 import { openBook, setCompanyFacts, setOpeningBalances } from '../src/book.js'
 import { CompanyOnboarding } from '../src/company-onboarding.js'
 import { apply } from '../src/index.js'
@@ -145,5 +146,12 @@ describe('动态阶段提示词与静态 cordis.patch.yml 瘦身', () => {
     } finally {
       dispose()
     }
+  })
+
+  it('带括号尾号的基本户与支行名归一化匹配同一银行户，避免资金子页重复裂卡', () => {
+    expect(accountDigits('招商银行基本户（尾号 5678）')).toBe('5678')
+    expect(bankFromRef('招商银行基本户（尾号 5678）')).toBe('招商银行基本户')
+    expect(sameBank('招商银行杭州高新支行 尾号 5678', bankFromRef('招商银行基本户（尾号 5678）'))).toBe(true)
+    expect(sameBank('中国工商银行杭州支行 尾号 5678', bankFromRef('招商银行基本户（尾号 5678）'))).toBe(false)
   })
 })
