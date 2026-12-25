@@ -43,7 +43,23 @@ export const V11 = {
   paper: '#F4F5F4',
   white: '#FFFFFF',
   danger: '#C94429',
+  // 1221 §1.2 白瓷柔光边界与中性分段槽
+  hairline: 'rgba(34, 44, 36, 0.08)',
+  segTrough: 'rgba(26, 28, 26, 0.052)',
 } as const
+
+/** 1221 §1.2 钱来官方白瓷多层次柔光投影（主容器 / 独立卡片 / 立体按钮 / 分段激活胶囊） */
+export const V11_PORCELAIN_SHADOW =
+  'inset 0 1px 0 #FFFFFF, inset 0 -1px 0 rgba(72, 87, 65, 0.03), 0 3px 6px rgba(72, 87, 65, 0.03), 0 14px 30px -18px rgba(72, 87, 65, 0.18)'
+
+export const V11_PORCELAIN_TILE_SHADOW =
+  'inset 0 1px 0 #FFFFFF, 0 2px 6px rgba(72, 87, 65, 0.04), 0 10px 22px -14px rgba(72, 87, 65, 0.15)'
+
+export const V11_PORCELAIN_BTN_SHADOW =
+  'inset 0 1px 0 rgba(255, 255, 255, 0.88), 0 1px 2px rgba(72, 87, 65, 0.05), 0 4px 10px -6px rgba(72, 87, 65, 0.14)'
+
+export const V11_PORCELAIN_TAB_SHADOW =
+  '0 1px 2px rgba(17, 24, 19, 0.06), 0 4px 10px -2px rgba(17, 24, 19, 0.08), inset 0 1px 0 #FFFFFF'
 
 /**
  * 注入给 DSH 宿主的 V1.1 钱来绿主题色阶。
@@ -368,8 +384,30 @@ const GLOBAL_CSS = `
 .ql-btn-ghost:hover:not(:disabled) { background: #F4F5F4 !important; border-color: #C2C7BE !important; }
 .ql-btn-soft:hover:not(:disabled) { background: #E3EED8 !important; }
 .ql-btn-ink:hover:not(:disabled) { background: #2A2D28 !important; }
-.ql-menu-card:hover { border-color: #C2C7BE !important; transform: translateY(-1px); box-shadow: 0 3px 10px rgba(26, 28, 26, 0.05); }
-.ql-pill-tab:hover:not(:disabled) { border-color: #C2C7BE !important; }
+.ql-brief-entry:hover:not(:disabled) {
+  transform: translateY(-1px);
+  border-color: rgba(92, 187, 58, 0.42) !important;
+  box-shadow: inset 0 1px 0 #FFFFFF, 0 0 0 3px rgba(26, 28, 26, 0.04), 0 8px 18px -10px rgba(72, 87, 65, 0.24) !important;
+}
+.ql-porcelain-btn:hover:not(:disabled) {
+  border-color: rgba(34, 44, 36, 0.18) !important;
+  box-shadow: inset 0 1px 0 #FFFFFF, 0 0 0 3px rgba(26, 28, 26, 0.04), 0 4px 10px -6px rgba(72, 87, 65, 0.18) !important;
+}
+.ql-sankey-kpi-card {
+  transition: transform 180ms ease, box-shadow 180ms ease, border-color 180ms ease;
+}
+.ql-sankey-kpi-card:hover {
+  transform: translateY(-1px);
+  box-shadow: inset 0 1px 0 #FFFFFF, 0 4px 10px rgba(72, 87, 65, 0.06), 0 12px 24px -14px rgba(72, 87, 65, 0.20) !important;
+}
+.ql-menu-card:hover {
+  border-color: #CFE2C1 !important;
+  transform: translateY(-2px);
+  box-shadow: inset 0 1px 0 #FFFFFF, 0 3px 8px rgba(72, 87, 65, 0.06), 0 12px 24px -14px rgba(72, 87, 65, 0.22) !important;
+}
+.ql-pill-tab:hover:not(:disabled):not([aria-selected="true"]) {
+  background: rgba(255, 255, 255, 0.62) !important;
+}
 .ql-brief-prompt:hover { background: #9AE36D !important; border-color: #9AE36D !important; transform: translateY(-1px); }
 .ql-dialog::backdrop { background: rgba(26, 28, 26, 0.46); backdrop-filter: blur(7px); }
 .ql-brief-dialog::backdrop { background: rgba(26, 28, 26, 0.48); backdrop-filter: blur(7px); }
@@ -431,6 +469,7 @@ const GLOBAL_CSS = `
 @media (prefers-reduced-motion: reduce) {
   .ql-live-dot, .ql-live-changed, .ql-live-strip-working, .ql-live-strip-updated { animation: none !important; }
   .ql-live-strip-working::after { animation: none !important; display: none !important; }
+  .ql-brief-entry:hover, .ql-sankey-kpi-card:hover, .ql-menu-card:hover { transform: none !important; }
 }
 /* 右侧所有二级子页：限制超宽留白、保护半屏不裁切，并随容器宽窄自动放大字号 */
 .ql-subpage {
@@ -490,17 +529,18 @@ const GLOBAL_CSS = `
 }
 /* 宽栏与全屏放大模式：顶部与底部内容随桑基图 SVG 同比例放大，避免全屏时下方字号显得过小 */
 @container (min-width: 960px) {
-  .ql-wb-header { padding-bottom: 6px !important; gap: 12px !important; }
-  .ql-wb-company { font-size: 17.5px !important; }
-  .ql-wb-meta { font-size: 13px !important; }
+  .ql-wb-header { padding: 11px 16px !important; gap: 12px !important; }
+  .ql-wb-company { font-size: 17px !important; }
+  .ql-wb-meta { font-size: 12.5px !important; }
   .ql-wb-header .ql-pill-tab, .ql-wb-header button { font-size: 13px !important; padding: 5px 12px !important; }
-  .ql-sankey-title { font-size: 17.5px !important; }
+  .ql-sankey-title { font-size: 17px !important; }
   .ql-sankey-badge { font-size: 12.5px !important; padding: 3px 10px !important; }
   .ql-sankey-hint { font-size: 12.5px !important; }
   .ql-sankey-action { font-size: 13px !important; padding: 5px 12px !important; }
-  .ql-sankey-kpi { padding: 12px 20px !important; gap: 20px !important; }
+  .ql-sankey-kpi { padding: 14px 18px !important; gap: 12px !important; }
+  .ql-sankey-kpi-card { padding: 13px 16px !important; }
   .ql-sankey-kpi-label { font-size: 13px !important; }
-  .ql-sankey-kpi-val { font-size: 25px !important; }
+  .ql-sankey-kpi-val { font-size: 26px !important; }
   .ql-sankey-kpi-sub { font-size: 12.5px !important; }
   .ql-sankey-drill { padding: 13px 20px !important; gap: 10px !important; }
   .ql-drill-title { font-size: 15px !important; }
@@ -522,17 +562,18 @@ const GLOBAL_CSS = `
   .ql-menu-sub { font-size: 12.5px !important; }
 }
 @container (min-width: 1260px) {
-  .ql-wb-header { padding-bottom: 8px !important; gap: 14px !important; }
-  .ql-wb-company { font-size: 20px !important; }
-  .ql-wb-meta { font-size: 14px !important; }
+  .ql-wb-header { padding: 12px 18px !important; gap: 14px !important; }
+  .ql-wb-company { font-size: 19px !important; }
+  .ql-wb-meta { font-size: 13.5px !important; }
   .ql-wb-header .ql-pill-tab, .ql-wb-header button { font-size: 14px !important; padding: 6px 14px !important; }
   .ql-sankey-title { font-size: 19px !important; }
   .ql-sankey-badge { font-size: 13.5px !important; padding: 4px 12px !important; }
   .ql-sankey-hint { font-size: 13.5px !important; }
   .ql-sankey-action { font-size: 14px !important; padding: 6px 14px !important; }
-  .ql-sankey-kpi { padding: 14px 24px !important; gap: 24px !important; }
+  .ql-sankey-kpi { padding: 16px 22px !important; gap: 14px !important; }
+  .ql-sankey-kpi-card { padding: 15px 18px !important; }
   .ql-sankey-kpi-label { font-size: 14px !important; }
-  .ql-sankey-kpi-val { font-size: 28px !important; }
+  .ql-sankey-kpi-val { font-size: 29px !important; }
   .ql-sankey-kpi-sub { font-size: 13px !important; }
   .ql-sankey-drill { padding: 16px 24px !important; gap: 12px !important; }
   .ql-drill-title { font-size: 17px !important; }

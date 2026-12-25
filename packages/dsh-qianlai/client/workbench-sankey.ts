@@ -15,7 +15,16 @@ import {
   type SankeyTrialItem,
   type SankeyTrialLevers,
 } from '../src/sankey-trial.js'
-import { V11, V11_GHOST_BUTTON, V11_PRIMARY_BUTTON, V11_SOFT_GREEN_BUTTON, v11BadgeStyle } from './brand-v11.js'
+import {
+  qlIcon,
+  V11,
+  V11_GHOST_BUTTON,
+  V11_PORCELAIN_SHADOW,
+  V11_PORCELAIN_TILE_SHADOW,
+  V11_PRIMARY_BUTTON,
+  V11_SOFT_GREEN_BUTTON,
+  v11BadgeStyle,
+} from './brand-v11.js'
 import type {
   JsxFn,
   SankeyLinkData,
@@ -1026,14 +1035,14 @@ export function createWorkbenchSankeyComponent({
       'data-qianlai-sankey-trial': isTrial ? 'true' : 'false',
       style: {
         background: V11.white,
-        border: isTrial ? '1px solid #C8E3B5' : `1px solid ${V11.line}`,
-        borderRadius: 16,
-        boxShadow: '0 6px 24px rgba(22, 30, 22, 0.04)',
+        border: isTrial ? `1px solid ${V11.greenBorder}` : `1px solid ${V11.hairline}`,
+        borderRadius: 18,
+        boxShadow: V11_PORCELAIN_SHADOW,
         overflow: 'hidden',
         display: 'flex',
         flexDirection: 'column',
         flex: '1 1 auto',
-        minHeight: 360,
+        minHeight: 350,
       },
       children: [
         // 隐藏的沙盘文件选择器（仅走无状态试算 RPC，绝不直接入正式账本）
@@ -1045,11 +1054,12 @@ export function createWorkbenchSankeyComponent({
           onChange: (ev: { target: { files?: FileList | null } }) => { void handleTrialFile(ev.target.files?.[0]) },
         }),
 
-        // 顶部标题行
+        // 顶部标题行（1221 白瓷微绿晨光头 + 深墨钱来绿徽标 + 精致状态胶囊）
         jsx('div', {
           style: {
-            padding: '11px 16px 9px',
-            borderBottom: `1px solid ${V11.lineSoft}`,
+            padding: '12px 18px 11px',
+            background: 'radial-gradient(ellipse 46% 160% at 6% 0%, rgba(154, 227, 109, 0.16) 0%, rgba(255, 255, 255, 0) 68%), #FFFFFF',
+            borderBottom: `1px solid ${V11.hairline}`,
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
@@ -1061,27 +1071,84 @@ export function createWorkbenchSankeyComponent({
             jsx('div', {
               style: { display: 'flex', alignItems: 'center', gap: 9, flexWrap: 'wrap' },
               children: [
+                jsx('span', {
+                  'aria-hidden': true,
+                  style: {
+                    width: 26,
+                    height: 26,
+                    borderRadius: 8,
+                    background: V11.ink,
+                    color: V11.green,
+                    boxShadow: '0 3px 8px rgba(26, 28, 26, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.14)',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    flexShrink: 0,
+                  },
+                  children: qlIcon(jsx, 'spark', 13.5),
+                }),
                 jsx('h3', {
                   className: 'ql-sankey-title',
-                  style: { margin: 0, fontSize: 15.5, fontWeight: 800, letterSpacing: '-0.02em', color: V11.ink },
+                  style: { margin: 0, fontSize: 16, fontWeight: 800, letterSpacing: '-0.02em', color: V11.ink },
                   children: displayModel.title,
                 }),
                 jsx('span', {
                   className: 'ql-sankey-badge',
-                  style: displayModel.badgeTone === 'amber'
+                  style: badgeTone === 'attention'
                     ? {
                         display: 'inline-flex',
                         alignItems: 'center',
-                        padding: '2px 8px',
+                        gap: 6,
+                        padding: '3px 10px',
                         borderRadius: 999,
-                        fontSize: 11,
-                        fontWeight: 700,
-                        background: '#FFF9EE',
-                        color: '#9A5B06',
-                        border: '1px solid #F2D7A5',
+                        fontSize: 11.5,
+                        fontWeight: 650,
+                        background: V11.coralTint,
+                        color: V11.ink,
+                        border: `1px solid ${V11.coralBorder}`,
+                        whiteSpace: 'nowrap',
                       }
-                    : v11BadgeStyle(badgeTone),
-                  children: displayModel.badge,
+                    : badgeTone === 'neutral'
+                      ? {
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 6,
+                          padding: '3px 10px',
+                          borderRadius: 999,
+                          fontSize: 11.5,
+                          fontWeight: 600,
+                          background: V11.white,
+                          color: V11.body,
+                          border: `1px solid ${V11.hairline}`,
+                          boxShadow: 'inset 0 1px 0 #FFFFFF, 0 1px 2px rgba(72, 87, 65, 0.04)',
+                          whiteSpace: 'nowrap',
+                        }
+                      : {
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 6,
+                          padding: '3px 10px',
+                          borderRadius: 999,
+                          fontSize: 11.5,
+                          fontWeight: 650,
+                          background: V11.greenTint,
+                          color: V11.ink,
+                          border: `1px solid ${V11.greenBorder}`,
+                          whiteSpace: 'nowrap',
+                        },
+                  children: [
+                    jsx('span', {
+                      'aria-hidden': true,
+                      style: {
+                        width: 6,
+                        height: 6,
+                        borderRadius: '50%',
+                        background: badgeTone === 'attention' ? V11.coralDeep : V11.greenDeep,
+                        flexShrink: 0,
+                      },
+                    }),
+                    displayModel.badge,
+                  ],
                 }),
               ],
             }),
@@ -1090,9 +1157,9 @@ export function createWorkbenchSankeyComponent({
               children: [
                 jsx('span', {
                   className: 'ql-sankey-hint',
-                  style: { fontSize: 11, color: V11.muted },
+                  style: { fontSize: 11.5, color: V11.muted },
                   children: isEmpty
-                    ? '先体验资金流向图，记账落账后自动切换真账图'
+                    ? '记账落账后自动切换真账图'
                     : isTrial
                       ? '悬停亮路径 · 点击节点下钻或改数'
                       : '悬停亮路径 · 点击节点下钻明细与测算',
@@ -1115,8 +1182,8 @@ export function createWorkbenchSankeyComponent({
           'data-qianlai-sankey-trial-bar': true,
           style: {
             padding: '7px 16px',
-            background: 'linear-gradient(90deg, #F3FBE9 0%, #FAFDF6 100%)',
-            borderBottom: '1px solid #D7EBC7',
+            background: 'linear-gradient(90deg, #EEF4E7 0%, #FFFFFF 100%)',
+            borderBottom: `1px solid ${V11.greenBorder}`,
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
@@ -1127,10 +1194,11 @@ export function createWorkbenchSankeyComponent({
           },
           children: [
             jsx('div', {
-              style: { display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', color: '#275E18' },
+              style: { display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', color: V11.ink },
               children: [
-                jsx('strong', { style: { fontWeight: 750 }, children: '● 独立演示沙盘' }),
-                jsx('span', { style: { color: '#456B3B' }, children: `${trialDraft.sourceLabel}（不写入正式账本、不影响张姐记忆）` }),
+                jsx('span', { 'aria-hidden': true, style: { width: 6, height: 6, borderRadius: '50%', background: V11.greenDeep, flexShrink: 0 } }),
+                jsx('strong', { style: { fontWeight: 750 }, children: '独立演示沙盘' }),
+                jsx('span', { style: { color: V11.body }, children: `${trialDraft.sourceLabel}（不写入正式账本、不影响张姐记忆）` }),
                 trialDraft.rawPreviewLines?.length ? jsx('button', {
                   type: 'button',
                   className: 'ql-btn-ghost',
@@ -1190,47 +1258,135 @@ export function createWorkbenchSankeyComponent({
         // 温和容错/存疑提示条
         gentleBanner,
 
-        // 大字清晰 KPI 指标栏（3 等分大号金额，严格对齐 V1.1 色板）
+        // 1221 三张独立白瓷柔光 KPI 卡片（对标 .biz-kpi-grid + .biz-kpi-card.is-accent，净白白瓷 + 品牌绿利润焦点）
         jsx('div', {
           className: 'ql-sankey-kpi',
           style: {
-            padding: '10px 18px',
+            padding: '12px 16px',
             background: V11.paper,
-            borderBottom: `1px solid ${V11.lineSoft}`,
+            borderBottom: `1px solid ${V11.hairline}`,
             display: 'grid',
             gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
-            gap: 14,
+            gap: 10,
             flexShrink: 0,
           },
-          children: displayModel.kpis.map(k => jsx('div', {
-            style: { display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0 },
-            children: [
-              jsx('span', { className: 'ql-sankey-kpi-label', style: { fontSize: 12.5, color: V11.muted, fontWeight: 600 }, children: k.label }),
-              jsx('div', {
-                style: { display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' },
-                children: [
-                  jsx('strong', {
-                    className: 'ql-num ql-sankey-kpi-val',
-                    style: {
-                      fontSize: 22,
-                      fontWeight: 800,
-                      lineHeight: 1.15,
-                      letterSpacing: '-0.025em',
-                      color: k.tone === 'loss' ? V11.danger : V11.ink,
-                    },
-                    children: k.value,
-                  }),
-                  k.sub ? jsx('span', {
-                    className: 'ql-sankey-kpi-sub',
-                    style: k.tone === 'profit'
-                      ? { fontSize: 11.5, fontWeight: 650, color: V11.ink, background: V11.greenTint, padding: '1px 7px', borderRadius: 6, whiteSpace: 'nowrap' }
-                      : { fontSize: 12, color: V11.muted, whiteSpace: 'nowrap' },
-                    children: k.sub,
-                  }) : null,
-                ],
-              }),
-            ],
-          }, k.label)),
+          children: displayModel.kpis.map((k, idx) => {
+            const isNet = idx === 2 || k.tone === 'profit' || k.tone === 'loss'
+            const isLoss = k.tone === 'loss'
+            const isRevenue = idx === 0
+            const dotBg = isNet
+              ? V11.white
+              : isRevenue
+                ? V11.blueTint
+                : V11.coralTint
+            const dotColor = isNet
+              ? (isLoss ? V11.coralDeep : V11.greenDeep)
+              : isRevenue
+                ? V11.blueDeep
+                : V11.coralDeep
+            const dotBorder = isNet
+              ? `1px solid ${isLoss ? V11.coralBorder : V11.greenBorder}`
+              : '1px solid transparent'
+            const cardBg = isNet
+              ? (isLoss
+                ? 'linear-gradient(135deg, #FDECE7 0%, #FFFFFF 78%)'
+                : 'linear-gradient(135deg, #EEF4E7 0%, #FFFFFF 78%)')
+              : V11.white
+            const cardBorder = isNet
+              ? (isLoss ? `1px solid ${V11.coralBorder}` : `1px solid ${V11.greenBorder}`)
+              : `1px solid ${V11.hairline}`
+            return jsx('div', {
+              className: 'ql-sankey-kpi-card',
+              style: {
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 5,
+                minWidth: 0,
+                padding: '11px 14px',
+                borderRadius: 13,
+                background: cardBg,
+                border: cardBorder,
+                boxShadow: V11_PORCELAIN_TILE_SHADOW,
+              },
+              children: [
+                jsx('div', {
+                  style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 },
+                  children: [
+                    jsx('span', { className: 'ql-sankey-kpi-label', style: { fontSize: 12.5, color: V11.muted, fontWeight: 650 }, children: k.label }),
+                    jsx('span', {
+                      'aria-hidden': true,
+                      style: {
+                        width: 20,
+                        height: 20,
+                        borderRadius: 999,
+                        background: dotBg,
+                        border: dotBorder,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        flexShrink: 0,
+                      },
+                      children: jsx('span', {
+                        style: { width: 7, height: 7, borderRadius: '50%', background: dotColor },
+                      }),
+                    }),
+                  ],
+                }),
+                jsx('div', {
+                  style: { display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' },
+                  children: [
+                    jsx('strong', {
+                      className: 'ql-num ql-sankey-kpi-val',
+                      style: {
+                        fontSize: 23,
+                        fontWeight: 800,
+                        lineHeight: 1.15,
+                        letterSpacing: '-0.025em',
+                        color: isLoss ? V11.danger : V11.ink,
+                      },
+                      children: k.value,
+                    }),
+                    k.sub ? jsx('span', {
+                      className: 'ql-sankey-kpi-sub',
+                      style: k.tone === 'profit'
+                        ? {
+                            fontSize: 11.5,
+                            fontWeight: 650,
+                            color: V11.ink,
+                            background: V11.white,
+                            border: `1px solid ${V11.greenBorder}`,
+                            padding: '1px 8px',
+                            borderRadius: 999,
+                            whiteSpace: 'nowrap',
+                          }
+                        : isLoss
+                          ? {
+                              fontSize: 11.5,
+                              fontWeight: 650,
+                              color: V11.danger,
+                              background: V11.white,
+                              border: `1px solid ${V11.coralBorder}`,
+                              padding: '1px 8px',
+                              borderRadius: 999,
+                              whiteSpace: 'nowrap',
+                            }
+                          : {
+                              fontSize: 11.5,
+                              fontWeight: 550,
+                              color: V11.muted,
+                              background: isNet ? V11.white : V11.paper,
+                              border: `1px solid ${V11.hairline}`,
+                              padding: '1px 8px',
+                              borderRadius: 999,
+                              whiteSpace: 'nowrap',
+                            },
+                      children: k.sub,
+                    }) : null,
+                  ],
+                }),
+              ],
+            }, k.label)
+          }),
         }),
 
         // 互动经营推演筹码条（仅在试玩/沙盘态且有图时展示，0 Token 1ms 实时拉动流光）
@@ -1309,13 +1465,13 @@ export function createWorkbenchSankeyComponent({
             'data-qianlai-sankey-empty': true,
             style: {
               position: 'relative',
-              background: 'linear-gradient(180deg, #FCFDFB 0%, #FFFFFF 100%)',
+              background: 'radial-gradient(ellipse 66% 52% at 50% 0%, rgba(154, 227, 109, 0.08) 0%, #FFFFFF 70%)',
               flex: '1 1 auto',
-              minHeight: 280,
+              minHeight: 248,
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              padding: '24px 20px',
+              padding: '14px 18px',
               overflow: 'hidden',
             },
             children: [
@@ -1401,7 +1557,7 @@ export function createWorkbenchSankeyComponent({
                   jsx('rect', { x: 898, y: 356, width: 8, height: 40, rx: 4, fill: '#FDBA74', opacity: 0.55 }, 'n12'),
                 ],
               }, 'blueprint'),
-              // 居中干净只读空态卡（严格遵守「左对话操作、右侧工作台纯展示」原则，不在右侧抢占主操作按钮）
+              // 居中干净只读白瓷磨砂卡（严格遵守「左对话操作、右侧工作台纯展示」原则，不在右侧抢占主操作按钮）
               jsx('div', {
                 'data-qianlai-sankey-empty-status': 'true',
                 style: {
@@ -1410,12 +1566,12 @@ export function createWorkbenchSankeyComponent({
                   maxWidth: 440,
                   width: 'min(440px, 92%)',
                   background: 'rgba(255, 255, 255, 0.94)',
-                  backdropFilter: 'blur(10px)',
-                  WebkitBackdropFilter: 'blur(10px)',
-                  border: `1px solid ${V11.line}`,
-                  borderRadius: 14,
-                  padding: '22px 24px',
-                  boxShadow: '0 8px 24px rgba(26, 28, 26, 0.06)',
+                  backdropFilter: 'blur(12px)',
+                  WebkitBackdropFilter: 'blur(12px)',
+                  border: `1px solid ${V11.hairline}`,
+                  borderRadius: 16,
+                  padding: '20px 24px',
+                  boxShadow: V11_PORCELAIN_SHADOW,
                   textAlign: 'center',
                   display: 'flex',
                   flexDirection: 'column',

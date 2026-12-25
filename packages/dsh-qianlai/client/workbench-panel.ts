@@ -1,13 +1,18 @@
 import {
   formatCurrency,
   formatMoney,
+  qlBrandSymbol,
   qlIcon,
   V11,
   V11_GHOST_BUTTON,
+  V11_PORCELAIN_BTN_SHADOW,
+  V11_PORCELAIN_TAB_SHADOW,
+  V11_PORCELAIN_TILE_SHADOW,
   V11_PRIMARY_BUTTON,
   V11_SOFT_GREEN_BUTTON,
   v11BadgeStyle,
   v11DotColor,
+  v11IconBadge,
   type QlIconName,
   type V11BadgeTone,
 } from './brand-v11.js'
@@ -247,50 +252,101 @@ export function createWorkbenchPanelComponents({
         containerType: 'inline-size',
       },
       children: [
-        // 第 1 层：极简单行企业头 + 账期切换胶囊 + 老板简报 + 企业档案入口
+        // 第 1 层：1221 白瓷柔光企业顶栏（纯黑官方 Logo 徽章 + 立体中性账期分段槽 + 品牌微绿老板简报焦点入口）
         jsx('header', {
           className: 'ql-wb-header',
-          style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingBottom: 4, flexShrink: 0 },
+          style: {
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '10px 12px',
+            padding: '10px 14px',
+            borderRadius: 15,
+            border: `1px solid ${V11.hairline}`,
+            background: 'radial-gradient(ellipse 42% 150% at 3% 0%, rgba(154, 227, 109, 0.16) 0%, rgba(255, 255, 255, 0) 64%), #FFFFFF',
+            boxShadow: V11_PORCELAIN_TILE_SHADOW,
+            flexShrink: 0,
+          },
           children: [
             jsx('div', {
-              style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10, minWidth: 0, flex: '1 1 200px' },
+              style: { display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: '1 1 210px' },
               children: [
+                jsx('span', {
+                  'aria-hidden': true,
+                  style: {
+                    width: 34,
+                    height: 34,
+                    borderRadius: 10,
+                    background: 'linear-gradient(145deg, #EEF4E7 0%, #FFFFFF 100%)',
+                    border: `1px solid ${V11.greenBorder}`,
+                    boxShadow: 'inset 0 1px 0 #FFFFFF',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    flexShrink: 0,
+                  },
+                  children: qlBrandSymbol(jsx, 18),
+                }),
                 jsx('div', {
-                  style: { display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap', minWidth: 0 },
+                  style: { display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 },
                   children: [
-                    jsx('strong', { className: 'ql-wb-company', style: { fontSize: 15, fontWeight: 800, color: primary, lineHeight: 1.3 }, children: snapshot.company?.name || '张姐工作台' }),
+                    jsx('strong', {
+                      className: 'ql-wb-company',
+                      style: { fontSize: 15, fontWeight: 800, color: primary, lineHeight: 1.25, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+                      children: snapshot.company?.name || '张姐工作台',
+                    }),
                     snapshot.company?.taxpayerIdentity ? jsx('span', {
                       className: 'ql-wb-meta',
-                      style: { fontSize: 11.5, color: muted },
+                      style: { fontSize: 11.5, color: muted, lineHeight: 1.3, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
                       children: [snapshot.company.taxpayerIdentity, snapshot.company.accountingSystem].filter(Boolean).join(' · '),
                     }) : null,
                   ],
                 }),
+              ],
+            }),
+            jsx('div', {
+              style: { display: 'inline-flex', alignItems: 'center', gap: 7, flexShrink: 0, flexWrap: 'wrap' },
+              children: [
                 periods.length > 0 ? jsx('div', {
                   role: 'tablist',
                   'aria-label': '切换账期',
-                  style: { display: 'inline-flex', flexWrap: 'wrap', gap: 4, alignItems: 'center', background: V11.paper, border: `1px solid ${V11.lineSoft}`, padding: 3, borderRadius: 10 },
+                  style: {
+                    display: 'inline-flex',
+                    flexWrap: 'wrap',
+                    gap: 2,
+                    alignItems: 'center',
+                    background: V11.segTrough,
+                    border: `1px solid ${V11.hairline}`,
+                    boxShadow: 'inset 0 1px 2px rgba(17, 24, 19, 0.05)',
+                    padding: 3,
+                    borderRadius: 11,
+                  },
                   children: [
-                    ...visiblePeriods.map(p => jsx('button', {
-                      type: 'button',
-                      role: 'tab',
-                      className: 'ql-pill-tab',
-                      'aria-selected': p.periodKey === snapshot.activePeriod,
-                      'data-qianlai-period': p.periodKey,
-                      disabled: loading,
-                      onClick: () => void workbenchClient.refresh(sessionId, p.periodKey),
-                      style: {
-                        ...pillButton(p.periodKey === snapshot.activePeriod),
-                        border: 'none',
-                        borderRadius: 8,
-                        padding: '3px 10px',
-                        fontSize: 11.5,
-                        background: p.periodKey === snapshot.activePeriod ? surface : 'transparent',
-                        color: p.periodKey === snapshot.activePeriod ? primary : muted,
-                        boxShadow: p.periodKey === snapshot.activePeriod ? '0 1px 3px rgba(26,28,26,0.08)' : 'none',
-                      },
-                      children: p.label + (p.closed ? ' · 已结' : ''),
-                    }, p.periodKey)),
+                    ...visiblePeriods.map(p => {
+                      const active = p.periodKey === snapshot.activePeriod
+                      return jsx('button', {
+                        type: 'button',
+                        role: 'tab',
+                        className: 'ql-pill-tab',
+                        'aria-selected': active,
+                        'data-qianlai-period': p.periodKey,
+                        disabled: loading,
+                        onClick: () => void workbenchClient.refresh(sessionId, p.periodKey),
+                        style: {
+                          ...pillButton(active),
+                          border: 'none',
+                          borderRadius: 8,
+                          padding: '4px 11px',
+                          fontSize: 12,
+                          fontWeight: active ? 700 : 550,
+                          background: active ? surface : 'transparent',
+                          color: active ? V11.ink : muted,
+                          boxShadow: active ? V11_PORCELAIN_TAB_SHADOW : 'none',
+                        },
+                        children: p.label + (p.closed ? ' · 已结' : ''),
+                      }, p.periodKey)
+                    }),
                     periods.length > 4 ? jsx('button', {
                       type: 'button',
                       className: 'ql-btn-ghost',
@@ -300,44 +356,99 @@ export function createWorkbenchPanelComponents({
                     }, 'more-periods') : null,
                   ],
                 }) : null,
-              ],
-            }),
-            jsx('div', {
-              style: { display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0, flexWrap: 'wrap' },
-              children: [
                 typeof onOpenBriefing === 'function' ? jsx('button', {
                   type: 'button',
-                  className: 'ql-btn-soft',
+                  className: 'ql-brief-entry',
                   'data-qianlai-open-briefing': 'home',
                   onClick: () => onOpenBriefing('month'),
-                  style: { ...V11_SOFT_GREEN_BUTTON, padding: '5px 12px', fontSize: 12.5, display: 'inline-flex', alignItems: 'center', gap: 5 },
-                  children: [qlIcon(jsx, 'brief', 14), '老板简报'],
+                  style: {
+                    font: 'inherit',
+                    fontSize: 12.5,
+                    fontWeight: 700,
+                    padding: '5px 12px',
+                    borderRadius: 10,
+                    border: `1px solid ${V11.greenBorder}`,
+                    background: 'radial-gradient(ellipse 92px 44px at 100% 0%, rgba(182, 239, 143, 0.52) 0%, rgba(182, 239, 143, 0.14) 54%, transparent 100%), linear-gradient(180deg, #FFFFFF 0%, #EEF4E7 100%)',
+                    color: V11.ink,
+                    boxShadow: V11_PORCELAIN_BTN_SHADOW,
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    whiteSpace: 'nowrap',
+                    transition: 'transform 160ms ease, border-color 160ms ease, box-shadow 160ms ease',
+                  },
+                  children: [
+                    jsx('span', { 'aria-hidden': true, style: { width: 6, height: 6, borderRadius: '50%', background: V11.greenDeep, flexShrink: 0 } }),
+                    qlIcon(jsx, 'brief', 14),
+                    '老板简报',
+                  ],
                 }) : null,
                 typeof onTogglePractice === 'function' ? jsx('button', {
                   type: 'button',
                   className: practiceOpen
                     ? 'ql-btn-primary'
-                    : changedSet.has('practice') ? 'ql-btn-ghost ql-live-changed' : 'ql-btn-ghost',
+                    : changedSet.has('practice') ? 'ql-porcelain-btn ql-live-changed' : 'ql-porcelain-btn',
                   'data-qianlai-open-practice': 'header',
                   'aria-expanded': Boolean(practiceOpen),
                   onClick: onTogglePractice,
                   style: practiceOpen
-                    ? { ...V11_PRIMARY_BUTTON, padding: '5px 12px', fontSize: 12.5, fontWeight: 700 }
-                    : practice?.allDone
-                      ? { ...V11_GHOST_BUTTON, padding: '5px 12px', fontSize: 12.5 }
-                      : { ...V11_SOFT_GREEN_BUTTON, padding: '5px 12px', fontSize: 12.5 },
+                    ? { ...V11_PRIMARY_BUTTON, padding: '5px 12px', fontSize: 12.5, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 5 }
+                    : {
+                        font: 'inherit',
+                        fontSize: 12.5,
+                        fontWeight: 600,
+                        padding: '4px 10px',
+                        borderRadius: 10,
+                        border: `1px solid ${V11.hairline}`,
+                        background: surface,
+                        color: V11.ink,
+                        boxShadow: V11_PORCELAIN_BTN_SHADOW,
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 6,
+                        whiteSpace: 'nowrap',
+                        transition: 'border-color 150ms ease, box-shadow 150ms ease',
+                      },
                   children: practiceOpen
                     ? `收起演练${practice ? ` ${practice.completedCount}/${practice.totalCount}` : ''} ▴`
                     : practice
-                      ? (practice.allDone ? '✓ 演练 6/6' : `新手演练 ${practice.completedCount}/${practice.totalCount}`)
+                      ? (practice.allDone
+                        ? [
+                            jsx('span', { 'aria-hidden': true, style: { width: 6, height: 6, borderRadius: '50%', background: V11.greenDeep, flexShrink: 0 } }),
+                            '演练 6/6',
+                          ]
+                        : [
+                            '新手演练',
+                            jsx('span', {
+                              className: 'ql-num',
+                              style: {
+                                padding: '1px 7px',
+                                borderRadius: 999,
+                                background: V11.greenTint,
+                                color: V11.ink,
+                                fontSize: 11,
+                                fontWeight: 700,
+                                lineHeight: 1.4,
+                              },
+                              children: `${practice.completedCount}/${practice.totalCount}`,
+                            }),
+                          ])
                       : '新手演练',
                 }) : null,
                 jsx('button', {
                   type: 'button',
-                  className: 'ql-btn-ghost',
+                  className: 'ql-porcelain-btn',
                   'data-qianlai-nav': 'profile',
                   onClick: () => workbenchClient.setSubpage(sessionId, 'profile'),
-                  style: { ...V11_GHOST_BUTTON, padding: '5px 12px', fontSize: 12.5 },
+                  style: {
+                    ...V11_GHOST_BUTTON,
+                    padding: '5px 11px',
+                    fontSize: 12.5,
+                    border: `1px solid ${V11.hairline}`,
+                    boxShadow: V11_PORCELAIN_BTN_SHADOW,
+                  },
                   children: '企业档案 ›',
                 }),
               ],
@@ -392,17 +503,18 @@ export function createWorkbenchPanelComponents({
           }),
         }) : null,
 
-        // 第 3 层：V1.1 净白一行「本月下一步行动条」（左 3px 语义细条，绝不用彩色套框；新手演练已归位左对话行动条与本页顶栏）
+        // 第 3 层：1221 白瓷柔光「本月下一步行动条」（左 3px 语义细条，绝不用彩色套框）
         jsx('section', {
           'aria-label': '本月状态结论',
           'data-qianlai-workbench-hero': true,
           className: changedSet.has('hero') ? 'ql-wb-hero ql-live-changed' : 'ql-wb-hero',
           style: {
-            border,
+            border: `1px solid ${V11.hairline}`,
             borderLeft: `3px solid ${heroAttention ? V11.coralDeep : V11.greenDeep}`,
-            borderRadius: 12,
-            padding: '10px 14px',
+            borderRadius: 14,
+            padding: '10px 15px',
             background: surface,
+            boxShadow: V11_PORCELAIN_TILE_SHADOW,
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
@@ -456,20 +568,13 @@ export function createWorkbenchPanelComponents({
           ],
         }),
 
-        // 第 4 层：横排 4 格净白轻量底座（V1.1 官方四色圆点）
+        // 第 4 层：横排 4 格 1221 白瓷柔光底座（配 V1.1 分类浅底圆角徽标）
         jsx('nav', {
           'aria-label': '工作台明细入口',
           className: 'ql-wb-dock',
           style: { flexShrink: 0 },
           children: menu.map(row => {
             const vis = menuVisual(row.key, row.tone)
-            const dotColor = row.tone === 'attention'
-              ? V11.coralDeep
-              : row.key === 'funds'
-                ? V11.blueDeep
-                : row.key === 'reports'
-                  ? V11.purpleDeep
-                  : V11.greenDeep
             return jsx('button', {
               type: 'button',
               className: changedSet.has(row.key) ? 'ql-menu-card ql-live-changed' : 'ql-menu-card',
@@ -478,17 +583,18 @@ export function createWorkbenchPanelComponents({
               style: {
                 display: 'flex',
                 flexDirection: 'column',
-                gap: 4,
+                gap: 5,
                 width: '100%',
                 textAlign: 'left',
-                padding: '10px 12px',
-                borderRadius: 12,
-                border,
+                padding: '11px 13px',
+                borderRadius: 14,
+                border: `1px solid ${V11.hairline}`,
                 background: surface,
+                boxShadow: V11_PORCELAIN_TILE_SHADOW,
                 color: primary,
                 font: 'inherit',
                 cursor: 'pointer',
-                transition: 'border-color 150ms ease, transform 150ms ease, box-shadow 150ms ease',
+                transition: 'border-color 160ms ease, transform 160ms ease, box-shadow 160ms ease',
               },
               children: [
                 jsx('div', {
@@ -496,9 +602,13 @@ export function createWorkbenchPanelComponents({
                   children: [
                     jsx('span', {
                       className: 'ql-menu-title',
-                      style: { display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5, fontWeight: 650, color: primary },
+                      style: { display: 'inline-flex', alignItems: 'center', gap: 7, fontSize: 12.5, fontWeight: 650, color: primary },
                       children: [
-                        jsx('span', { 'aria-hidden': true, style: { width: 7, height: 7, borderRadius: '50%', background: dotColor, flexShrink: 0 } }),
+                        jsx('span', {
+                          'aria-hidden': true,
+                          style: { ...v11IconBadge(vis.iconTone, 22), borderRadius: 7 },
+                          children: qlIcon(jsx, vis.icon, 12.5),
+                        }),
                         row.title,
                       ],
                     }),
@@ -1339,7 +1449,7 @@ export function createWorkbenchPanelComponents({
         overflowY: 'auto',
         padding: '12px clamp(12px, 2.5%, 20px)',
         boxSizing: 'border-box',
-        background: V11.paper,
+        background: 'radial-gradient(ellipse 68% 30% at 8% 0%, rgba(154, 227, 109, 0.11) 0%, rgba(244, 245, 244, 0) 65%), #F4F5F4',
         color: primary,
         fontSize: 14,
         display: 'flex',
