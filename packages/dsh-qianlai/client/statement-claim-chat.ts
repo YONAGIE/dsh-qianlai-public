@@ -276,13 +276,18 @@ export function registerStatementClaimChat(
       'data-qianlai-statement-claim-card': 'true',
       style: {
         ...panelSectionStyle,
-        maxWidth: '42rem',
-        padding: '18px 20px',
+        boxSizing: 'border-box',
+        width: '100%',
+        maxWidth: 'min(100%, 42rem)',
+        minWidth: 0,
+        padding: '16px 18px',
         borderRadius: 16,
         borderColor: V11.blueBorder,
         background: 'linear-gradient(180deg, #F7FBFF 0%, #FFFFFF 34%)',
         display: 'grid',
+        gridTemplateColumns: 'minmax(0, 1fr)',
         gap: 13,
+        overflowWrap: 'anywhere',
       },
       children: [
         jsx('div', {

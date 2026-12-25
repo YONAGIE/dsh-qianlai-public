@@ -217,12 +217,17 @@ export function registerTaxFilingChat(
       'data-qianlai-tax-filing-chat-card': 'true',
       style: {
         ...panelSectionStyle,
-        maxWidth: '42rem',
-        padding: '18px 20px',
+        boxSizing: 'border-box',
+        width: '100%',
+        maxWidth: 'min(100%, 42rem)',
+        minWidth: 0,
+        padding: '16px 18px',
         borderRadius: 16,
         borderColor: brief.actionItems.length > 0 ? V11.coralBorder : V11.greenBorder,
         display: 'grid',
+        gridTemplateColumns: 'minmax(0, 1fr)',
         gap: 14,
+        overflowWrap: 'anywhere',
       },
       children: [
         jsx('div', {

@@ -212,6 +212,11 @@ describe('C-6 conversation.input.dock 行动条与顶栏进度丸', () => {
     expect(openText).toContain('当前有 2 项待确认')
     expect(openText).toContain('11月办公场地房租缺发票与合同')
     expect(openText).toContain('尚有 2 笔银行流水待核对用途')
+    // 展开态内层行动条必须占满外层容器 width: 100%（不重复扣边距缩窄），且外层锁 minWidth: 0 防窄栏溢出
+    expect(openTree.style.minWidth).toBe(0)
+    const innerDockBar = openTree.children[1]
+    expect(innerDockBar.style.width).toBe('100%')
+    expect(innerDockBar.style.margin).toBe(0)
 
     // 点击「让张姐逐项递给我办」直接向左侧对话发送指令并自动收起清单
     const walkBtn = collectButtons(openTree).find(b => b['data-qianlai-dock-walkthrough'] === 'true')

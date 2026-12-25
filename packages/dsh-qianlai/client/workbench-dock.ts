@@ -527,29 +527,33 @@ export function registerWorkbenchDock(ctx, { jsx, useEffect, useState, usePreset
       boxSizing: 'border-box',
       width: 'calc(100% - var(--dsh-composer-side-clearance, 16px) - var(--dsh-composer-side-clearance, 16px))',
       maxWidth: 'var(--dsh-composer-card-max-width, 712px)',
+      minWidth: 0,
       flex: 'none',
       display: 'flex',
       flexWrap: 'wrap',
       alignItems: 'center',
       justifyContent: 'space-between',
-      gap: '8px 12px',
+      gap: '8px 10px',
       margin: '0 auto',
-      padding: '10px 14px',
+      padding: '10px 13px',
       borderRadius: 'var(--dsw-radius-lg, 12px)',
       border: attention ? `1px solid ${V11.coralBorder}` : `1px solid ${V11.greenBorder}`,
       background: attention ? V11.coralTint : V11.greenTint,
       color: V11.ink,
       fontSize: 13.5,
+      overflow: 'hidden',
     }
 
-    const dockBar = jsx('div', {
+    const renderDockBar = (inWrapper: boolean) => jsx('div', {
       role: 'region',
       'aria-label': '当前下一步行动条',
       'data-qianlai-workbench-dock': dock.kind,
-      style: barStyle,
+      style: inWrapper
+        ? { ...barStyle, width: '100%', maxWidth: '100%', margin: 0 }
+        : barStyle,
       children: [
         jsx('div', {
-          style: { display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: '1 1 200px' },
+          style: { display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: '1 1 140px', maxWidth: '100%', overflow: 'hidden' },
           children: [
             jsx('span', {
               style: {
@@ -568,6 +572,8 @@ export function registerWorkbenchDock(ctx, { jsx, useEffect, useState, usePreset
             }),
             jsx('span', {
               style: {
+                minWidth: 0,
+                flex: '1 1 auto',
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
                 whiteSpace: 'nowrap',
@@ -580,7 +586,7 @@ export function registerWorkbenchDock(ctx, { jsx, useEffect, useState, usePreset
           ],
         }),
         jsx('div', {
-          style: { display: 'inline-flex', alignItems: 'center', gap: 8, marginLeft: 'auto', flexShrink: 0 },
+          style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'flex-end', gap: 7, marginLeft: 'auto', maxWidth: '100%' },
           children: [
             dock.secondarySubpage && dock.secondaryLabel ? jsx('button', {
               type: 'button',
@@ -604,6 +610,7 @@ export function registerWorkbenchDock(ctx, { jsx, useEffect, useState, usePreset
                     background: pendingDrawerOpen ? '#B42318' : V11.white,
                     color: pendingDrawerOpen ? V11.white : '#B42318',
                     fontWeight: 700,
+                    maxWidth: '100%',
                   }
                 : {
                     ...V11_GHOST_BUTTON,
@@ -611,6 +618,7 @@ export function registerWorkbenchDock(ctx, { jsx, useEffect, useState, usePreset
                     padding: '6px 12px',
                     fontSize: 13,
                     background: V11.white,
+                    maxWidth: '100%',
                   },
               children: showPendingSecondary
                 ? (pendingDrawerOpen ? `收起待确认 (${attentionCount})` : `待确认 (${attentionCount}) ▾`)
@@ -623,8 +631,9 @@ export function registerWorkbenchDock(ctx, { jsx, useEffect, useState, usePreset
               style: {
                 ...V11_PRIMARY_BUTTON,
                 borderRadius: 999,
-                padding: '6px 15px',
+                padding: '6px 14px',
                 fontSize: 13,
+                maxWidth: '100%',
               },
               children: dock.primaryAction.label,
             }),
@@ -633,17 +642,20 @@ export function registerWorkbenchDock(ctx, { jsx, useEffect, useState, usePreset
       ],
     })
 
-    if (!pendingDrawerOpen) return dockBar
+    if (!pendingDrawerOpen) return renderDockBar(false)
 
     return jsx('div', {
       style: {
         boxSizing: 'border-box',
         width: 'calc(100% - var(--dsh-composer-side-clearance, 16px) - var(--dsh-composer-side-clearance, 16px))',
         maxWidth: 'var(--dsh-composer-card-max-width, 712px)',
+        minWidth: 0,
         flex: 'none',
         margin: '0 auto',
-        display: 'grid',
+        display: 'flex',
+        flexDirection: 'column',
         gap: 8,
+        overflow: 'hidden',
       },
       children: [
         jsx('section', {
@@ -651,22 +663,28 @@ export function registerWorkbenchDock(ctx, { jsx, useEffect, useState, usePreset
           'aria-label': '对话内待确认事项清单',
           'data-qianlai-dock-pending-drawer': 'true',
           style: {
+            boxSizing: 'border-box',
+            width: '100%',
+            maxWidth: '100%',
+            minWidth: 0,
             border: `1.5px solid ${V11.coralBorder}`,
             borderRadius: 16,
-            padding: '14px 16px',
+            padding: '13px 14px',
             background: V11.white,
             boxShadow: '0 10px 28px rgba(26, 28, 26, 0.1)',
-            display: 'grid',
+            display: 'flex',
+            flexDirection: 'column',
             gap: 10,
             maxHeight: 'min(48vh, 380px)',
             overflowY: 'auto',
+            overflowX: 'hidden',
           },
           children: [
             jsx('div', {
-              style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' },
+              style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', minWidth: 0 },
               children: [
                 jsx('strong', {
-                  style: { fontSize: 15.5, fontWeight: 800, color: V11.ink },
+                  style: { fontSize: 15, fontWeight: 800, color: V11.ink, minWidth: 0, overflowWrap: 'anywhere', lineHeight: 1.4 },
                   children: `当前有 ${attentionCount} 项待确认 · 点一下直接在对话办完`,
                 }),
                 jsx('button', {
@@ -678,49 +696,52 @@ export function registerWorkbenchDock(ctx, { jsx, useEffect, useState, usePreset
                     intent: 'send-prompt',
                     prompt: `请按优先级把 ${snapshot.activePeriod || '本月'} 这 ${attentionCount} 项待确认事项逐一弹选择卡递给我确认或补传，一次只问我最关键的一件事。`,
                   }),
-                  style: { ...V11_PRIMARY_BUTTON, borderRadius: 999, padding: '6px 15px', fontSize: 13 },
+                  style: { ...V11_PRIMARY_BUTTON, borderRadius: 999, padding: '6px 14px', fontSize: 13, maxWidth: '100%' },
                   children: '让张姐逐项递给我办',
                 }),
               ],
             }),
             jsx('div', {
-              style: { display: 'grid', gap: 8 },
+              style: { display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 },
               children: pendingRows.map(row => jsx('div', {
                 'data-qianlai-dock-pending-item': row.id,
                 style: {
-                  padding: '11px 13px',
+                  boxSizing: 'border-box',
+                  width: '100%',
+                  minWidth: 0,
+                  padding: '11px 12px',
                   borderRadius: 12,
                   background: '#FFF9F7',
                   border: `1px solid ${V11.coralBorder}`,
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
-                  gap: 10,
+                  gap: '8px 10px',
                   flexWrap: 'wrap',
                 },
                 children: [
                   jsx('div', {
-                    style: { display: 'grid', gap: 3, flex: '1 1 240px', minWidth: 0 },
+                    style: { display: 'flex', flexDirection: 'column', gap: 3, flex: '1 1 170px', minWidth: 0 },
                     children: [
-                      jsx('strong', { style: { fontSize: 14, fontWeight: 750, color: V11.ink, lineHeight: 1.4 }, children: row.title }),
-                      row.detail ? jsx('span', { style: { fontSize: 13, color: V11.muted, lineHeight: 1.45 }, children: row.detail }) : null,
+                      jsx('strong', { style: { fontSize: 14, fontWeight: 750, color: V11.ink, lineHeight: 1.4, overflowWrap: 'anywhere', wordBreak: 'break-word' }, children: row.title }),
+                      row.detail ? jsx('span', { style: { fontSize: 13, color: V11.muted, lineHeight: 1.45, overflowWrap: 'anywhere', wordBreak: 'break-word' }, children: row.detail }) : null,
                     ],
                   }),
                   jsx('div', {
-                    style: { display: 'inline-flex', alignItems: 'center', gap: 7, flexShrink: 0, flexWrap: 'wrap' },
+                    style: { display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 7, flexWrap: 'wrap', marginLeft: 'auto', maxWidth: '100%' },
                     children: [
                       row.secondary ? jsx('button', {
                         type: 'button',
                         className: 'ql-btn-ghost',
                         onClick: () => runPendingAction(row.secondary),
-                        style: { ...V11_GHOST_BUTTON, borderRadius: 999, padding: '6px 13px', fontSize: 13, background: V11.white },
+                        style: { ...V11_GHOST_BUTTON, borderRadius: 999, padding: '6px 12px', fontSize: 13, background: V11.white, maxWidth: '100%' },
                         children: row.secondary.label,
                       }) : null,
                       jsx('button', {
                         type: 'button',
                         className: 'ql-btn-primary',
                         onClick: () => runPendingAction(row.primary),
-                        style: { ...V11_PRIMARY_BUTTON, borderRadius: 999, padding: '6px 14px', fontSize: 13 },
+                        style: { ...V11_PRIMARY_BUTTON, borderRadius: 999, padding: '6px 13px', fontSize: 13, maxWidth: '100%' },
                         children: row.primary.label,
                       }),
                     ],
@@ -730,7 +751,7 @@ export function registerWorkbenchDock(ctx, { jsx, useEffect, useState, usePreset
             }),
           ],
         }),
-        { ...dockBar, style: { ...barStyle, width: '100%', maxWidth: 'none', margin: 0 } },
+        renderDockBar(true),
       ],
     })
   }

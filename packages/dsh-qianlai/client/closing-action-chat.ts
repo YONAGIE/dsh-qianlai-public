@@ -329,12 +329,17 @@ export function registerClosingActionChat(
       'data-qianlai-closing-action-card': data.canClose ? 'ready' : 'blocked',
       style: {
         ...panelSectionStyle,
-        maxWidth: '42rem',
-        padding: '18px 20px',
+        boxSizing: 'border-box',
+        width: '100%',
+        maxWidth: 'min(100%, 42rem)',
+        minWidth: 0,
+        padding: '16px 18px',
         borderRadius: 16,
         borderColor: data.canClose ? V11.greenBorder : V11.coralBorder,
         display: 'grid',
+        gridTemplateColumns: 'minmax(0, 1fr)',
         gap: 13,
+        overflowWrap: 'anywhere',
       },
       children: [
         jsx('div', {
