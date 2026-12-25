@@ -5,7 +5,7 @@
  * （voucherNo 为空）时，自动在张姐回复下方呈上可点选认领卡片：老板无需自己打字描述，
  * 点一下用途按钮即把明确指令（含精确 lineId/日期/金额/对手方）送进对话让张姐直接入账或标记补票，右侧工作台同步刷新。
  */
-import { V11, V11_GHOST_BUTTON, V11_PRIMARY_BUTTON, v11BadgeStyle } from './brand-v11.js'
+import { V11, V11_GHOST_BUTTON, V11_INSET_PANEL, V11_SOFT_GREEN_BUTTON, V11_SURFACE_CARD, v11BadgeStyle } from './brand-v11.js'
 import type { ClientContext, ClientSessionEvent, JsxFn } from './rpc-contracts.js'
 import { extractToolCallId, extractToolText, formatCurrency, safeParseJsonObject } from './shared/utils.js'
 
@@ -233,20 +233,14 @@ export function registerStatementClaimChat(
   }) {
     const [ui, setUi] = useState<ClaimUiState>({ pickedByLine: {}, expandedMoreByLine: {}, feedback: '' })
     const choiceBtnStyle = {
-      borderRadius: 999,
       padding: '7px 14px',
-      font: 'inherit',
       fontSize: 13.5,
-      fontWeight: 650,
-      cursor: 'pointer',
+      fontWeight: 600,
     } as const
     const headerBtnStyle = {
-      borderRadius: 999,
-      padding: '6px 14px',
-      font: 'inherit',
+      padding: '6px 13px',
       fontSize: 13,
-      fontWeight: 650,
-      cursor: 'pointer',
+      fontWeight: 600,
     } as const
 
     const handleChoice = async (line: StatementClaimLine, choice: ClaimChoice) => {
@@ -276,17 +270,13 @@ export function registerStatementClaimChat(
       'data-qianlai-statement-claim-card': 'true',
       style: {
         ...panelSectionStyle,
-        boxSizing: 'border-box',
+        ...V11_SURFACE_CARD,
         width: '100%',
         maxWidth: 'min(100%, 42rem)',
-        minWidth: 0,
-        padding: '16px 18px',
-        borderRadius: 16,
-        borderColor: V11.blueBorder,
-        background: 'linear-gradient(180deg, #F7FBFF 0%, #FFFFFF 34%)',
+        padding: '18px 20px',
         display: 'grid',
         gridTemplateColumns: 'minmax(0, 1fr)',
-        gap: 13,
+        gap: 14,
         overflowWrap: 'anywhere',
       },
       children: [
@@ -296,8 +286,8 @@ export function registerStatementClaimChat(
             jsx('div', {
               style: { display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
               children: [
-                jsx('strong', { style: { fontSize: 16, fontWeight: 800, color: V11.ink }, children: `银行流水待认领（${totalCount} 笔）` }),
-                accountRef ? jsx('span', { style: { ...v11BadgeStyle('blue'), fontSize: 12.5 }, children: accountRef }) : null,
+                jsx('strong', { style: { fontSize: 16, fontWeight: 700, color: V11.ink, letterSpacing: '-0.02em' }, children: `银行流水待认领（${totalCount} 笔）` }),
+                accountRef ? jsx('span', { style: v11BadgeStyle('blue'), children: accountRef }) : null,
               ],
             }),
             jsx('button', {
@@ -317,12 +307,11 @@ export function registerStatementClaimChat(
         ui.feedback ? jsx('div', {
           role: 'status',
           style: {
-            padding: '8px 12px',
+            padding: '9px 12px',
             borderRadius: 10,
-            background: '#FFF8F3',
-            border: `1px solid ${V11.coralBorder}`,
+            background: V11.coralTint,
             fontSize: 13,
-            color: V11.coralDeep,
+            color: V11.ink,
           },
           children: ui.feedback,
         }) : null,
@@ -342,10 +331,9 @@ export function registerStatementClaimChat(
           return jsx('div', {
             'data-qianlai-claim-line': String(line.lineId),
             style: {
-              padding: '13px 15px',
-              borderRadius: 14,
-              background: picked ? '#F5FAF3' : V11.white,
-              border: `1px solid ${picked ? V11.greenBorder : V11.lineSoft}`,
+              ...V11_INSET_PANEL,
+              padding: '14px 16px',
+              background: picked ? V11.greenTint : V11.paper,
               display: 'grid',
               gap: 10,
             },
@@ -356,20 +344,20 @@ export function registerStatementClaimChat(
                   jsx('div', {
                     style: { display: 'inline-flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' },
                     children: [
-                      jsx('strong', { style: { fontSize: 15.5, fontWeight: 750, color: V11.ink }, children: line.counterparty || line.description || `流水 #${line.lineId}` }),
+                      jsx('strong', { style: { fontSize: 15.5, fontWeight: 700, color: V11.ink }, children: line.counterparty || line.description || `流水 #${line.lineId}` }),
                       line.counterparty && line.description ? jsx('span', { style: { color: V11.muted, fontSize: 13 }, children: line.description }) : null,
-                      jsx('span', { className: 'ql-num', style: { color: V11.weak, fontSize: 12.5 }, children: line.date }),
+                      jsx('span', { className: 'ql-num', style: { color: V11.muted, fontSize: 12.5 }, children: line.date }),
                     ],
                   }),
                   jsx('strong', {
                     className: 'ql-num',
-                    style: { fontSize: 17.5, fontWeight: 800, color: isOutflow ? V11.coralDeep : '#2D5E1E', letterSpacing: '-0.02em' },
+                    style: { fontSize: 18, fontWeight: 700, color: isOutflow ? V11.coralDeep : V11.ink, letterSpacing: '-0.02em' },
                     children: formatCurrency(line.amount, { showPlus: !isOutflow }),
                   }),
                 ],
               }),
               isOutflow && absNum >= 1000 && !picked ? jsx('span', {
-                style: { fontSize: 12.5, color: V11.muted, lineHeight: 1.45 },
+                style: { fontSize: 12.5, color: V11.muted, lineHeight: 1.5 },
                 children: '≥¥1,000 须合规发票税前扣除（¥1,000 以下免票仅限依法无需税务登记的按次纳税个人）',
               }) : null,
               jsx('div', {
@@ -385,8 +373,8 @@ export function registerStatementClaimChat(
                       disabled: locked,
                       onClick: () => { void handleChoice(line, choice) },
                       style: locked
-                        ? { ...V11_PRIMARY_BUTTON, ...choiceBtnStyle, background: '#EEF7E9', borderColor: V11.greenBorder, color: '#2D5E1E', cursor: 'default' }
-                        : { ...V11_GHOST_BUTTON, ...choiceBtnStyle, background: V11.white },
+                        ? { ...V11_SOFT_GREEN_BUTTON, ...choiceBtnStyle, background: V11.white, borderColor: V11.line, color: V11.ink, cursor: 'default' }
+                        : { ...V11_GHOST_BUTTON, ...choiceBtnStyle },
                       children: isPicked ? `✓ 已交张姐：${choice.label}` : choice.label,
                     }, choice.id)
                   }),
@@ -398,7 +386,7 @@ export function registerStatementClaimChat(
                       ...prev,
                       expandedMoreByLine: { ...prev.expandedMoreByLine, [line.lineId]: !prev.expandedMoreByLine[line.lineId] },
                     })),
-                    style: { ...V11_GHOST_BUTTON, ...choiceBtnStyle, color: V11.muted, background: '#FAFBF9' },
+                    style: { ...V11_GHOST_BUTTON, ...choiceBtnStyle, color: V11.muted, background: 'transparent' },
                     children: showMore ? '收起' : '其他用途 ▾',
                   }, 'more') : null,
                 ],

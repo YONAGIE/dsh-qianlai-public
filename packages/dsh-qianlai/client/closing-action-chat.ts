@@ -6,7 +6,7 @@
  * - canClose === true（且非样本账）：一键「生成月度报表 XLSX」+ 一键「确认结账并锁月」；
  * - canClose === false：按真实卡点类型自动生成 1 键清理动作（补传流水 / 逐笔认领流水 / 补挂凭据 / 自动计提 / 确认期初 / 核对银企差额 / 结清上月等）。
  */
-import { V11, V11_GHOST_BUTTON, V11_PRIMARY_BUTTON, V11_SOFT_GREEN_BUTTON, v11BadgeStyle } from './brand-v11.js'
+import { V11, V11_GHOST_BUTTON, V11_INSET_PANEL, V11_PRIMARY_BUTTON, V11_SOFT_GREEN_BUTTON, V11_SURFACE_CARD, v11BadgeStyle } from './brand-v11.js'
 import type { ClientContext, ClientSessionEvent, JsxFn } from './rpc-contracts.js'
 import { extractToolCallId, extractToolText, safeParseJsonObject } from './shared/utils.js'
 
@@ -284,12 +284,9 @@ export function registerClosingActionChat(
     )
 
     const pillBtn = {
-      borderRadius: 999,
-      padding: '9px 18px',
-      font: 'inherit',
-      fontSize: 14,
-      fontWeight: 700,
-      cursor: 'pointer',
+      padding: '8px 16px',
+      fontSize: 13.5,
+      fontWeight: 650,
     } as const
 
     const triggerPrompt = async (id: string, prompt: string) => {
@@ -329,26 +326,23 @@ export function registerClosingActionChat(
       'data-qianlai-closing-action-card': data.canClose ? 'ready' : 'blocked',
       style: {
         ...panelSectionStyle,
-        boxSizing: 'border-box',
+        ...V11_SURFACE_CARD,
         width: '100%',
         maxWidth: 'min(100%, 42rem)',
-        minWidth: 0,
-        padding: '16px 18px',
-        borderRadius: 16,
-        borderColor: data.canClose ? V11.greenBorder : V11.coralBorder,
+        padding: '18px 20px',
         display: 'grid',
         gridTemplateColumns: 'minmax(0, 1fr)',
-        gap: 13,
+        gap: 14,
         overflowWrap: 'anywhere',
       },
       children: [
         jsx('div', {
           style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' },
           children: [
-            jsx('strong', { style: { fontSize: 16, fontWeight: 800, color: V11.ink }, children: `${data.periodKey} · 月末结账体检` }),
+            jsx('strong', { style: { fontSize: 16, fontWeight: 700, color: V11.ink, letterSpacing: '-0.02em' }, children: `${data.periodKey} · 月末结账体检` }),
             jsx('span', {
               className: 'ql-num',
-              style: { ...v11BadgeStyle(data.canClose ? 'done' : 'attention'), fontSize: 12.5, padding: '4px 11px' },
+              style: v11BadgeStyle(data.canClose ? 'done' : 'attention'),
               children: data.canClose
                 ? `✓ ${passedCount}/${totalChecks} 项全部通过`
                 : `剩 ${failedChecks.length} 项待处理`,
@@ -356,36 +350,34 @@ export function registerClosingActionChat(
           ],
         }),
 
-        // 首屏聚焦未通过项（大字直给），已通过项折进轻量折叠条
+        // 首屏聚焦未通过项（净白+浅灰内嵌，左细条语义标示）
         failedChecks.length > 0 ? jsx('div', {
-          style: { display: 'grid', gap: 7 },
+          style: { display: 'grid', gap: 8 },
           children: failedChecks.map((row, idx) => jsx('div', {
             style: {
-              padding: '10px 13px',
-              borderRadius: 11,
-              background: '#FFF8F6',
-              border: `1px solid ${V11.coralBorder}`,
+              ...V11_INSET_PANEL,
+              padding: '10px 14px',
+              borderLeft: `3px solid ${V11.coralDeep}`,
               fontSize: 14,
-              fontWeight: 650,
+              fontWeight: 600,
               color: V11.ink,
               display: 'flex',
               alignItems: 'center',
               gap: 8,
             },
             children: [
-              jsx('span', { style: { color: V11.coralDeep, fontWeight: 800 }, children: '!' }),
+              jsx('span', { style: { color: V11.coralDeep, fontWeight: 700 }, children: '!' }),
               row.check,
             ],
           }, `fail-${idx}`)),
         }) : jsx('div', {
           style: {
-            padding: '11px 14px',
-            borderRadius: 12,
-            background: '#F5FAF3',
-            border: `1px solid ${V11.greenBorder}`,
+            padding: '12px 14px',
+            borderRadius: 10,
+            background: V11.greenTint,
             fontSize: 14.5,
-            fontWeight: 700,
-            color: '#2D5E1E',
+            fontWeight: 650,
+            color: V11.ink,
           },
           children: `✓ ${data.periodKey} 全部 ${totalChecks} 项结账体检通过，可直接出表并结账锁月。`,
         }),
@@ -393,11 +385,11 @@ export function registerClosingActionChat(
         passedChecks.length > 0 && failedChecks.length > 0 ? jsx('details', {
           style: { fontSize: 13, color: V11.muted },
           children: [
-            jsx('summary', { style: { cursor: 'pointer', fontWeight: 600, color: '#2D5E1E' }, children: `已通过 ${passedChecks.length} 项体检` }),
+            jsx('summary', { style: { cursor: 'pointer', fontWeight: 600, color: V11.ink }, children: `已通过 ${passedChecks.length} 项体检` }),
             jsx('div', {
-              style: { display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 7 },
+              style: { display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8 },
               children: passedChecks.map((row, idx) => jsx('span', {
-                style: { ...v11BadgeStyle('done'), fontSize: 12.5 },
+                style: v11BadgeStyle('done'),
                 children: `✓ ${row.check}`,
               }, `pass-${idx}`)),
             }),
@@ -407,12 +399,11 @@ export function registerClosingActionChat(
         ui.feedback ? jsx('div', {
           role: 'status',
           style: {
-            padding: '8px 12px',
+            padding: '9px 12px',
             borderRadius: 10,
-            background: '#FFF8F3',
-            border: `1px solid ${V11.coralBorder}`,
+            background: V11.coralTint,
             fontSize: 13,
-            color: V11.coralDeep,
+            color: V11.ink,
           },
           children: ui.feedback,
         }) : null,
@@ -433,8 +424,8 @@ export function registerClosingActionChat(
                     )
                   },
                   style: ui.triggeredIds['close-period']
-                    ? { ...V11_GHOST_BUTTON, ...pillBtn, background: '#EEF7E9', borderColor: V11.greenBorder, color: '#2D5E1E', cursor: 'default' }
-                    : { ...V11_PRIMARY_BUTTON, ...pillBtn, background: V11.green, color: V11.ink },
+                    ? { ...V11_SOFT_GREEN_BUTTON, ...pillBtn, cursor: 'default' }
+                    : { ...V11_PRIMARY_BUTTON, ...pillBtn },
                   children: ui.triggeredIds['close-period'] ? '✓ 已通知张姐结账锁月' : `确认 ${data.periodKey} 结账锁月`,
                 }) : null,
                 jsx('button', {
@@ -449,7 +440,7 @@ export function registerClosingActionChat(
                     )
                   },
                   style: ui.triggeredIds['gen-report']
-                    ? { ...V11_GHOST_BUTTON, ...pillBtn, background: '#EEF7E9', borderColor: V11.greenBorder, color: '#2D5E1E', cursor: 'default' }
+                    ? { ...V11_SOFT_GREEN_BUTTON, ...pillBtn, cursor: 'default' }
                     : { ...V11_SOFT_GREEN_BUTTON, ...pillBtn },
                   children: ui.triggeredIds['gen-report'] ? '✓ 正在生成报表预览' : '一键生成月度报表 XLSX',
                 }),
@@ -457,7 +448,7 @@ export function registerClosingActionChat(
             })
           : blockerActions.length > 0
             ? jsx('div', {
-                style: { display: 'flex', alignItems: 'center', gap: 9, flexWrap: 'wrap' },
+                style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
                 children: blockerActions.map(btn => {
                   const done = Boolean(ui.triggeredIds[btn.id])
                   return jsx('button', {
@@ -466,9 +457,9 @@ export function registerClosingActionChat(
                     disabled: done,
                     onClick: () => runBtn(btn),
                     style: done
-                      ? { ...V11_GHOST_BUTTON, ...pillBtn, background: '#EEF7E9', borderColor: V11.greenBorder, color: '#2D5E1E', cursor: 'default' }
+                      ? { ...V11_SOFT_GREEN_BUTTON, ...pillBtn, cursor: 'default' }
                       : btn.primary
-                        ? { ...V11_PRIMARY_BUTTON, ...pillBtn, background: V11.green, color: V11.ink }
+                        ? { ...V11_PRIMARY_BUTTON, ...pillBtn }
                         : { ...V11_GHOST_BUTTON, ...pillBtn },
                     children: done ? `✓ 已交张姐：${btn.label}` : `${btn.label} ›`,
                   }, btn.id)

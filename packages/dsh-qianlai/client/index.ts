@@ -595,6 +595,10 @@ function useCurrentOnboardingReply(sessionId: string, turn: number) {
 function sendOnboardingReply(sessionId, text) {
   const conversation = sessions?.scope(sessionId)?.get('conversation')
   if (!conversation) throw Error('当前对话暂时无法发送消息。')
+  // 左对话点击任何交互卡发送业务指令时，右侧工作台立即切回主视图，方便直接观看实时进度与桑基图变化
+  if (workbenchClient.getState(sessionId)?.snapshot?.ready) {
+    workbenchClient.setSubpage(sessionId, 'home')
+  }
   return conversation.send(text)
 }
 

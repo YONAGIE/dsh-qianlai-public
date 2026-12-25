@@ -10,7 +10,10 @@
 import {
   V11,
   V11_GHOST_BUTTON,
+  V11_INSET_PANEL,
   V11_PRIMARY_BUTTON,
+  V11_SOFT_GREEN_BUTTON,
+  V11_SURFACE_CARD,
 } from './brand-v11.js'
 import type {
   DailyPracticeTaskId,
@@ -124,12 +127,9 @@ export function createOnboardingPracticeLauncher({
     const sankeyDone = completedSet.has('sankey')
 
     const pillBtn = {
-      borderRadius: 999,
-      padding: '6px 14px',
-      font: 'inherit',
+      padding: '7px 14px',
       fontSize: 13,
-      fontWeight: 650,
-      cursor: 'pointer',
+      fontWeight: 600,
       whiteSpace: 'nowrap' as const,
     }
 
@@ -137,11 +137,9 @@ export function createOnboardingPracticeLauncher({
       'aria-label': '新手演练快捷清单',
       'data-qianlai-practice-launcher': 'true',
       style: {
-        border: `1.5px solid ${V11.greenBorder}`,
-        borderRadius: 16,
+        ...V11_SURFACE_CARD,
         padding: '16px 18px',
-        background: V11.white,
-        boxShadow: '0 10px 28px rgba(26, 28, 26, 0.08)',
+        boxShadow: '0 8px 24px rgba(26, 28, 26, 0.06)',
         display: 'grid',
         gap: 12,
         flexShrink: 0,
@@ -150,7 +148,7 @@ export function createOnboardingPracticeLauncher({
         jsx('div', {
           style: { display: 'grid', gap: 4 },
           children: [
-            jsx('strong', { style: { fontSize: 15, fontWeight: 800, color: V11.ink }, children: '新手演练 · 点一下交由左对话张姐带您走一遍' }),
+            jsx('strong', { style: { fontSize: 15.5, fontWeight: 700, color: V11.ink }, children: '新手演练 · 点一下交由左对话张姐带您走一遍' }),
             jsx('p', {
               style: { margin: 0, fontSize: 13, color: V11.muted, lineHeight: 1.5 },
               children: '示范数据绝不写入正式账本；在对话里办完对应的真账业务也会自动点亮。',
@@ -162,10 +160,9 @@ export function createOnboardingPracticeLauncher({
           style: {
             padding: '8px 12px',
             borderRadius: 10,
-            background: '#FFF8F3',
-            border: `1px solid ${V11.coralBorder}`,
+            background: V11.coralTint,
             fontSize: 13,
-            color: V11.coralDeep,
+            color: V11.ink,
           },
           children: notice,
         }) : null,
@@ -176,10 +173,8 @@ export function createOnboardingPracticeLauncher({
             jsx('div', {
               'data-qianlai-practice-row': 'sankey',
               style: {
-                padding: '11px 14px',
-                borderRadius: 12,
-                background: sankeyDone ? '#F6FAF3' : '#FAFBF9',
-                border: `1px solid ${sankeyDone ? V11.greenBorder : V11.lineSoft}`,
+                ...V11_INSET_PANEL,
+                background: sankeyDone ? V11.greenTint : V11.paper,
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
@@ -194,23 +189,24 @@ export function createOnboardingPracticeLauncher({
                       style: {
                         width: 24,
                         height: 24,
-                        borderRadius: 999,
+                        borderRadius: 8,
                         flexShrink: 0,
                         display: 'inline-flex',
                         alignItems: 'center',
                         justifyContent: 'center',
                         fontSize: 12.5,
-                        fontWeight: 750,
-                        background: sankeyDone ? '#E7F6DF' : '#ECEFE9',
-                        color: sankeyDone ? '#1D6B36' : V11.muted,
+                        fontWeight: 700,
+                        background: sankeyDone ? V11.green : V11.white,
+                        border: sankeyDone ? 'none' : `1px solid ${V11.line}`,
+                        color: V11.ink,
                       },
                       children: sankeyDone ? '✓' : '1',
                     }),
                     jsx('div', {
                       style: { display: 'grid', gap: 2, minWidth: 0 },
                       children: [
-                        jsx('strong', { style: { fontSize: 14, color: V11.ink }, children: '生成第一张公司资金流向图（桑基图）' }),
-                        jsx('span', { style: { fontSize: 12.5, color: sankeyDone ? '#2D5E1E' : V11.muted }, children: sankeyDone ? '已体验 · 右侧随时可看真账或沙盘' : '3 秒看清钱从哪来、流去哪、净利剩多少' }),
+                        jsx('strong', { style: { fontSize: 14, fontWeight: 650, color: V11.ink }, children: '生成第一张公司资金流向图（桑基图）' }),
+                        jsx('span', { style: { fontSize: 12.5, color: V11.muted }, children: sankeyDone ? '已体验 · 右侧随时可看真账或沙盘' : '3 秒看清钱从哪来、流去哪、净利剩多少' }),
                       ],
                     }),
                   ],
@@ -226,7 +222,7 @@ export function createOnboardingPracticeLauncher({
                   },
                   style: sankeyDone
                     ? { ...V11_GHOST_BUTTON, ...pillBtn }
-                    : { ...V11_PRIMARY_BUTTON, ...pillBtn, background: V11.green, color: V11.ink },
+                    : { ...V11_PRIMARY_BUTTON, ...pillBtn },
                   children: sankeyDone ? '再次体验' : '右侧看流向图 ›',
                 }),
               ],
@@ -238,10 +234,8 @@ export function createOnboardingPracticeLauncher({
               return jsx('div', {
                 'data-qianlai-practice-row': task.id,
                 style: {
-                  padding: '11px 14px',
-                  borderRadius: 12,
-                  background: done ? '#F6FAF3' : '#FAFBF9',
-                  border: `1px solid ${done ? V11.greenBorder : V11.lineSoft}`,
+                  ...V11_INSET_PANEL,
+                  background: done ? V11.greenTint : V11.paper,
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
@@ -256,23 +250,24 @@ export function createOnboardingPracticeLauncher({
                         style: {
                           width: 24,
                           height: 24,
-                          borderRadius: 999,
+                          borderRadius: 8,
                           flexShrink: 0,
                           display: 'inline-flex',
                           alignItems: 'center',
                           justifyContent: 'center',
                           fontSize: 12.5,
-                          fontWeight: 750,
-                          background: done ? '#E7F6DF' : '#ECEFE9',
-                          color: done ? '#1D6B36' : V11.muted,
+                          fontWeight: 700,
+                          background: done ? V11.green : V11.white,
+                          border: done ? 'none' : `1px solid ${V11.line}`,
+                          color: V11.ink,
                         },
                         children: done ? '✓' : String(idx + 2),
                       }),
                       jsx('div', {
                         style: { display: 'grid', gap: 2, minWidth: 0 },
                         children: [
-                          jsx('strong', { style: { fontSize: 14, color: V11.ink }, children: task.title }),
-                          jsx('span', { style: { fontSize: 12.5, color: done ? '#2D5E1E' : V11.muted }, children: done ? '已体验 · 随时可再看或直接丢真材料' : task.sub }),
+                          jsx('strong', { style: { fontSize: 14, fontWeight: 650, color: V11.ink }, children: task.title }),
+                          jsx('span', { style: { fontSize: 12.5, color: V11.muted }, children: done ? '已体验 · 随时可再看或直接丢真材料' : task.sub }),
                         ],
                       }),
                     ],
@@ -300,12 +295,12 @@ export function createOnboardingPracticeLauncher({
                         },
                         style: done
                           ? { ...V11_GHOST_BUTTON, ...pillBtn }
-                          : { ...V11_PRIMARY_BUTTON, ...pillBtn, background: V11.green, color: V11.ink },
+                          : { ...V11_PRIMARY_BUTTON, ...pillBtn },
                         children: done ? '再演练一次' : '在对话里演练 ›',
                       }),
                       jsx('button', {
                         type: 'button',
-                        className: 'ql-btn-ghost',
+                        className: done ? 'ql-btn-ghost' : 'ql-btn-soft',
                         'data-qianlai-practice-feed-real': task.id,
                         onClick: () => {
                           setNotice('')
@@ -323,7 +318,9 @@ export function createOnboardingPracticeLauncher({
                           }
                           onClose()
                         },
-                        style: { ...V11_GHOST_BUTTON, ...pillBtn, borderColor: V11.greenBorder, color: '#2D5E1E', background: '#F6FAF3' },
+                        style: done
+                          ? { ...V11_GHOST_BUTTON, ...pillBtn }
+                          : { ...V11_SOFT_GREEN_BUTTON, ...pillBtn },
                         children: task.realLabel,
                       }),
                     ],

@@ -409,4 +409,38 @@ describe('C-8 右侧栏「张姐工作台」极简首页与二级子页轻跳转
     expect(modalText).toContain('手把手办理步骤')
     expect(modalText).toContain('报完了，上传回执 / 截图消警')
   })
+
+  it('在二级子页停留期间仍全局展示左侧处理中呼吸条，在首页不重复渲染', () => {
+    const workbenchClient = {
+      refresh: vi.fn(async () => sampleSnapshot),
+      setSubpage: vi.fn(),
+      runAction: vi.fn(),
+      downloadReport: vi.fn(),
+    }
+    const jsx = (type, props, key) => ({ type, props, key })
+    const useState = initial => [typeof initial === 'function' ? initial() : initial, vi.fn()]
+    const { ZhangjieWorkbenchPanel } = createWorkbenchPanelComponents({ jsx, useState, workbenchClient })
+
+    const countLiveWatch = (node) => {
+      if (Array.isArray(node)) return node.reduce((n, item) => n + countLiveWatch(item), 0)
+      if (!node || typeof node !== 'object') return 0
+      const self = node.props?.['data-qianlai-live-watch'] ? 1 : 0
+      return self + countLiveWatch(node.props?.children)
+    }
+
+    const workingStatus = { active: true, label: '正在匹配规则并生成会计凭证…' }
+
+    const progressTree = renderTree(ZhangjieWorkbenchPanel({
+      sessionId: 'sess-watch',
+      state: { snapshot: sampleSnapshot, subpage: 'progress', loading: false, workingStatus },
+    }))
+    expect(countLiveWatch(progressTree)).toBe(1)
+    expect(collectText(progressTree)).toContain('左对话处理中 · 正在匹配规则并生成会计凭证…')
+
+    const homeTree = renderTree(ZhangjieWorkbenchPanel({
+      sessionId: 'sess-watch',
+      state: { snapshot: sampleSnapshot, subpage: 'home', loading: false, workingStatus },
+    }))
+    expect(countLiveWatch(homeTree)).toBe(1)
+  })
 })

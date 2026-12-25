@@ -96,6 +96,86 @@ export function createWorkbenchPanelComponents({
     return { icon: 'folder', iconTone: 'neutral', badgeTone: 'neutral' }
   }
 
+  const renderLiveWatchBanner = (workingStatus, liveDelta, onClearLiveDelta, extraMarginBottom = 0) => {
+    if (workingStatus?.active) {
+      return jsx('div', {
+        role: 'status',
+        'aria-live': 'polite',
+        className: 'ql-live-strip-working',
+        'data-qianlai-live-watch': 'working',
+        style: {
+          padding: '12px 16px',
+          marginBottom: extraMarginBottom,
+          borderRadius: 12,
+          background: V11.greenTint,
+          border: `1.5px solid ${V11.greenDeep}`,
+          display: 'flex',
+          alignItems: 'center',
+          gap: 10,
+          fontSize: 14.5,
+          color: V11.ink,
+          fontWeight: 700,
+          flexShrink: 0,
+        },
+        children: [
+          jsx('span', {
+            className: 'ql-live-dot',
+            'aria-hidden': true,
+            style: { width: 10, height: 10, borderRadius: '50%', background: V11.greenDeep, flexShrink: 0 },
+          }),
+          jsx('span', { children: `左对话处理中 · ${workingStatus.label}` }),
+        ],
+      })
+    }
+    if (!liveDelta) return null
+    return jsx('div', {
+      role: 'status',
+      'aria-live': 'polite',
+      className: 'ql-live-strip-updated',
+      'data-qianlai-live-watch': 'updated',
+      style: {
+        padding: '12px 16px',
+        marginBottom: extraMarginBottom,
+        borderRadius: 12,
+        background: V11.greenTint,
+        border: `1.5px solid ${V11.greenDeep}`,
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 10,
+        flexWrap: 'wrap',
+        fontSize: 14.5,
+        color: V11.ink,
+        flexShrink: 0,
+      },
+      children: [
+        jsx('div', {
+          style: { display: 'inline-flex', alignItems: 'center', gap: 9, flexWrap: 'wrap' },
+          children: [
+            jsx('span', {
+              className: 'ql-live-dot',
+              'aria-hidden': true,
+              style: { width: 9, height: 9, borderRadius: '50%', background: V11.greenDeep, flexShrink: 0 },
+            }),
+            jsx('strong', { style: { fontSize: 14.5, fontWeight: 700, color: V11.ink }, children: '✓ 刚刚已自动同步' }),
+            ...liveDelta.chips.map((chip, idx) => jsx('span', {
+              className: 'ql-num',
+              style: { ...v11BadgeStyle('neutral'), fontSize: 13, fontWeight: 650, padding: '4px 10px', background: V11.white, border: `1px solid ${V11.line}` },
+              children: chip,
+            }, `delta-${idx}`)),
+          ],
+        }),
+        typeof onClearLiveDelta === 'function' ? jsx('button', {
+          type: 'button',
+          'aria-label': '关闭同步提示',
+          onClick: onClearLiveDelta,
+          style: { border: 'none', background: 'transparent', color: V11.ink, cursor: 'pointer', fontSize: 17, fontWeight: 700, lineHeight: 1, padding: '2px 6px' },
+          children: '×',
+        }) : null,
+      ],
+    })
+  }
+
   function SubpageHeader({ sessionId, title, periodLabel, extraRight = null as unknown }) {
     return jsx('header', {
       className: 'ql-sub-head',
@@ -108,12 +188,12 @@ export function createWorkbenchPanelComponents({
               className: 'ql-btn-ghost ql-sub-btn',
               'data-qianlai-back-home': true,
               onClick: () => workbenchClient.setSubpage(sessionId, 'home'),
-              style: { ...V11_GHOST_BUTTON, padding: '6px 13px', borderRadius: 999, display: 'inline-flex', alignItems: 'center', gap: 5 },
+              style: { ...V11_GHOST_BUTTON, padding: '6px 13px', display: 'inline-flex', alignItems: 'center', gap: 5 },
               children: [qlIcon(jsx, 'back', 15), '返回工作台'],
             }),
             jsx('h2', {
               className: 'ql-sub-title',
-              style: { margin: 0, fontSize: 17, fontWeight: 800, color: primary, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+              style: { margin: 0, fontSize: 17, fontWeight: 700, color: primary, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
               children: title,
             }),
           ],
@@ -189,7 +269,7 @@ export function createWorkbenchPanelComponents({
                 periods.length > 0 ? jsx('div', {
                   role: 'tablist',
                   'aria-label': '切换账期',
-                  style: { display: 'inline-flex', flexWrap: 'wrap', gap: 4, alignItems: 'center', background: '#ECEFE9', padding: 3, borderRadius: 999 },
+                  style: { display: 'inline-flex', flexWrap: 'wrap', gap: 4, alignItems: 'center', background: V11.paper, border: `1px solid ${V11.lineSoft}`, padding: 3, borderRadius: 10 },
                   children: [
                     ...visiblePeriods.map(p => jsx('button', {
                       type: 'button',
@@ -202,11 +282,12 @@ export function createWorkbenchPanelComponents({
                       style: {
                         ...pillButton(p.periodKey === snapshot.activePeriod),
                         border: 'none',
+                        borderRadius: 8,
                         padding: '3px 10px',
                         fontSize: 11.5,
                         background: p.periodKey === snapshot.activePeriod ? surface : 'transparent',
                         color: p.periodKey === snapshot.activePeriod ? primary : muted,
-                        boxShadow: p.periodKey === snapshot.activePeriod ? '0 1px 3px rgba(20,26,20,0.08)' : 'none',
+                        boxShadow: p.periodKey === snapshot.activePeriod ? '0 1px 3px rgba(26,28,26,0.08)' : 'none',
                       },
                       children: p.label + (p.closed ? ' · 已结' : ''),
                     }, p.periodKey)),
@@ -214,7 +295,7 @@ export function createWorkbenchPanelComponents({
                       type: 'button',
                       className: 'ql-btn-ghost',
                       onClick: () => setShowAllPeriods(prev => !prev),
-                      style: { ...V11_GHOST_BUTTON, padding: '2px 8px', borderRadius: 999, fontSize: 11 },
+                      style: { ...V11_GHOST_BUTTON, padding: '2px 8px', borderRadius: 8, fontSize: 11 },
                       children: showAllPeriods ? '收起' : `更多 (${periods.length - 4})`,
                     }, 'more-periods') : null,
                   ],
@@ -229,8 +310,8 @@ export function createWorkbenchPanelComponents({
                   className: 'ql-btn-soft',
                   'data-qianlai-open-briefing': 'home',
                   onClick: () => onOpenBriefing('month'),
-                  style: { ...V11_SOFT_GREEN_BUTTON, borderRadius: 999, padding: '4px 11px', fontSize: 11.5, display: 'inline-flex', alignItems: 'center', gap: 4 },
-                  children: [qlIcon(jsx, 'brief', 13), '老板简报'],
+                  style: { ...V11_SOFT_GREEN_BUTTON, padding: '5px 12px', fontSize: 12.5, display: 'inline-flex', alignItems: 'center', gap: 5 },
+                  children: [qlIcon(jsx, 'brief', 14), '老板简报'],
                 }) : null,
                 typeof onTogglePractice === 'function' ? jsx('button', {
                   type: 'button',
@@ -241,10 +322,10 @@ export function createWorkbenchPanelComponents({
                   'aria-expanded': Boolean(practiceOpen),
                   onClick: onTogglePractice,
                   style: practiceOpen
-                    ? { ...V11_PRIMARY_BUTTON, borderRadius: 999, padding: '4px 12px', fontSize: 12, borderColor: V11.greenDeep, background: V11.green, color: V11.ink, fontWeight: 750 }
+                    ? { ...V11_PRIMARY_BUTTON, padding: '5px 12px', fontSize: 12.5, fontWeight: 700 }
                     : practice?.allDone
-                      ? { ...V11_GHOST_BUTTON, borderRadius: 999, padding: '4px 11px', fontSize: 12 }
-                      : { ...V11_GHOST_BUTTON, borderRadius: 999, padding: '4px 11px', fontSize: 12, borderColor: V11.greenBorder, background: '#F6FAF3', color: '#2D5E1E', fontWeight: 650 },
+                      ? { ...V11_GHOST_BUTTON, padding: '5px 12px', fontSize: 12.5 }
+                      : { ...V11_SOFT_GREEN_BUTTON, padding: '5px 12px', fontSize: 12.5 },
                   children: practiceOpen
                     ? `收起演练${practice ? ` ${practice.completedCount}/${practice.totalCount}` : ''} ▴`
                     : practice
@@ -256,7 +337,7 @@ export function createWorkbenchPanelComponents({
                   className: 'ql-btn-ghost',
                   'data-qianlai-nav': 'profile',
                   onClick: () => workbenchClient.setSubpage(sessionId, 'profile'),
-                  style: { ...V11_GHOST_BUTTON, borderRadius: 999, padding: '4px 10px', fontSize: 11.5 },
+                  style: { ...V11_GHOST_BUTTON, padding: '5px 12px', fontSize: 12.5 },
                   children: '企业档案 ›',
                 }),
               ],
@@ -264,78 +345,8 @@ export function createWorkbenchPanelComponents({
           ],
         }),
 
-        // 实时变化与 AI 工作进度感知条（醒目高度 + 呼吸光效，让老板余光一眼看到张姐刚动了账）
-        workingStatus?.active ? jsx('div', {
-          role: 'status',
-          'aria-live': 'polite',
-          className: 'ql-live-strip-working',
-          'data-qianlai-live-watch': 'working',
-          style: {
-            padding: '12px 16px',
-            borderRadius: 14,
-            background: 'linear-gradient(90deg, #E8F7DC 0%, #F4FBE9 55%, #FFFFFF 100%)',
-            border: `1.5px solid ${V11.greenDeep}`,
-            display: 'flex',
-            alignItems: 'center',
-            gap: 10,
-            fontSize: 14.5,
-            color: '#1D5E24',
-            fontWeight: 750,
-            flexShrink: 0,
-          },
-          children: [
-            jsx('span', {
-              className: 'ql-live-dot',
-              'aria-hidden': true,
-              style: { width: 10, height: 10, borderRadius: '50%', background: V11.greenDeep, flexShrink: 0 },
-            }),
-            jsx('span', { children: `左对话处理中 · ${workingStatus.label}` }),
-          ],
-        }) : liveDelta ? jsx('div', {
-          role: 'status',
-          'aria-live': 'polite',
-          className: 'ql-live-strip-updated',
-          'data-qianlai-live-watch': 'updated',
-          style: {
-            padding: '12px 16px',
-            borderRadius: 14,
-            background: 'linear-gradient(90deg, #EAF8DE 0%, #F7FCF1 65%, #FFFFFF 100%)',
-            border: `1.5px solid #49A82C`,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 10,
-            flexWrap: 'wrap',
-            fontSize: 14.5,
-            color: '#1D5E24',
-            flexShrink: 0,
-          },
-          children: [
-            jsx('div', {
-              style: { display: 'inline-flex', alignItems: 'center', gap: 9, flexWrap: 'wrap' },
-              children: [
-                jsx('span', {
-                  className: 'ql-live-dot',
-                  'aria-hidden': true,
-                  style: { width: 9, height: 9, borderRadius: '50%', background: '#3FA424', flexShrink: 0 },
-                }),
-                jsx('strong', { style: { fontSize: 14.5, fontWeight: 800 }, children: '✓ 刚刚已自动同步' }),
-                ...liveDelta.chips.map((chip, idx) => jsx('span', {
-                  className: 'ql-num',
-                  style: { ...v11BadgeStyle('done'), fontSize: 13, fontWeight: 700, padding: '4px 11px', background: V11.white },
-                  children: chip,
-                }, `delta-${idx}`)),
-              ],
-            }),
-            typeof onClearLiveDelta === 'function' ? jsx('button', {
-              type: 'button',
-              'aria-label': '关闭同步提示',
-              onClick: onClearLiveDelta,
-              style: { border: 'none', background: 'transparent', color: '#2D5E1E', cursor: 'pointer', fontSize: 17, fontWeight: 700, lineHeight: 1, padding: '2px 6px' },
-              children: '×',
-            }) : null,
-          ],
-        }) : null,
+        // 实时变化与 AI 工作进度感知条
+        renderLiveWatchBanner(workingStatus, liveDelta, onClearLiveDelta),
 
         // 新手演练轻量左对话投喂面板（点击顶栏「新手演练」或下方蓝卡展开，直接向左侧原生对话派发任务，不套娃假聊天窗）
         jsx(OnboardingPracticeLauncher, {
@@ -381,15 +392,16 @@ export function createWorkbenchPanelComponents({
           }),
         }) : null,
 
-        // 空账期新手演练轻引导条（仅在空账且未全完成且面板未展开时展露；有真账时绝不隐藏或抢占正常业务待办）
+        // 空账期新手演练轻引导条（V1.1 净白卡 + 蓝左 3px 细条）
         snapshot.sankey?.mode === 'empty' && typeof onTogglePractice === 'function' && !practice?.allDone && !practiceOpen ? jsx('section', {
           'aria-label': '新手日常财税小任务',
           'data-qianlai-practice-card': 'home',
           style: {
-            border: `1px solid ${V11.blueBorder}`,
-            borderRadius: 14,
+            border,
+            borderLeft: `3px solid ${V11.blueDeep}`,
+            borderRadius: 12,
             padding: '10px 14px',
-            background: 'linear-gradient(90deg, #F3F8FE 0%, #FFFFFF 100%)',
+            background: surface,
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
@@ -402,25 +414,23 @@ export function createWorkbenchPanelComponents({
               style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', flex: '1 1 260px', minWidth: 0 },
               children: [
                 badge('blue', '新手任务'),
-                jsx('strong', { style: { fontSize: 13, fontWeight: 750, color: primary, whiteSpace: 'nowrap' }, children: '在左对话体验 5 项日常财税业务' }),
-                jsx('span', { style: { fontSize: 12, color: muted }, children: '发票 · 30万免税 · 报表 · 工资个税 · 缺票核账' }),
+                jsx('strong', { style: { fontSize: 13.5, fontWeight: 700, color: primary, whiteSpace: 'nowrap' }, children: '在左对话体验 5 项日常财税业务' }),
+                jsx('span', { style: { fontSize: 12.5, color: muted }, children: '发票 · 30万免税 · 报表 · 工资个税 · 缺票核账' }),
               ],
             }),
             jsx('button', {
               type: 'button',
-              className: 'ql-btn-soft',
+              className: 'ql-btn-ghost',
               'data-qianlai-open-practice': 'card',
               onClick: onTogglePractice,
               style: {
-                borderRadius: 999,
-                border: `1px solid ${V11.blueBorder}`,
+                ...V11_GHOST_BUTTON,
                 background: V11.blueTint,
-                color: '#1D5E9E',
-                padding: '5px 14px',
-                font: 'inherit',
-                fontSize: 12,
-                fontWeight: 700,
-                cursor: 'pointer',
+                border: '1px solid transparent',
+                color: V11.ink,
+                padding: '6px 14px',
+                fontSize: 12.5,
+                fontWeight: 650,
                 flexShrink: 0,
                 whiteSpace: 'nowrap',
               },
@@ -429,18 +439,17 @@ export function createWorkbenchPanelComponents({
           ],
         }) : null,
 
-        // 第 3 层：纤细一行「本月下一步行动条」（取代原大块文字进度卡）
+        // 第 3 层：V1.1 净白一行「本月下一步行动条」（左 3px 语义细条，绝不用彩色套框）
         jsx('section', {
           'aria-label': '本月状态结论',
           'data-qianlai-workbench-hero': true,
           className: changedSet.has('hero') ? 'ql-wb-hero ql-live-changed' : 'ql-wb-hero',
           style: {
-            border: heroAttention ? `1px solid ${V11.coralBorder}` : `1px solid ${V11.greenBorder}`,
-            borderLeft: `4px solid ${heroAttention ? V11.coral : V11.green}`,
+            border,
+            borderLeft: `3px solid ${heroAttention ? V11.coralDeep : V11.greenDeep}`,
             borderRadius: 12,
-            padding: '9px 13px',
-            background: heroAttention ? '#FFFCFB' : surface,
-            boxShadow: '0 2px 8px rgba(26, 28, 26, 0.03)',
+            padding: '10px 14px',
+            background: surface,
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
@@ -455,18 +464,18 @@ export function createWorkbenchPanelComponents({
                 badge(heroAttention ? 'attention' : 'done', hero.badge),
                 jsx('strong', {
                   className: 'ql-wb-hero-title',
-                  style: { fontSize: 13, fontWeight: 700, color: primary, lineHeight: 1.35 },
+                  style: { fontSize: 13.5, fontWeight: 650, color: primary, lineHeight: 1.4 },
                   children: hero.headline,
                 }),
                 jsx('span', {
                   className: 'ql-num ql-wb-hero-meta',
-                  style: { fontSize: 11.5, color: muted },
+                  style: { fontSize: 12, color: muted },
                   children: `${hero.completedSteps}/${hero.totalSteps} 项完成`,
                 }),
               ],
             }),
             jsx('div', {
-              style: { display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 },
+              style: { display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 },
               children: [
                 jsx('button', {
                   type: 'button',
@@ -477,7 +486,7 @@ export function createWorkbenchPanelComponents({
                     prompt: hero.ctaPrompt,
                     subpage: hero.ctaSubpage,
                   }),
-                  style: { ...V11_PRIMARY_BUTTON, padding: '5px 11px', fontSize: 12 },
+                  style: { ...V11_PRIMARY_BUTTON, padding: '6px 13px', fontSize: 12.5 },
                   children: hero.ctaLabel,
                 }),
                 jsx('button', {
@@ -485,8 +494,8 @@ export function createWorkbenchPanelComponents({
                   className: 'ql-btn-ghost ql-wb-hero-btn',
                   onClick: () => workbenchClient.setSubpage(sessionId, 'progress'),
                   style: attentionCount > 0
-                    ? { ...V11_GHOST_BUTTON, padding: '5px 10px', fontSize: 11.5, borderColor: V11.coralBorder, background: V11.coralTint, color: '#B42318', fontWeight: 700 }
-                    : { ...V11_GHOST_BUTTON, padding: '5px 9px', fontSize: 11.5 },
+                    ? { ...V11_GHOST_BUTTON, padding: '6px 12px', fontSize: 12.5, background: V11.coralTint, borderColor: 'transparent', color: V11.ink, fontWeight: 650 }
+                    : { ...V11_GHOST_BUTTON, padding: '6px 12px', fontSize: 12.5 },
                   children: attentionCount > 0 ? `待确认 (${attentionCount}) ›` : '核对明细 ›',
                 }),
               ],
@@ -494,7 +503,7 @@ export function createWorkbenchPanelComponents({
           ],
         }),
 
-        // 第 4 层：横排 4 格极简轻量底座（保留原工作台全部 4 大真实明细下钻，窄栏自动整排 2×2 绝不落单）
+        // 第 4 层：横排 4 格净白轻量底座（V1.1 官方四色圆点）
         jsx('nav', {
           'aria-label': '工作台明细入口',
           className: 'ql-wb-dock',
@@ -502,12 +511,12 @@ export function createWorkbenchPanelComponents({
           children: menu.map(row => {
             const vis = menuVisual(row.key, row.tone)
             const dotColor = row.tone === 'attention'
-              ? '#E54D4D'
+              ? V11.coralDeep
               : row.key === 'funds'
-                ? '#2563EB'
+                ? V11.blueDeep
                 : row.key === 'reports'
-                  ? '#D9890A'
-                  : '#36A820'
+                  ? V11.purpleDeep
+                  : V11.greenDeep
             return jsx('button', {
               type: 'button',
               className: changedSet.has(row.key) ? 'ql-menu-card ql-live-changed' : 'ql-menu-card',
@@ -534,23 +543,23 @@ export function createWorkbenchPanelComponents({
                   children: [
                     jsx('span', {
                       className: 'ql-menu-title',
-                      style: { display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5, fontWeight: 700, color: primary },
+                      style: { display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5, fontWeight: 650, color: primary },
                       children: [
                         jsx('span', { 'aria-hidden': true, style: { width: 7, height: 7, borderRadius: '50%', background: dotColor, flexShrink: 0 } }),
                         row.title,
                       ],
                     }),
-                    jsx('span', { style: { color: V11.weak, display: 'inline-flex' }, children: qlIcon(jsx, 'chevron', 13) }),
+                    jsx('span', { style: { color: V11.muted, display: 'inline-flex' }, children: qlIcon(jsx, 'chevron', 13) }),
                   ],
                 }),
                 jsx('div', {
                   className: 'ql-num ql-menu-value',
-                  style: { fontSize: 14, fontWeight: 800, color: vis.badgeTone === 'attention' ? '#C53030' : primary, letterSpacing: '-0.02em' },
+                  style: { fontSize: 14.5, fontWeight: 750, color: vis.badgeTone === 'attention' ? V11.coralDeep : primary, letterSpacing: '-0.02em' },
                   children: formatMoney(row.badge),
                 }),
                 jsx('div', {
                   className: 'ql-num ql-menu-sub',
-                  style: { fontSize: 11, color: muted, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+                  style: { fontSize: 11.5, color: muted, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
                   children: row.subtitle.replace(/([+-]?¥[+-]?\d[\d,.]*)/g, m => formatCurrency(m)),
                 }),
               ],
@@ -583,7 +592,7 @@ export function createWorkbenchPanelComponents({
             }),
             ...data.exceptions.map(ex => jsx('div', {
               className: 'ql-sub-card',
-              style: { border: `1px solid ${V11.coralBorder}`, borderRadius: 14, padding: '15px 17px', background: V11.coralTint, display: 'grid', gap: 9 },
+              style: { border, borderLeft: `3px solid ${V11.coralDeep}`, borderRadius: 12, padding: '15px 17px', background: surface, display: 'grid', gap: 9 },
               children: [
                 jsx('strong', { className: 'ql-sub-body', style: { fontSize: 15, fontWeight: 750, color: V11.ink, overflowWrap: 'anywhere' }, children: ex.title }),
                 jsx('p', { className: 'ql-sub-meta', style: { margin: 0, fontSize: 13.5, color: V11.body, lineHeight: 1.55, overflowWrap: 'anywhere' }, children: ex.detail }),
@@ -745,7 +754,7 @@ export function createWorkbenchPanelComponents({
                   className: 'ql-sub-row',
                   children: [
                     jsx('span', { className: 'ql-sub-body', style: { fontWeight: 650, color: primary }, children: line.counterparty || line.description || line.accountRef }),
-                    jsx('strong', { className: 'ql-num ql-sub-body', style: { fontWeight: 800, color: line.amount.startsWith('-') ? V11.coralDeep : '#2D5E1E' }, children: formatMoney(line.amount) }),
+                    jsx('strong', { className: 'ql-num ql-sub-body', style: { fontWeight: 700, color: line.amount.startsWith('-') ? V11.danger : V11.ink }, children: formatMoney(line.amount) }),
                   ],
                 }),
                 jsx('div', {
@@ -826,7 +835,7 @@ export function createWorkbenchPanelComponents({
             className: 'ql-btn-soft ql-sub-btn',
             'data-qianlai-open-briefing': 'reports',
             onClick: () => onOpenBriefing('month'),
-            style: { ...V11_SOFT_GREEN_BUTTON, borderRadius: 999, display: 'inline-flex', alignItems: 'center', gap: 5 },
+            style: { ...V11_SOFT_GREEN_BUTTON, display: 'inline-flex', alignItems: 'center', gap: 5 },
             children: [qlIcon(jsx, 'brief', 14), '老板工作汇报'],
           }) : null,
         }),
@@ -933,16 +942,15 @@ export function createWorkbenchPanelComponents({
           'data-qianlai-tax-filing-board': 'true',
           style: { display: 'grid', gap: 12 },
           children: [
-            // 顶部摘要条：精简只留结论句 + 状态计数，不铺长段解释
+            // 顶部摘要条（V1.1 净白卡 + 左侧 3px 品牌绿细条）
             jsx('div', {
               className: 'ql-sub-card',
               style: {
-                border: filingBrief.actionItems.length > 0 ? `1px solid ${V11.greenBorder}` : border,
+                border,
+                borderLeft: filingBrief.actionItems.length > 0 ? `3px solid ${V11.greenDeep}` : border,
                 borderRadius: 14,
                 padding: '15px 17px',
-                background: filingBrief.actionItems.length > 0
-                  ? 'linear-gradient(90deg, #F5FCEB 0%, #FFFFFF 100%)'
-                  : surface,
+                background: surface,
                 display: 'grid',
                 gap: 8,
               },
@@ -978,7 +986,8 @@ export function createWorkbenchPanelComponents({
                 className: 'ql-sub-card',
                 'data-qianlai-tax-action-card': item.taxKind,
                 style: {
-                  border: item.urgency === 'overdue-unconfirmed' ? `1.5px solid ${V11.coralBorder}` : border,
+                  border,
+                  borderLeft: item.urgency === 'overdue-unconfirmed' ? `3px solid ${V11.coralDeep}` : border,
                   borderRadius: 14,
                   padding: '16px 18px',
                   background: surface,
@@ -1384,6 +1393,7 @@ export function createWorkbenchPanelComponents({
         flexDirection: 'column',
       },
       children: [
+        subpage !== 'home' ? renderLiveWatchBanner(state.workingStatus, state.liveDelta, () => workbenchClient.clearLiveDelta?.(sessionId), 12) : null,
         activeView,
         canOpenBriefing ? jsx(WorkBriefingModal, {
           open: briefingOpen,

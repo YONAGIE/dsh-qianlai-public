@@ -228,4 +228,36 @@ describe('C-6 conversation.input.dock 行动条与顶栏进度丸', () => {
     const afterClickTree = render()
     expect(collectText(afterClickTree)).not.toContain('当前有 2 项待确认')
   })
+
+  it('右侧停在二级子页时，左对话发起新动作自动切回主工作台首页，且同回合内手动切子页不被抢回', async () => {
+    const workbenchClient = createWorkbenchClient({
+      getConnection: () => ({ rpc: { call: async () => ({ ok: true, value: sampleReadySnapshot }) } }),
+      openSidebar: vi.fn(),
+      toggleSidebar: vi.fn(),
+      sendReply: vi.fn(async () => {}),
+      pickFiles: vi.fn(() => true),
+    })
+    await workbenchClient.refresh('sess-auto-home')
+
+    // 1. 停在 progress 子页时，左对话触发 send-prompt 立即切回 home
+    workbenchClient.setSubpage('sess-auto-home', 'progress')
+    expect(workbenchClient.getState('sess-auto-home').subpage).toBe('progress')
+    workbenchClient.runAction('sess-auto-home', { label: '核对流水', intent: 'send-prompt', prompt: '核对流水用途' })
+    expect(workbenchClient.getState('sess-auto-home').subpage).toBe('home')
+
+    // 2. 停在 funds 子页时，左对话进入新回合 workingStatus(active: true) 自动切回 home
+    workbenchClient.setSubpage('sess-auto-home', 'funds')
+    workbenchClient.setWorkingStatus('sess-auto-home', { active: true, label: '正在匹配规则并生成会计凭证…' })
+    expect(workbenchClient.getState('sess-auto-home').subpage).toBe('home')
+
+    // 3. 同一回合中（prevActive 已为 true），若用户主动切去 reports 子页查看，后续工具文案更新不得强行拉回 home
+    workbenchClient.setSubpage('sess-auto-home', 'reports')
+    workbenchClient.setWorkingStatus('sess-auto-home', { active: true, label: '正在汇总科目余额明细…' })
+    expect(workbenchClient.getState('sess-auto-home').subpage).toBe('reports')
+
+    // 4. 回合结束后再发起下一轮对话，再次自动切回 home
+    workbenchClient.setWorkingStatus('sess-auto-home', null)
+    workbenchClient.setWorkingStatus('sess-auto-home', { active: true, label: '张姐正在处理您的对话安排…' })
+    expect(workbenchClient.getState('sess-auto-home').subpage).toBe('home')
+  })
 })

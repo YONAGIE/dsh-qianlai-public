@@ -7,7 +7,7 @@
  * - 「本月不用管」安抚定心丸；
  * - 底部一键「报完了，上传回执 / 截图消警」（直连 pickFiles，失败给出兜底指引）+ 北京/浙江「打开只读电税沙箱核对状态」。
  */
-import { V11, V11_GHOST_BUTTON, V11_PRIMARY_BUTTON, V11_SOFT_GREEN_BUTTON, v11BadgeStyle } from './brand-v11.js'
+import { V11, V11_GHOST_BUTTON, V11_INSET_PANEL, V11_PRIMARY_BUTTON, V11_SOFT_GREEN_BUTTON, V11_SURFACE_CARD, v11BadgeStyle } from './brand-v11.js'
 import type { ClientContext, ClientSessionEvent, JsxFn, TaxFilingBrief } from './rpc-contracts.js'
 import { extractToolCallId, extractToolText, safeParseJsonObject } from './shared/utils.js'
 
@@ -153,20 +153,14 @@ export function registerTaxFilingChat(
   }) {
     const [ui, setUi] = useState<TaxCardUiState>({ sandboxBusy: false, feedback: '' })
     const primaryBtn = {
-      borderRadius: 999,
-      padding: '9px 20px',
-      font: 'inherit',
+      padding: '9px 18px',
       fontSize: 14,
-      fontWeight: 700,
-      cursor: 'pointer',
+      fontWeight: 650,
     } as const
     const subtleBtn = {
-      borderRadius: 999,
-      padding: '5px 12px',
-      font: 'inherit',
-      fontSize: 12.5,
+      padding: '6px 12px',
+      fontSize: 13,
       fontWeight: 600,
-      cursor: 'pointer',
     } as const
 
     const canSandbox = Boolean(
@@ -217,13 +211,10 @@ export function registerTaxFilingChat(
       'data-qianlai-tax-filing-chat-card': 'true',
       style: {
         ...panelSectionStyle,
-        boxSizing: 'border-box',
+        ...V11_SURFACE_CARD,
         width: '100%',
         maxWidth: 'min(100%, 42rem)',
-        minWidth: 0,
-        padding: '16px 18px',
-        borderRadius: 16,
-        borderColor: brief.actionItems.length > 0 ? V11.coralBorder : V11.greenBorder,
+        padding: '18px 20px',
         display: 'grid',
         gridTemplateColumns: 'minmax(0, 1fr)',
         gap: 14,
@@ -236,12 +227,12 @@ export function registerTaxFilingChat(
             jsx('div', {
               style: { display: 'inline-flex', alignItems: 'center', gap: 9, flexWrap: 'wrap' },
               children: [
-                jsx('strong', { style: { fontSize: 16, fontWeight: 800, color: V11.ink }, children: `${brief.filingMonthLabel} · 报税作战卡` }),
+                jsx('strong', { style: { fontSize: 16, fontWeight: 700, color: V11.ink, letterSpacing: '-0.02em' }, children: `${brief.filingMonthLabel} · 报税作战卡` }),
                 jsx('span', {
-                  style: { ...v11BadgeStyle(brief.actionItems.length > 0 ? 'attention' : 'done'), fontSize: 12.5, padding: '4px 11px' },
+                  style: v11BadgeStyle(brief.actionItems.length > 0 ? 'attention' : 'done'),
                   children: brief.actionItems.length > 0 ? `本期必办 ${brief.actionItems.length} 项` : '本期暂无待办',
                 }),
-                receiptAttachedInTurn ? jsx('span', { style: { ...v11BadgeStyle('done'), fontSize: 12.5 }, children: '本轮已归档新回执' }) : null,
+                receiptAttachedInTurn ? jsx('span', { style: v11BadgeStyle('done'), children: '本轮已归档新回执' }) : null,
               ],
             }),
             jsx('button', {
@@ -255,7 +246,7 @@ export function registerTaxFilingChat(
           ],
         }),
 
-        // 本期必办项：首屏仅放「税种 + 截止态 + 办理入口 + 最多 3 个大号关键数字」，其余细项/提醒/步骤收进折叠区
+        // 本期必办项：净白卡 + 极淡浅灰内嵌面板，绝不堆彩色套框
         ...brief.actionItems.map(item => {
           const { hero, extra } = pickHeroFigures(item.draftFigures)
           const warnList = Array.isArray(item.warnings) ? item.warnings : []
@@ -263,23 +254,22 @@ export function registerTaxFilingChat(
           return jsx('div', {
             'data-qianlai-tax-chat-item': item.taxKind,
             style: {
+              ...V11_INSET_PANEL,
               padding: '15px 16px',
-              borderRadius: 14,
-              background: item.urgency === 'overdue-unconfirmed' ? '#FFF8F6' : '#FAFBF9',
-              border: `1px solid ${item.urgency === 'overdue-unconfirmed' ? V11.coralBorder : V11.lineSoft}`,
+              borderLeft: `3px solid ${item.urgency === 'overdue-unconfirmed' ? V11.coralDeep : V11.greenDeep}`,
               display: 'grid',
-              gap: 11,
+              gap: 12,
             },
             children: [
               jsx('div', {
                 style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' },
                 children: [
-                  jsx('strong', { style: { fontSize: 15.5, fontWeight: 800, color: V11.ink }, children: `${item.title} · ${item.periodKey}` }),
+                  jsx('strong', { style: { fontSize: 15.5, fontWeight: 700, color: V11.ink }, children: `${item.title} · ${item.periodKey}` }),
                   jsx('div', {
                     style: { display: 'inline-flex', gap: 6, flexWrap: 'wrap' },
                     children: [
-                      jsx('span', { style: { ...v11BadgeStyle(item.urgency === 'open' ? 'blue' : 'attention'), fontSize: 12.5 }, children: item.urgencyLabel }),
-                      jsx('span', { style: { ...v11BadgeStyle(item.filingReadiness === 'ready-draft' ? 'done' : 'neutral'), fontSize: 12.5 }, children: item.readinessLabel }),
+                      jsx('span', { style: v11BadgeStyle(item.urgency === 'open' ? 'blue' : 'attention'), children: item.urgencyLabel }),
+                      jsx('span', { style: v11BadgeStyle(item.filingReadiness === 'ready-draft' ? 'done' : 'neutral'), children: item.readinessLabel }),
                     ],
                   }),
                 ],
@@ -287,12 +277,11 @@ export function registerTaxFilingChat(
               jsx('div', {
                 style: {
                   padding: '8px 12px',
-                  borderRadius: 10,
-                  background: '#EFF6FD',
-                  border: `1px solid ${V11.blueBorder}`,
+                  borderRadius: 8,
+                  background: V11.blueTint,
                   fontSize: 13.5,
-                  color: '#1A4B84',
-                  lineHeight: 1.45,
+                  color: V11.ink,
+                  lineHeight: 1.5,
                 },
                 children: [
                   jsx('strong', { children: `办理入口：${item.portalName}` }),
@@ -300,13 +289,12 @@ export function registerTaxFilingChat(
               }),
               item.officialCheck ? jsx('div', {
                 style: {
-                  padding: '7px 11px',
-                  borderRadius: 9,
-                  background: item.officialCheck.status === 'filed' ? '#EEF7E9' : '#FFF8F3',
-                  border: `1px solid ${item.officialCheck.status === 'filed' ? V11.greenBorder : V11.coralBorder}`,
+                  padding: '8px 12px',
+                  borderRadius: 8,
+                  background: item.officialCheck.status === 'filed' ? V11.greenTint : V11.coralTint,
                   fontSize: 13,
                   fontWeight: 600,
-                  color: item.officialCheck.status === 'filed' ? '#2D5E1E' : V11.coralDeep,
+                  color: V11.ink,
                 },
                 children: item.officialCheck.label,
               }) : null,
@@ -314,39 +302,39 @@ export function registerTaxFilingChat(
                 style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(118px, 1fr))', gap: 8 },
                 children: hero.map((fig, idx) => jsx('div', {
                   style: {
-                    padding: '10px 11px',
-                    borderRadius: 11,
+                    padding: '10px 12px',
+                    borderRadius: 10,
                     background: V11.white,
                     border: `1px solid ${V11.lineSoft}`,
                     display: 'grid',
-                    gap: 3,
+                    gap: 4,
                   },
                   children: [
-                    jsx('span', { style: { fontSize: 12, color: V11.muted }, children: fig.label }),
-                    jsx('strong', { className: 'ql-num', style: { fontSize: 16.5, fontWeight: 800, color: V11.ink, letterSpacing: '-0.02em' }, children: fig.value }),
+                    jsx('span', { style: { fontSize: 12.5, color: V11.muted }, children: fig.label }),
+                    jsx('strong', { className: 'ql-num', style: { fontSize: 17, fontWeight: 700, color: V11.ink, letterSpacing: '-0.02em' }, children: fig.value }),
                   ],
                 }, `${item.taxKind}-f-${idx}`)),
               }) : null,
               hasDetails ? jsx('details', {
-                style: { fontSize: 13, color: V11.body },
+                style: { fontSize: 13.5, color: V11.body },
                 children: [
                   jsx('summary', {
-                    style: { cursor: 'pointer', fontWeight: 650, color: '#2D5E1E', padding: '2px 0' },
+                    style: { cursor: 'pointer', fontWeight: 600, color: V11.ink, padding: '2px 0' },
                     children: `展开核对明细与 ${item.steps.length} 步指引${warnList.length > 0 ? `（含 ${warnList.length} 条提醒）` : ''}`,
                   }),
                   jsx('div', {
-                    style: { marginTop: 9, display: 'grid', gap: 8 },
+                    style: { marginTop: 10, display: 'grid', gap: 8 },
                     children: [
                       item.portalHint ? jsx('div', {
-                        style: { fontSize: 12.5, color: '#1D4E89', lineHeight: 1.5 },
+                        style: { fontSize: 13, color: V11.body, lineHeight: 1.55 },
                         children: `入口提示：${item.portalHint}`,
                       }) : null,
                       extra.length > 0 ? jsx('div', {
-                        style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 6 },
+                        style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 8 },
                         children: extra.map((fig, idx) => jsx('div', {
-                          style: { padding: '7px 10px', borderRadius: 9, background: V11.white, border: `1px solid ${V11.lineSoft}`, display: 'grid', gap: 2 },
+                          style: { padding: '8px 10px', borderRadius: 8, background: V11.white, border: `1px solid ${V11.lineSoft}`, display: 'grid', gap: 2 },
                           children: [
-                            jsx('span', { style: { fontSize: 12, color: V11.muted }, children: fig.label }),
+                            jsx('span', { style: { fontSize: 12.5, color: V11.muted }, children: fig.label }),
                             jsx('strong', { className: 'ql-num', style: { fontSize: 14, color: V11.ink }, children: fig.value }),
                           ],
                         }, `${item.taxKind}-ef-${idx}`)),
@@ -354,20 +342,19 @@ export function registerTaxFilingChat(
                       warnList.length > 0 ? jsx('div', {
                         'data-qianlai-tax-chat-warnings': item.taxKind,
                         style: {
-                          padding: '8px 11px',
-                          borderRadius: 9,
-                          background: '#FFF8F0',
-                          border: '1px solid #F2D3A8',
-                          fontSize: 12.5,
-                          color: '#8C4D00',
+                          padding: '9px 12px',
+                          borderRadius: 8,
+                          background: V11.coralTint,
+                          fontSize: 13,
+                          color: V11.ink,
                           display: 'grid',
                           gap: 4,
-                          lineHeight: 1.5,
+                          lineHeight: 1.55,
                         },
                         children: warnList.slice(0, 4).map((w, idx) => jsx('span', { children: `• ${w}` }, `w-${idx}`)),
                       }) : null,
                       item.steps.length > 0 ? jsx('ol', {
-                        style: { margin: 0, paddingLeft: 20, display: 'grid', gap: 4, lineHeight: 1.6, fontSize: 13 },
+                        style: { margin: 0, paddingLeft: 20, display: 'grid', gap: 4, lineHeight: 1.6, fontSize: 13.5 },
                         children: item.steps.map((st, idx) => jsx('li', { children: st }, `st-${idx}`)),
                       }) : null,
                     ],
@@ -378,26 +365,25 @@ export function registerTaxFilingChat(
           }, `${item.taxKind}-${item.periodKey}`)
         }),
 
-        // 本月不用管（精简折叠成一行定心丸，不再铺成大段说明墙）
+        // 本月不用管（克制折叠条）
         (exemptItems.length > 0 || otherObligations.length > 0) ? jsx('details', {
           'data-qianlai-tax-chat-exempt': 'true',
           style: {
             padding: '10px 14px',
-            borderRadius: 12,
-            background: '#F5FAF3',
-            border: `1px solid ${V11.greenBorder}`,
-            fontSize: 13,
-            color: '#2D5E1E',
+            borderRadius: 10,
+            background: V11.greenTint,
+            fontSize: 13.5,
+            color: V11.ink,
           },
           children: [
             jsx('summary', {
-              style: { cursor: 'pointer', fontWeight: 700, lineHeight: 1.45 },
+              style: { cursor: 'pointer', fontWeight: 600, lineHeight: 1.45 },
               children: exemptItems.length > 0
                 ? `本月不用管（${exemptItems.length} 项）：${exemptItems.map(e => e.title).join('、')}`
                 : `其他已登记税种（${otherObligations.length} 项）`,
             }),
             jsx('div', {
-              style: { marginTop: 8, display: 'grid', gap: 5, fontSize: 12.5, lineHeight: 1.5 },
+              style: { marginTop: 8, display: 'grid', gap: 5, fontSize: 13, color: V11.body, lineHeight: 1.55 },
               children: [
                 ...exemptItems.map(ex => jsx('span', {
                   children: `• ${formatExemptLine(ex)}`,
@@ -413,9 +399,9 @@ export function registerTaxFilingChat(
 
         // 已归档回执条
         filedItems.length > 0 ? jsx('div', {
-          style: { display: 'flex', flexWrap: 'wrap', gap: 6 },
+          style: { display: 'flex', flexWrap: 'wrap', gap: 8 },
           children: filedItems.map(f => jsx('span', {
-            style: { ...v11BadgeStyle('done'), fontSize: 12.5 },
+            style: v11BadgeStyle('done'),
             children: `✓ 已报归档：${f.title} ${f.periodKey}`,
           }, `${f.taxKind}-${f.periodKey}`)),
         }) : null,
@@ -423,17 +409,16 @@ export function registerTaxFilingChat(
         ui.feedback ? jsx('div', {
           role: 'status',
           style: {
-            padding: '8px 12px',
+            padding: '9px 12px',
             borderRadius: 10,
-            background: '#FFF8F3',
-            border: `1px solid ${V11.coralBorder}`,
+            background: V11.coralTint,
             fontSize: 13,
-            color: V11.coralDeep,
+            color: V11.ink,
           },
           children: ui.feedback,
         }) : null,
 
-        // 大号主操作栏：一眼就能点
+        // 主操作栏：V1.1 统一 10px 圆角，品牌绿配深字 + 浅绿次按钮
         jsx('div', {
           style: { display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' },
           children: [
@@ -446,7 +431,7 @@ export function registerTaxFilingChat(
                   setUi(prev => ({ ...prev, feedback: '可直接把申报回执 PDF 或成功截图拖入左侧输入框，或点输入框旁的 + 号上传。' }))
                 }
               },
-              style: { ...V11_PRIMARY_BUTTON, ...primaryBtn, background: V11.green, color: V11.ink },
+              style: { ...V11_PRIMARY_BUTTON, ...primaryBtn },
               children: '报完了，上传回执 / 截图消警',
             }),
             canSandbox ? jsx('button', {
@@ -462,7 +447,7 @@ export function registerTaxFilingChat(
         }),
 
         jsx('p', {
-          style: { margin: 0, fontSize: 12, color: V11.weak, lineHeight: 1.45 },
+          style: { margin: 0, fontSize: 12.5, color: V11.muted, lineHeight: 1.5 },
           children: brief.complianceNotice,
         }),
       ],

@@ -72,10 +72,10 @@ export const V11_DSH_TOKENS = {
 
 export const V11_PRIMARY_BUTTON = {
   font: 'inherit',
-  fontSize: 13,
-  fontWeight: 650,
-  padding: '7px 14px',
-  borderRadius: 9,
+  fontSize: 13.5,
+  fontWeight: 600,
+  padding: '8px 16px',
+  borderRadius: 10,
   border: `1px solid ${V11.green}`,
   background: V11.green,
   color: V11.ink,
@@ -85,23 +85,23 @@ export const V11_PRIMARY_BUTTON = {
 
 export const V11_INK_BUTTON = {
   font: 'inherit',
-  fontSize: 13,
-  fontWeight: 650,
-  padding: '8px 18px',
-  borderRadius: 999,
+  fontSize: 13.5,
+  fontWeight: 600,
+  padding: '8px 16px',
+  borderRadius: 10,
   border: `1px solid ${V11.ink}`,
   background: V11.ink,
   color: V11.white,
   cursor: 'pointer',
-  transition: 'background 150ms ease',
+  transition: 'background 150ms ease, color 150ms ease',
 } as const
 
 export const V11_GHOST_BUTTON = {
   font: 'inherit',
-  fontSize: 12.5,
+  fontSize: 13.5,
   fontWeight: 550,
-  padding: '6px 11px',
-  borderRadius: 8,
+  padding: '8px 14px',
+  borderRadius: 10,
   border: `1px solid ${V11.line}`,
   background: 'var(--dsw-alias-fill-primary, #FFFFFF)',
   color: 'var(--dsw-alias-label-primary, #1A1C1A)',
@@ -111,15 +111,37 @@ export const V11_GHOST_BUTTON = {
 
 export const V11_SOFT_GREEN_BUTTON = {
   font: 'inherit',
-  fontSize: 13,
+  fontSize: 13.5,
   fontWeight: 600,
-  padding: '6px 12px',
-  borderRadius: 8,
-  border: `1px solid ${V11.greenBorder}`,
+  padding: '8px 14px',
+  borderRadius: 10,
+  border: `1px solid ${V11.greenTint}`,
   background: V11.greenTint,
   color: V11.ink,
   cursor: 'pointer',
   transition: 'background 150ms ease, border-color 150ms ease, color 150ms ease',
+} as const
+
+/** V1.1 净白主卡片（70% 中性留白 + 1px 中性细线 #DCE0D9 + 8–16px 克制圆角） */
+export const V11_SURFACE_CARD = {
+  border: `1px solid ${V11.line}`,
+  borderRadius: 14,
+  padding: '16px 18px',
+  background: V11.white,
+  color: V11.ink,
+  boxSizing: 'border-box' as const,
+  minWidth: 0,
+} as const
+
+/** V1.1 浅灰内嵌面板（#F4F5F4 页面底承托次级信息，绝不层层彩色描边套框） */
+export const V11_INSET_PANEL = {
+  border: `1px solid ${V11.lineSoft}`,
+  borderRadius: 10,
+  padding: '12px 14px',
+  background: V11.paper,
+  color: V11.ink,
+  boxSizing: 'border-box' as const,
+  minWidth: 0,
 } as const
 
 export const V11_INPUT_STYLE = {
@@ -150,27 +172,43 @@ export type V11BadgeTone = 'done' | 'attention' | 'blue' | 'purple' | 'neutral'
 
 export function v11BadgeStyle(tone: V11BadgeTone) {
   const palette = {
-    done: { bg: V11.greenTint, border: V11.greenBorder, color: V11.ink },
-    attention: { bg: V11.coralTint, border: V11.coralBorder, color: V11.ink },
-    blue: { bg: V11.blueTint, border: V11.blueBorder, color: V11.ink },
-    purple: { bg: V11.purpleTint, border: V11.purpleBorder, color: V11.ink },
-    neutral: { bg: V11.paper, border: V11.lineSoft, color: V11.body },
+    done: { bg: V11.greenTint, color: V11.ink },
+    attention: { bg: V11.coralTint, color: V11.ink },
+    blue: { bg: V11.blueTint, color: V11.ink },
+    purple: { bg: V11.purpleTint, color: V11.ink },
+    neutral: { bg: V11.paper, color: V11.body },
   }[tone]
   return {
     display: 'inline-flex',
     alignItems: 'center',
-    gap: 5,
-    padding: '3px 9px',
-    borderRadius: 999,
-    border: `1px solid ${palette.border}`,
-    fontSize: 11.5,
+    gap: 6,
+    padding: '4px 10px',
+    borderRadius: 8,
+    border: '1px solid transparent',
+    fontSize: 12.5,
     fontWeight: 600,
-    lineHeight: 1.3,
+    lineHeight: 1.35,
     whiteSpace: 'nowrap' as const,
     background: palette.bg,
     color: palette.color,
     fontVariantNumeric: 'tabular-nums' as const,
   }
+}
+
+/** 钱来 AI 官方纯黑独立标志 SVG（严格保留 V1.1 规范原矢量路径与比例，不改色不加阴影） */
+const QIANLAI_SYMBOL_PATH = 'M156.58,137.37c-.48.11-.95.24-1.42.41-.47.15-.94.33-1.39.53s-.9.41-1.34.65c-.44.24-.87.48-1.28.75-.42.27-.81.56-1.2.87s-.76.63-1.12.97-.7.71-1.03,1.08-.63.76-.94,1.16-.57.81-.84,1.23c-.28.41-.53.84-.81,1.24-.28.41-.55.81-.86,1.19-.31.37-.63.73-.99,1.07-.36.33-.74.62-1.13.91-.4.29-.81.55-1.23.81-.41.27-.84.53-1.24.81s-.81.58-1.19.89c-.39.31-.76.65-1.12.99s-.7.71-1.03,1.08c-.32.37-.63.76-.92,1.16s-.56.81-.81,1.24-.48.86-.7,1.31c-.21.45-.41.9-.58,1.36s-.32.94-.45,1.42c-.13.47-.24.97-.31,1.45-.08.48-.14.97-.18,1.48-.05.49-.05,1-.05,1.49s.02,1,.06,1.49c.05.49.11.99.19,1.48.08.48.19.97.33,1.45.13.47.29.94.46,1.41.18.46.37.91.58,1.36.21.44.45.88.7,1.3.26.42.53.84.83,1.23.29.4.61.78.94,1.16.33.37.68.73,1.03,1.07.36.34.73.68,1.12.99.39.31.78.61,1.19.89.41.29.83.55,1.24.83s.84.53,1.23.83.77.59,1.13.91c.36.33.68.7.97,1.07s.58.79.84,1.2c.28.41.53.84.81,1.24.28.41.56.83.86,1.23s.62.78.94,1.15c.33.37.68.73,1.04,1.07.36.34.73.68,1.12.99s.78.6,1.2.87c.41.27.84.52,1.28.75s.88.44,1.34.63c.45.19.92.37,1.39.52.47.15.94.28,1.42.37.48.11.97.18,1.47.24s.99.08,1.49.11h1.49c.49-.02,1-.06,1.48-.12.49-.06.97-.15,1.46-.26s.95-.24,1.42-.4c.47-.15.94-.33,1.39-.53.45-.21.9-.42,1.32-.65.43-.24.84-.49,1.23-.78s.76-.6,1.07-.94.58-.72.74-1.1c.18-.39.28-.81.28-1.2s-.1-.81-.27-1.13-.46-.65-.77-.87-.72-.37-1.13-.43-.84-.02-1.29.06-.88.26-1.33.43c-.44.18-.89.4-1.34.58s-.9.4-1.36.56-.94.31-1.42.42c-.47.11-.97.19-1.45.23-.48.05-.97.05-1.47.02-.48-.03-.97-.1-1.45-.19-.48-.1-.95-.23-1.42-.39s-.91-.36-1.35-.58c-.43-.23-.84-.48-1.26-.77-.4-.28-.77-.6-1.13-.94-.36-.33-.68-.71-1-1.08s-.6-.78-.88-1.19-.53-.84-.81-1.26-.53-.84-.81-1.24c-.28-.41-.58-.81-.89-1.18-.32-.37-.66-.73-1.02-1.07-.37-.33-.75-.63-1.15-.92s-.83-.55-1.23-.83c-.42-.27-.84-.52-1.26-.79-.41-.28-.83-.55-1.21-.86-.39-.3-.76-.62-1.12-.97s-.68-.72-.97-1.1-.57-.79-.81-1.23c-.24-.43-.45-.87-.62-1.33-.18-.45-.31-.92-.42-1.41-.11-.47-.18-.97-.23-1.45s-.05-.99-.03-1.47.08-.97.18-1.46c.08-.48.21-.95.37-1.42s.34-.91.56-1.35.47-.86.75-1.26.59-.78.92-1.13.7-.68,1.08-1c.37-.31.78-.6,1.19-.88s.84-.53,1.26-.81.84-.53,1.26-.81.81-.57,1.18-.89c.37-.32.73-.65,1.07-1.02.33-.37.65-.75.94-1.15s.56-.81.83-1.23.53-.84.79-1.26.55-.83.84-1.23c.3-.39.61-.77.95-1.13s.71-.68,1.08-.99c.39-.3.79-.58,1.21-.81s.87-.45,1.32-.62.92-.31,1.39-.42.97-.18,1.45-.23.99-.05,1.48-.03c.49.02.99.06,1.47.15s.97.19,1.42.34.92.33,1.35.53c.44.21.86.46,1.26.74s.78.59,1.15.91c.36.33.7.7,1,1.07s.6.78.88,1.19.53.84.81,1.26.53.84.81,1.26.57.81.88,1.19.65.74,1,1.07.74.65,1.13.94.81.57,1.23.84c.42.28.84.53,1.26.81s.83.55,1.23.84c.39.3.77.62,1.13.95.36.34.68.71,1,1.08s.59.78.84,1.2.48.84.68,1.3c.19.44.37.9.5,1.37.13.46.23.94.27,1.42s.05.95-.02,1.41c-.06.46-.18.92-.36,1.35-.18.43-.4.84-.66,1.21s-.6.72-.94.97-.74.47-1.13.58c-.37.11-.79.13-1.15.05s-.72-.28-1-.53c-.29-.26-.53-.62-.74-1-.21-.39-.33-.84-.46-1.31s-.19-.95-.28-1.44-.14-.99-.23-1.47c-.08-.49-.18-.97-.29-1.46-.12-.48-.26-.97-.42-1.42-.16-.47-.34-.94-.55-1.39s-.43-.89-.68-1.33c-.24-.43-.52-.86-.79-1.26-.28-.41-.59-.81-.9-1.18-.32-.37-.65-.75-1-1.1s-.72-.68-1.1-1-.78-.61-1.2-.88c-.42-.28-.84-.53-1.28-.76-.44-.24-.89-.44-1.34-.63-.46-.18-.92-.36-1.41-.49-.47-.14-.95-.26-1.45-.36s-.97-.16-1.47-.19-.99-.05-1.48-.02c-.49.02-.99.06-1.48.14-.48.08-.97.18-1.46.29s-.95.27-1.42.43c-.46.18-.92.36-1.37.57s-.89.45-1.31.7c-.43.26-.84.53-1.23.83-.4.3-.78.61-1.13.95s-.71.68-1.04,1.07c-.33.37-.65.76-.94,1.16-.29.4-.57.81-.81,1.24s-.48.87-.68,1.32-.39.91-.55,1.39c-.16.47-.3.94-.42,1.42s-.21.97-.27,1.46-.11.99-.12,1.48c0,.49,0,.99.03,1.48.03.49.11.99.19,1.47s.21.97.34,1.45.3.94.48,1.41.39.91.61,1.35.48.87.75,1.28.57.81.88,1.2.65.75,1,1.1.72.68,1.1,1,.78.61,1.19.88.84.53,1.28.75.89.44,1.35.62.94.36,1.41.49c.47.14.95.26,1.45.36.48.1.97.18,1.47.24s1,.1,1.49.14,1,.06,1.5.1,1,.06,1.49.12,1,.11,1.48.19c.49.08.97.18,1.46.3.48.13.95.27,1.42.44s.92.37,1.37.58.88.46,1.31.71c.43.26.84.53,1.26.81s.81.57,1.23.86c.41.28.81.58,1.23.84s.84.55,1.26.79.87.48,1.31.7c.45.21.9.4,1.36.56s.94.3,1.42.41.97.19,1.46.24c.48.05.99.08,1.46.06s.95-.06,1.39-.18c.43-.12.86-.29,1.19-.52.33-.24.65-.53.83-.87.19-.33.31-.74.32-1.1,0-.37-.08-.78-.26-1.13s-.46-.66-.78-.92-.74-.46-1.16-.63c-.42-.18-.9-.29-1.36-.42-.46-.14-.94-.24-1.42-.39s-.94-.3-1.39-.49-.89-.41-1.33-.65c-.43-.24-.86-.5-1.26-.77-.42-.27-.83-.56-1.23-.84-.41-.28-.81-.58-1.23-.86s-.83-.56-1.26-.81-.86-.5-1.3-.73-.89-.43-1.35-.62-.92-.37-1.39-.52-.95-.29-1.42-.42c-.48-.13-.97-.24-1.46-.34-.48-.1-.97-.19-1.47-.27s-.99-.14-1.48-.19-1-.08-1.49-.12-1-.05-1.49-.1-.99-.08-1.47-.16-.97-.18-1.42-.31-.91-.31-1.35-.53c-.43-.21-.84-.46-1.23-.75-.39-.28-.76-.6-1.1-.94s-.65-.72-.92-1.12-.52-.81-.72-1.26-.37-.89-.48-1.36c-.12-.46-.21-.94-.24-1.42s-.05-.97,0-1.45c.03-.48.11-.97.21-1.44s.27-.94.45-1.37c.19-.44.42-.87.68-1.28.26-.4.57-.78.89-1.13.33-.36.7-.68,1.07-.97.39-.29.79-.56,1.23-.78s.87-.42,1.33-.57c.45-.15.94-.26,1.41-.33.47-.06.97-.1,1.45-.08s.97.08,1.44.18c.47.11.94.26,1.37.44s.88.42,1.29.68.81.56,1.17.88.71.68,1.02,1.05.6.77.86,1.18c.26.42.47.84.66,1.3.18.45.33.91.45,1.39.12.47.19.97.28,1.45.08.48.13.97.21,1.47s.14.97.24,1.47c.11.48.21.97.37,1.44s.31.94.52,1.39c.19.45.42.89.66,1.31.26.42.53.81.84,1.18s.66.71,1.03,1c.37.3.78.57,1.2.79.43.23.88.41,1.34.55s.94.24,1.42.29c.48.05.97.08,1.46.05s.97-.08,1.46-.18c.47-.1.95-.23,1.41-.4.46-.18.9-.37,1.33-.61s.84-.5,1.23-.79.77-.62,1.12-.95c.36-.34.68-.71.99-1.1s.59-.79.84-1.21c.24-.42.47-.86.66-1.31s.36-.91.47-1.39c.13-.47.23-.95.29-1.45.06-.48.11-.99.12-1.48,0-.49,0-.99-.03-1.48-.03-.49-.1-.99-.18-1.47s-.21-.97-.34-1.44-.3-.94-.48-1.41-.39-.91-.61-1.35-.47-.87-.73-1.3c-.26-.42-.53-.84-.84-1.23-.29-.4-.6-.79-.92-1.17s-.66-.74-1.02-1.08-.73-.68-1.1-1c-.39-.31-.78-.61-1.19-.9s-.83-.56-1.23-.83c-.41-.28-.83-.53-1.23-.83s-.77-.59-1.13-.92-.68-.68-.99-1.07c-.3-.37-.58-.78-.86-1.19s-.53-.84-.81-1.24c-.28-.41-.55-.83-.84-1.23s-.6-.79-.94-1.16c-.32-.37-.66-.73-1.03-1.07-.36-.34-.73-.68-1.12-.97-.39-.31-.79-.6-1.2-.87-.42-.27-.84-.53-1.28-.75-.44-.24-.88-.44-1.34-.65-.45-.19-.92-.37-1.39-.53-.47-.15-.94-.29-1.42-.41-.48-.11-.97-.19-1.46-.27-.49-.06-.99-.11-1.48-.13-.49-.02-1-.02-1.49,0s-.99.06-1.48.13c-.49.06-.97.15-1.46.27h-.03v-.02h.01Z'
+
+export function qlBrandSymbol(jsx: JsxFn, size = 20) {
+  return jsx('svg', {
+    xmlns: 'http://www.w3.org/2000/svg',
+    viewBox: '132.42002869 136.97506714 55.80004883 55.78498840',
+    width: size,
+    height: size,
+    fill: '#000000',
+    'aria-hidden': true,
+    style: { display: 'block', flexShrink: 0 },
+    children: jsx('path', { fillRule: 'evenodd', d: QIANLAI_SYMBOL_PATH }),
+  })
 }
 
 export function v11DotColor(tone: V11BadgeTone): string {
@@ -330,9 +368,8 @@ const GLOBAL_CSS = `
 .ql-btn-ghost:hover:not(:disabled) { background: #F4F5F4 !important; border-color: #C2C7BE !important; }
 .ql-btn-soft:hover:not(:disabled) { background: #E3EED8 !important; }
 .ql-btn-ink:hover:not(:disabled) { background: #2A2D28 !important; }
-.ql-btn-danger-active:hover:not(:disabled) { background: #9A1C13 !important; border-color: #9A1C13 !important; }
-.ql-menu-card:hover { border-color: #BAC4B4 !important; transform: translateY(-1px); box-shadow: 0 3px 10px rgba(26, 28, 26, 0.05); }
-.ql-pill-tab:hover:not(:disabled) { border-color: #BAC4B4 !important; }
+.ql-menu-card:hover { border-color: #C2C7BE !important; transform: translateY(-1px); box-shadow: 0 3px 10px rgba(26, 28, 26, 0.05); }
+.ql-pill-tab:hover:not(:disabled) { border-color: #C2C7BE !important; }
 .ql-brief-prompt:hover { background: #9AE36D !important; border-color: #9AE36D !important; transform: translateY(-1px); }
 .ql-dialog::backdrop { background: rgba(26, 28, 26, 0.46); backdrop-filter: blur(7px); }
 .ql-brief-dialog::backdrop { background: rgba(26, 28, 26, 0.48); backdrop-filter: blur(7px); }
@@ -355,12 +392,12 @@ const GLOBAL_CSS = `
 }
 @keyframes ql-live-breath {
   0%, 100% {
-    box-shadow: 0 2px 10px rgba(92, 187, 58, 0.14), 0 0 0 0 rgba(123, 211, 82, 0.36);
-    border-color: #6CC744;
+    box-shadow: 0 2px 10px rgba(92, 187, 58, 0.14), 0 0 0 0 rgba(154, 227, 109, 0.42);
+    border-color: #9AE36D;
   }
   50% {
-    box-shadow: 0 6px 22px rgba(92, 187, 58, 0.28), 0 0 0 5px rgba(154, 227, 109, 0.22);
-    border-color: #3D9B24;
+    box-shadow: 0 6px 22px rgba(92, 187, 58, 0.28), 0 0 0 5px rgba(154, 227, 109, 0.24);
+    border-color: #5CBB3A;
   }
 }
 @keyframes ql-live-shimmer {
@@ -368,7 +405,7 @@ const GLOBAL_CSS = `
   100% { transform: translateX(220%); }
 }
 @keyframes ql-live-card-glow {
-  0% { box-shadow: 0 0 0 0 rgba(92, 187, 58, 0.42); border-color: #49A82C; }
+  0% { box-shadow: 0 0 0 0 rgba(92, 187, 58, 0.42); border-color: #5CBB3A; }
   65% { box-shadow: 0 0 0 7px rgba(92, 187, 58, 0); border-color: #9AE36D; }
   100% { box-shadow: 0 0 0 0 rgba(92, 187, 58, 0); }
 }
@@ -390,7 +427,7 @@ const GLOBAL_CSS = `
 .ql-live-strip-updated {
   animation: ql-live-breath 2.2s ease-in-out infinite;
 }
-.ql-live-changed { animation: ql-live-card-glow 1.9s ease-out 3; border-color: #6CC744 !important; background: linear-gradient(180deg, #F1FBE6 0%, #FFFFFF 100%) !important; }
+.ql-live-changed { animation: ql-live-card-glow 1.9s ease-out 3; border-color: #5CBB3A !important; background: #EEF4E7 !important; }
 @media (prefers-reduced-motion: reduce) {
   .ql-live-dot, .ql-live-changed, .ql-live-strip-working, .ql-live-strip-updated { animation: none !important; }
   .ql-live-strip-working::after { animation: none !important; display: none !important; }
@@ -422,7 +459,7 @@ const GLOBAL_CSS = `
 .ql-sub-card { padding: 15px 17px !important; border-radius: 14px !important; min-width: 0; }
 .ql-sub-body { font-size: 14px !important; line-height: 1.6 !important; }
 .ql-sub-meta { font-size: 13px !important; line-height: 1.5 !important; }
-.ql-sub-btn { font-size: 13.5px !important; padding: 7px 15px !important; border-radius: 999px !important; white-space: nowrap; }
+.ql-sub-btn { font-size: 13.5px !important; padding: 8px 16px !important; border-radius: 10px !important; white-space: nowrap; }
 .ql-sub-kpi-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .ql-sub-kpi-val { font-size: 20px !important; font-weight: 800 !important; letter-spacing: -0.02em; }
 .ql-sub-kpi-label { font-size: 13px !important; }
@@ -443,7 +480,7 @@ const GLOBAL_CSS = `
   .ql-sub-card { padding: 18px 20px !important; }
   .ql-sub-body { font-size: 15px !important; }
   .ql-sub-meta { font-size: 13.5px !important; }
-  .ql-sub-btn { font-size: 14px !important; padding: 8px 17px !important; }
+  .ql-sub-btn { font-size: 14px !important; padding: 8px 18px !important; }
   .ql-sub-kpi-val { font-size: 23px !important; }
   .ql-sub-kpi-label { font-size: 13.5px !important; }
 }
@@ -548,8 +585,8 @@ html[data-qianlai-theme="active"] :has(> * > [data-question-scroll]) {
 html[data-qianlai-theme="active"] [data-question-scroll] blockquote {
   margin: 0 0 8px !important;
   padding: 7px 12px !important;
-  border-left: 3px solid #75CE3F !important;
-  background: #F6FBF2 !important;
+  border-left: 3px solid #5CBB3A !important;
+  background: #EEF4E7 !important;
   border-radius: 0 8px 8px 0 !important;
   color: #1A1C1A !important;
   font-size: 13.5px !important;
@@ -563,7 +600,7 @@ html[data-qianlai-theme="active"] [data-question-scroll] table {
   border-collapse: separate !important;
   border-spacing: 0 !important;
   margin: 6px 0 8px !important;
-  border: 1px solid #E3E7E1 !important;
+  border: 1px solid #DCE0D9 !important;
   border-radius: 10px !important;
   overflow: hidden !important;
   font-size: 13.5px !important;
@@ -571,16 +608,16 @@ html[data-qianlai-theme="active"] [data-question-scroll] table {
   background: #FFFFFF !important;
 }
 html[data-qianlai-theme="active"] [data-question-scroll] thead th {
-  background: #F4F7F2 !important;
-  color: #4D554B !important;
+  background: #F4F5F4 !important;
+  color: #2A2D28 !important;
   font-weight: 650 !important;
   font-size: 12.5px !important;
   padding: 6px 11px !important;
-  border-bottom: 1px solid #E3E7E1 !important;
+  border-bottom: 1px solid #DCE0D9 !important;
 }
 html[data-qianlai-theme="active"] [data-question-scroll] tbody td {
   padding: 6px 11px !important;
-  border-bottom: 1px solid #EFF2ED !important;
+  border-bottom: 1px solid #E8ECE6 !important;
   color: #1A1C1A !important;
   vertical-align: middle !important;
 }
@@ -593,8 +630,8 @@ html[data-qianlai-theme="active"] [data-question-scroll] p {
 html[data-qianlai-theme="active"] [data-question-scroll] code {
   padding: 1px 6px !important;
   border-radius: 5px !important;
-  background: #F1F3F0 !important;
-  color: #4D554B !important;
+  background: #F4F5F4 !important;
+  color: #2A2D28 !important;
   font-size: 11.5px !important;
 }
 @media (max-width: 760px) {

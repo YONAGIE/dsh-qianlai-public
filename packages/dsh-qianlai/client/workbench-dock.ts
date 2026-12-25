@@ -1,7 +1,10 @@
 import {
   V11,
   V11_GHOST_BUTTON,
+  V11_INK_BUTTON,
+  V11_INSET_PANEL,
   V11_PRIMARY_BUTTON,
+  V11_SURFACE_CARD,
   v11BadgeStyle,
   v11DotColor,
 } from './brand-v11.js'
@@ -331,6 +334,10 @@ export function createWorkbenchClient({ getConnection, openSidebar, toggleSideba
     const nextLabel = status?.label ?? ''
     if (prevActive === nextActive && prevLabel === nextLabel) return
     entry.workingStatus = status
+    // 左对话新发起干活时，右侧自动切回主工作台首页，让老板直接看见实时呼吸同步条与桑基图变化
+    if (!prevActive && nextActive && entry.subpage !== 'home') {
+      entry.subpage = 'home'
+    }
     // 回合结束解除 workingStatus 时，若已有未过期的 liveDelta，立即开启完整 10 秒展示倒计时
     if (!nextActive && entry.liveDelta) {
       scheduleLiveDeltaClear(sessionId, entry, entry.liveDelta.seq)
@@ -380,6 +387,11 @@ export function createWorkbenchClient({ getConnection, openSidebar, toggleSideba
       return true
     }
     if (action.intent === 'send-prompt' && action.prompt) {
+      const entry = ensure(sessionId)
+      if (entry.subpage !== 'home') {
+        entry.subpage = 'home'
+        notify(sessionId)
+      }
       return safeSend(action.prompt)
     }
     return false
@@ -533,12 +545,13 @@ export function registerWorkbenchDock(ctx, { jsx, useEffect, useState, usePreset
       flexWrap: 'wrap',
       alignItems: 'center',
       justifyContent: 'space-between',
-      gap: '8px 10px',
+      gap: '8px 12px',
       margin: '0 auto',
-      padding: '10px 13px',
-      borderRadius: 'var(--dsw-radius-lg, 12px)',
-      border: attention ? `1px solid ${V11.coralBorder}` : `1px solid ${V11.greenBorder}`,
-      background: attention ? V11.coralTint : V11.greenTint,
+      padding: '10px 14px',
+      borderRadius: 12,
+      border: `1px solid ${V11.line}`,
+      borderLeft: `3px solid ${attention ? V11.coralDeep : V11.greenDeep}`,
+      background: V11.white,
       color: V11.ink,
       fontSize: 13.5,
       overflow: 'hidden',
@@ -558,8 +571,6 @@ export function registerWorkbenchDock(ctx, { jsx, useEffect, useState, usePreset
             jsx('span', {
               style: {
                 ...v11BadgeStyle(attention ? 'attention' : 'done'),
-                fontSize: 12.5,
-                background: V11.white,
                 flexShrink: 0,
               },
               children: [
@@ -586,11 +597,11 @@ export function registerWorkbenchDock(ctx, { jsx, useEffect, useState, usePreset
           ],
         }),
         jsx('div', {
-          style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'flex-end', gap: 7, marginLeft: 'auto', maxWidth: '100%' },
+          style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'flex-end', gap: 8, marginLeft: 'auto', maxWidth: '100%' },
           children: [
             dock.secondarySubpage && dock.secondaryLabel ? jsx('button', {
               type: 'button',
-              className: pendingDrawerOpen ? 'ql-btn-danger-active' : 'ql-btn-ghost',
+              className: pendingDrawerOpen ? 'ql-btn-ink' : 'ql-btn-ghost',
               'data-qianlai-dock-pending-toggle': showPendingSecondary ? 'true' : undefined,
               'aria-expanded': showPendingSecondary ? pendingDrawerOpen : undefined,
               onClick: () => {
@@ -600,24 +611,17 @@ export function registerWorkbenchDock(ctx, { jsx, useEffect, useState, usePreset
                   workbenchClient.openSubpage(sessionId, dock.secondarySubpage)
                 }
               },
-              style: showPendingSecondary
+              style: pendingDrawerOpen
                 ? {
-                    ...V11_GHOST_BUTTON,
-                    borderRadius: 999,
+                    ...V11_INK_BUTTON,
                     padding: '6px 12px',
                     fontSize: 13,
-                    borderColor: pendingDrawerOpen ? '#B42318' : V11.coralBorder,
-                    background: pendingDrawerOpen ? '#B42318' : V11.white,
-                    color: pendingDrawerOpen ? V11.white : '#B42318',
-                    fontWeight: 700,
                     maxWidth: '100%',
                   }
                 : {
                     ...V11_GHOST_BUTTON,
-                    borderRadius: 999,
                     padding: '6px 12px',
                     fontSize: 13,
-                    background: V11.white,
                     maxWidth: '100%',
                   },
               children: showPendingSecondary
@@ -630,7 +634,6 @@ export function registerWorkbenchDock(ctx, { jsx, useEffect, useState, usePreset
               onClick: () => runPendingAction(dock.primaryAction),
               style: {
                 ...V11_PRIMARY_BUTTON,
-                borderRadius: 999,
                 padding: '6px 14px',
                 fontSize: 13,
                 maxWidth: '100%',
@@ -663,18 +666,14 @@ export function registerWorkbenchDock(ctx, { jsx, useEffect, useState, usePreset
           'aria-label': '对话内待确认事项清单',
           'data-qianlai-dock-pending-drawer': 'true',
           style: {
-            boxSizing: 'border-box',
+            ...V11_SURFACE_CARD,
             width: '100%',
             maxWidth: '100%',
-            minWidth: 0,
-            border: `1.5px solid ${V11.coralBorder}`,
-            borderRadius: 16,
-            padding: '13px 14px',
-            background: V11.white,
-            boxShadow: '0 10px 28px rgba(26, 28, 26, 0.1)',
+            padding: '16px',
+            boxShadow: '0 8px 24px rgba(26, 28, 26, 0.08)',
             display: 'flex',
             flexDirection: 'column',
-            gap: 10,
+            gap: 12,
             maxHeight: 'min(48vh, 380px)',
             overflowY: 'auto',
             overflowX: 'hidden',
@@ -684,7 +683,7 @@ export function registerWorkbenchDock(ctx, { jsx, useEffect, useState, usePreset
               style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', minWidth: 0 },
               children: [
                 jsx('strong', {
-                  style: { fontSize: 15, fontWeight: 800, color: V11.ink, minWidth: 0, overflowWrap: 'anywhere', lineHeight: 1.4 },
+                  style: { fontSize: 15, fontWeight: 700, color: V11.ink, minWidth: 0, overflowWrap: 'anywhere', lineHeight: 1.4 },
                   children: `当前有 ${attentionCount} 项待确认 · 点一下直接在对话办完`,
                 }),
                 jsx('button', {
@@ -696,7 +695,7 @@ export function registerWorkbenchDock(ctx, { jsx, useEffect, useState, usePreset
                     intent: 'send-prompt',
                     prompt: `请按优先级把 ${snapshot.activePeriod || '本月'} 这 ${attentionCount} 项待确认事项逐一弹选择卡递给我确认或补传，一次只问我最关键的一件事。`,
                   }),
-                  style: { ...V11_PRIMARY_BUTTON, borderRadius: 999, padding: '6px 14px', fontSize: 13, maxWidth: '100%' },
+                  style: { ...V11_PRIMARY_BUTTON, padding: '7px 14px', fontSize: 13, maxWidth: '100%' },
                   children: '让张姐逐项递给我办',
                 }),
               ],
@@ -706,42 +705,38 @@ export function registerWorkbenchDock(ctx, { jsx, useEffect, useState, usePreset
               children: pendingRows.map(row => jsx('div', {
                 'data-qianlai-dock-pending-item': row.id,
                 style: {
-                  boxSizing: 'border-box',
+                  ...V11_INSET_PANEL,
                   width: '100%',
-                  minWidth: 0,
-                  padding: '11px 12px',
-                  borderRadius: 12,
-                  background: '#FFF9F7',
-                  border: `1px solid ${V11.coralBorder}`,
+                  borderLeft: `3px solid ${V11.coralDeep}`,
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
-                  gap: '8px 10px',
+                  gap: '8px 12px',
                   flexWrap: 'wrap',
                 },
                 children: [
                   jsx('div', {
-                    style: { display: 'flex', flexDirection: 'column', gap: 3, flex: '1 1 170px', minWidth: 0 },
+                    style: { display: 'flex', flexDirection: 'column', gap: 4, flex: '1 1 170px', minWidth: 0 },
                     children: [
-                      jsx('strong', { style: { fontSize: 14, fontWeight: 750, color: V11.ink, lineHeight: 1.4, overflowWrap: 'anywhere', wordBreak: 'break-word' }, children: row.title }),
-                      row.detail ? jsx('span', { style: { fontSize: 13, color: V11.muted, lineHeight: 1.45, overflowWrap: 'anywhere', wordBreak: 'break-word' }, children: row.detail }) : null,
+                      jsx('strong', { style: { fontSize: 14, fontWeight: 650, color: V11.ink, lineHeight: 1.45, overflowWrap: 'anywhere', wordBreak: 'break-word' }, children: row.title }),
+                      row.detail ? jsx('span', { style: { fontSize: 13, color: V11.muted, lineHeight: 1.5, overflowWrap: 'anywhere', wordBreak: 'break-word' }, children: row.detail }) : null,
                     ],
                   }),
                   jsx('div', {
-                    style: { display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 7, flexWrap: 'wrap', marginLeft: 'auto', maxWidth: '100%' },
+                    style: { display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap', marginLeft: 'auto', maxWidth: '100%' },
                     children: [
                       row.secondary ? jsx('button', {
                         type: 'button',
                         className: 'ql-btn-ghost',
                         onClick: () => runPendingAction(row.secondary),
-                        style: { ...V11_GHOST_BUTTON, borderRadius: 999, padding: '6px 12px', fontSize: 13, background: V11.white, maxWidth: '100%' },
+                        style: { ...V11_GHOST_BUTTON, padding: '6px 12px', fontSize: 13, maxWidth: '100%' },
                         children: row.secondary.label,
                       }) : null,
                       jsx('button', {
                         type: 'button',
                         className: 'ql-btn-primary',
                         onClick: () => runPendingAction(row.primary),
-                        style: { ...V11_PRIMARY_BUTTON, borderRadius: 999, padding: '6px 13px', fontSize: 13, maxWidth: '100%' },
+                        style: { ...V11_PRIMARY_BUTTON, padding: '6px 14px', fontSize: 13, maxWidth: '100%' },
                         children: row.primary.label,
                       }),
                     ],
