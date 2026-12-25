@@ -472,9 +472,10 @@ describe('t11 确定性老板工作汇报（月报 / 周报 / 工具与 RPC / �
     expect(text1).toContain('本期财税诊断报告')
     expect(text1).toContain('全年法定节奏')
     expect(text1).toContain('税费（不含增值税）')
-    expect(text1).toContain('五维财税健康参考分')
-    expect(text1).toContain('非税务机关官方纳税信用评级')
-    expect(text1).toContain('法定减免参考测算')
+    expect(text1).toContain('01 结论与收支')
+    expect(text1).toContain('02 红线与减免')
+    expect(text1).toContain('03 税务预警')
+    expect(text1).toContain('04 工作清单')
     // 明确已按要求砍掉打印 PDF 与一键复制微信转发按钮
     expect(text1).not.toContain('打印 / 存 PDF')
     expect(text1).not.toContain('一键复制转发')
@@ -486,25 +487,60 @@ describe('t11 确定性老板工作汇报（月报 / 周报 / 工具与 RPC / �
     ;(weekTab!.props.onClick as () => void)()
     expect(onChangeScope).toHaveBeenCalledWith('week')
 
-    // 切换 30 万免税线月度柱状图
-    const qToggle = btns1.find(b => b.props['data-qianlai-quarter-view-toggle'])!
+    // 翻至第 2 页（02 红线与减免），验证五维参考分、非官方声明、法定减免与 30 万免税线月度柱状图
+    const nextBtn1 = btns1.find(b => b.props['data-qianlai-briefing-next'])!
+    ;(nextBtn1.props.onClick as () => void)()
+    const tree2 = renderModal({ open: true, scope: 'month', loading: false, error: '', briefing, onChangeScope, onClose })
+    const text2 = collectText(tree2)
+    expect(text2).toContain('五维财税健康参考分')
+    expect(text2).toContain('非税务机关官方纳税信用评级')
+    expect(text2).toContain('法定减免参考测算')
+
+    const qToggle = collectButtons(tree2).find(b => b.props['data-qianlai-quarter-view-toggle'])!
     ;(qToggle.props.onClick as () => void)()
     const treeBars = renderModal({ open: true, scope: 'month', loading: false, error: '', briefing, onChangeScope, onClose })
     expect(collectText(treeBars)).toContain('11月')
 
-    // 切换到 Tab 2 全年法定节奏并勾选「只看需我出面」
-    const rhythmTabBtn = collectButtons(treeBars).find(b => b.props['data-qianlai-briefing-tab'] === 'rhythm')!
+    // 翻至第 3 页（03 税务预警）与第 4 页（04 工作清单）
+    ;(collectButtons(treeBars).find(b => b.props['data-qianlai-briefing-next'])!.props.onClick as () => void)()
+    const tree3 = renderModal({ open: true, scope: 'month', loading: false, error: '', briefing, onChangeScope, onClose })
+    expect(collectText(tree3)).toContain('03 税务情况预警')
+
+    ;(collectButtons(tree3).find(b => b.props['data-qianlai-briefing-next'])!.props.onClick as () => void)()
+    const tree4 = renderModal({ open: true, scope: 'month', loading: false, error: '', briefing, onChangeScope, onClose })
+    expect(collectText(tree4)).toContain('04 张姐日常工作清单')
+
+    // 切换到 Tab 2 全年法定节奏（直白中文标签 + 本月重点预告）并勾选「只看需我出面」
+    const rhythmTabBtn = collectButtons(tree4).find(b => b.props['data-qianlai-briefing-goto-rhythm'])!
     ;(rhythmTabBtn.props.onClick as () => void)()
     const treeRhythm = renderModal({ open: true, scope: 'month', loading: false, error: '', briefing, onChangeScope, onClose })
     const rhythmTxt = collectText(treeRhythm)
+    expect(rhythmTxt).toContain('本月（12 月）重点关注')
     expect(rhythmTxt).toContain('法定报税红线')
     expect(rhythmTxt).toContain('张姐全托管')
     expect(rhythmTxt).toContain('2026 年 · 动态办税日历')
+    expect(rhythmTxt).toContain('不报')
 
     const needMeBtn = collectButtons(treeRhythm).find(b => b.props['data-qianlai-rhythm-need-me'])!
     ;(needMeBtn.props.onClick as () => void)()
     const treeNeedMe = renderModal({ open: true, scope: 'month', loading: false, error: '', briefing, onChangeScope, onClose })
     expect(collectText(treeNeedMe)).not.toContain('03 张姐全托管')
+
+    // 仅录收入、尚未录成本费用时：顶部结论不得误写「本月净利润（净利率 100.0%）」，应如实写「暂估结余」
+    const incomeOnlyStore = onboarded('2026-11')
+    post(incomeOnlyStore, {
+      date: '2026-11-05',
+      summary: '技术开发服务',
+      eventKind: 'sale_service',
+      facts: { 'settlement.method': 'bank' },
+      amounts: { invoice_total: '92920.00', invoice_net: '92000.00', invoice_tax: '920.00' },
+    })
+    const incomeOnlyBrief = readWorkBriefing(incomeOnlyStore, pack, { scope: 'month', periodKey: '2026-11' }, NOW_DEC)
+    expect(incomeOnlyBrief.accepted).toBe(true)
+    if (incomeOnlyBrief.accepted) {
+      expect(incomeOnlyBrief.headline).toContain('暂估结余')
+      expect(incomeOnlyBrief.headline).not.toContain('净利率 100')
+    }
 
     // 空账诚实降级：缺流水绝不造假分、不显示公私安全 ¥0 安全，且提供前端脱敏演示样例与常驻退出条
     const emptyStore = onboarded('2026-11')

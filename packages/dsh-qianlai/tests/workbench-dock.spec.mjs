@@ -131,4 +131,96 @@ describe('C-6 conversation.input.dock 行动条与顶栏进度丸', () => {
     expect(WorkbenchHeaderPill({ sessionId: 'sess-2', active: false })).toBeNull()
     expect(DockComponent({ sessionId: 'sess-2', useSessions: () => {} })).toBeNull()
   })
+
+  it('有待确认项时，点击左对话「待确认 (N)」在对话上方弹出清单，不踢去右侧工作台', async () => {
+    const openSidebar = vi.fn()
+    const sendReply = vi.fn(async () => {})
+    const pickFiles = vi.fn(() => true)
+    const snapWithPending = {
+      ...sampleReadySnapshot,
+      subpages: {
+        progress: {
+          exceptions: [
+            {
+              id: 'ex-1',
+              title: '11月办公场地房租缺发票与合同',
+              detail: '请上传房租发票和房屋租赁合同原件。',
+              actionLabel: '补传材料',
+              intent: 'pick-files',
+            },
+            {
+              id: 'ex-2',
+              title: '尚有 2 笔银行流水待核对用途',
+              detail: '例如 2026-11-12 -3,500.00 元。',
+              actionLabel: '逐笔核对流水',
+              intent: 'send-prompt',
+              prompt: '帮我逐笔核对 2026-11 未关联银行流水',
+            },
+          ],
+          items: [],
+        },
+      },
+    }
+    const workbenchClient = createWorkbenchClient({
+      getConnection: () => ({ rpc: { call: async () => ({ ok: true, value: snapWithPending }) } }),
+      openSidebar,
+      toggleSidebar: vi.fn(),
+      sendReply,
+      pickFiles,
+    })
+    await workbenchClient.refresh('sess-3')
+
+    const slots = []
+    let cursor = 0
+    const useState = (init) => {
+      const idx = cursor++
+      if (!(idx in slots)) slots[idx] = typeof init === 'function' ? init() : init
+      return [slots[idx], (next) => { slots[idx] = typeof next === 'function' ? next(slots[idx]) : next }]
+    }
+    let DockComponent
+    registerWorkbenchDock({
+      slots: {
+        inject(_name, mount) { mount() },
+        register(desc, component) {
+          if (desc.name === 'conversation.input.dock') DockComponent = component
+        },
+      },
+    }, {
+      jsx: (type, props) => ({ type, ...props }),
+      useEffect: () => {},
+      useState,
+      usePreset: () => 'moneycome-zhangjie',
+      workbenchClient,
+    })
+
+    const render = () => {
+      cursor = 0
+      return DockComponent({ sessionId: 'sess-3', useSessions: () => {} })
+    }
+
+    const closedTree = render()
+    const toggleBtn = collectButtons(closedTree).find(b => b['data-qianlai-dock-pending-toggle'] === 'true')
+    expect(toggleBtn).toBeDefined()
+    expect(toggleBtn.children).toBe('待确认 (2) ▾')
+
+    // 点击「待确认 (2) ▾」在左对话弹出待确认抽屉，不拉起右侧边栏
+    toggleBtn.onClick()
+    expect(openSidebar).not.toHaveBeenCalled()
+
+    const openTree = render()
+    const openText = collectText(openTree)
+    expect(openText).toContain('当前有 2 项待确认')
+    expect(openText).toContain('11月办公场地房租缺发票与合同')
+    expect(openText).toContain('尚有 2 笔银行流水待核对用途')
+
+    // 点击「让张姐逐项递给我办」直接向左侧对话发送指令并自动收起清单
+    const walkBtn = collectButtons(openTree).find(b => b['data-qianlai-dock-walkthrough'] === 'true')
+    expect(walkBtn).toBeDefined()
+    walkBtn.onClick()
+    expect(sendReply).toHaveBeenCalledWith('sess-3', expect.stringContaining('逐一弹选择卡'))
+    expect(openSidebar).not.toHaveBeenCalled()
+
+    const afterClickTree = render()
+    expect(collectText(afterClickTree)).not.toContain('当前有 2 项待确认')
+  })
 })

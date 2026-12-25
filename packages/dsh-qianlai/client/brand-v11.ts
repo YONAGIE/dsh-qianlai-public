@@ -106,7 +106,7 @@ export const V11_GHOST_BUTTON = {
   background: 'var(--dsw-alias-fill-primary, #FFFFFF)',
   color: 'var(--dsw-alias-label-primary, #1A1C1A)',
   cursor: 'pointer',
-  transition: 'background 150ms ease, border-color 150ms ease',
+  transition: 'background 150ms ease, border-color 150ms ease, color 150ms ease',
 } as const
 
 export const V11_SOFT_GREEN_BUTTON = {
@@ -119,7 +119,7 @@ export const V11_SOFT_GREEN_BUTTON = {
   background: V11.greenTint,
   color: V11.ink,
   cursor: 'pointer',
-  transition: 'background 150ms ease, border-color 150ms ease',
+  transition: 'background 150ms ease, border-color 150ms ease, color 150ms ease',
 } as const
 
 export const V11_INPUT_STYLE = {
@@ -330,6 +330,7 @@ const GLOBAL_CSS = `
 .ql-btn-ghost:hover:not(:disabled) { background: #F4F5F4 !important; border-color: #C2C7BE !important; }
 .ql-btn-soft:hover:not(:disabled) { background: #E3EED8 !important; }
 .ql-btn-ink:hover:not(:disabled) { background: #2A2D28 !important; }
+.ql-btn-danger-active:hover:not(:disabled) { background: #9A1C13 !important; border-color: #9A1C13 !important; }
 .ql-menu-card:hover { border-color: #BAC4B4 !important; transform: translateY(-1px); box-shadow: 0 3px 10px rgba(26, 28, 26, 0.05); }
 .ql-pill-tab:hover:not(:disabled) { border-color: #BAC4B4 !important; }
 .ql-brief-prompt:hover { background: #9AE36D !important; border-color: #9AE36D !important; transform: translateY(-1px); }
@@ -349,18 +350,102 @@ const GLOBAL_CSS = `
 }
 .ql-num { font-variant-numeric: tabular-nums; }
 @keyframes ql-live-dot-pulse {
-  0%, 100% { transform: scale(1); opacity: 1; }
-  50% { transform: scale(1.35); opacity: 0.55; }
+  0%, 100% { transform: scale(1); opacity: 1; box-shadow: 0 0 0 0 rgba(92, 187, 58, 0.55); }
+  50% { transform: scale(1.22); opacity: 0.9; box-shadow: 0 0 0 7px rgba(92, 187, 58, 0); }
+}
+@keyframes ql-live-breath {
+  0%, 100% {
+    box-shadow: 0 2px 10px rgba(92, 187, 58, 0.14), 0 0 0 0 rgba(123, 211, 82, 0.36);
+    border-color: #6CC744;
+  }
+  50% {
+    box-shadow: 0 6px 22px rgba(92, 187, 58, 0.28), 0 0 0 5px rgba(154, 227, 109, 0.22);
+    border-color: #3D9B24;
+  }
+}
+@keyframes ql-live-shimmer {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(220%); }
 }
 @keyframes ql-live-card-glow {
-  0% { box-shadow: 0 0 0 0 rgba(92, 187, 58, 0.36); border-color: #5CBB3A; }
-  70% { box-shadow: 0 0 0 6px rgba(92, 187, 58, 0); border-color: #9AE36D; }
+  0% { box-shadow: 0 0 0 0 rgba(92, 187, 58, 0.42); border-color: #49A82C; }
+  65% { box-shadow: 0 0 0 7px rgba(92, 187, 58, 0); border-color: #9AE36D; }
   100% { box-shadow: 0 0 0 0 rgba(92, 187, 58, 0); }
 }
 .ql-live-dot { animation: ql-live-dot-pulse 1.5s ease-in-out infinite; }
-.ql-live-changed { animation: ql-live-card-glow 1.8s ease-out 2; border-color: #7BD352 !important; background: linear-gradient(180deg, #F4FBE9 0%, #FFFFFF 100%) !important; }
+.ql-live-strip-working {
+  position: relative;
+  overflow: hidden;
+  animation: ql-live-breath 2s ease-in-out infinite;
+}
+.ql-live-strip-working::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(90deg, transparent 0%, rgba(154, 227, 109, 0.28) 50%, transparent 100%);
+  animation: ql-live-shimmer 2.1s ease-in-out infinite;
+  pointer-events: none;
+}
+.ql-live-strip-updated {
+  animation: ql-live-breath 2.2s ease-in-out infinite;
+}
+.ql-live-changed { animation: ql-live-card-glow 1.9s ease-out 3; border-color: #6CC744 !important; background: linear-gradient(180deg, #F1FBE6 0%, #FFFFFF 100%) !important; }
 @media (prefers-reduced-motion: reduce) {
-  .ql-live-dot, .ql-live-changed { animation: none !important; }
+  .ql-live-dot, .ql-live-changed, .ql-live-strip-working, .ql-live-strip-updated { animation: none !important; }
+  .ql-live-strip-working::after { animation: none !important; display: none !important; }
+}
+/* 右侧所有二级子页：限制超宽留白、保护半屏不裁切，并随容器宽窄自动放大字号 */
+.ql-subpage {
+  container-type: inline-size;
+  width: 100%;
+  max-width: 960px;
+  margin: 0 auto;
+  box-sizing: border-box;
+  min-width: 0;
+}
+.ql-subpage *, .ql-subpage *::before, .ql-subpage *::after {
+  box-sizing: border-box;
+}
+.ql-sub-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-bottom: 14px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid #DCE0D9;
+}
+.ql-sub-title { font-size: 17px !important; font-weight: 800 !important; }
+.ql-sub-section-title { font-size: 15px !important; font-weight: 750 !important; }
+.ql-sub-card { padding: 15px 17px !important; border-radius: 14px !important; min-width: 0; }
+.ql-sub-body { font-size: 14px !important; line-height: 1.6 !important; }
+.ql-sub-meta { font-size: 13px !important; line-height: 1.5 !important; }
+.ql-sub-btn { font-size: 13.5px !important; padding: 7px 15px !important; border-radius: 999px !important; white-space: nowrap; }
+.ql-sub-kpi-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.ql-sub-kpi-val { font-size: 20px !important; font-weight: 800 !important; letter-spacing: -0.02em; }
+.ql-sub-kpi-label { font-size: 13px !important; }
+.ql-sub-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+@container (max-width: 540px) {
+  .ql-sub-kpi-grid { grid-template-columns: 1fr !important; }
+}
+@container (min-width: 760px) {
+  .ql-sub-title { font-size: 19px !important; }
+  .ql-sub-section-title { font-size: 16px !important; }
+  .ql-sub-card { padding: 18px 20px !important; }
+  .ql-sub-body { font-size: 15px !important; }
+  .ql-sub-meta { font-size: 13.5px !important; }
+  .ql-sub-btn { font-size: 14px !important; padding: 8px 17px !important; }
+  .ql-sub-kpi-val { font-size: 23px !important; }
+  .ql-sub-kpi-label { font-size: 13.5px !important; }
 }
 .ql-wb-dock { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
 @container (max-width: 500px) {
@@ -454,16 +539,21 @@ const GLOBAL_CSS = `
   max-width: 100%;
   overflow: hidden;
 }
-/* 仅在钱来张姐主题激活时美化原生确认卡 Markdown 凭证表格，绝不污染宿主其他 Agent 会话 */
+/* 仅在钱来张姐主题激活时放宽原生确认卡及外层容器高度上限并美化 Markdown 凭证表格，让常规凭证确认一屏展全、零滚动条 */
+html[data-qianlai-theme="active"] [data-question-scroll],
+html[data-qianlai-theme="active"] :has(> [data-question-scroll]),
+html[data-qianlai-theme="active"] :has(> * > [data-question-scroll]) {
+  max-height: min(80vh, 740px) !important;
+}
 html[data-qianlai-theme="active"] [data-question-scroll] blockquote {
-  margin: 0 0 10px !important;
-  padding: 8px 12px !important;
+  margin: 0 0 8px !important;
+  padding: 7px 12px !important;
   border-left: 3px solid #75CE3F !important;
   background: #F6FBF2 !important;
   border-radius: 0 8px 8px 0 !important;
   color: #1A1C1A !important;
-  font-size: 13px !important;
-  line-height: 1.55 !important;
+  font-size: 13.5px !important;
+  line-height: 1.5 !important;
 }
 html[data-qianlai-theme="active"] [data-question-scroll] blockquote p {
   margin: 0 !important;
@@ -472,11 +562,11 @@ html[data-qianlai-theme="active"] [data-question-scroll] table {
   width: 100% !important;
   border-collapse: separate !important;
   border-spacing: 0 !important;
-  margin: 8px 0 10px !important;
+  margin: 6px 0 8px !important;
   border: 1px solid #E3E7E1 !important;
   border-radius: 10px !important;
   overflow: hidden !important;
-  font-size: 13px !important;
+  font-size: 13.5px !important;
   font-variant-numeric: tabular-nums !important;
   background: #FFFFFF !important;
 }
@@ -484,18 +574,21 @@ html[data-qianlai-theme="active"] [data-question-scroll] thead th {
   background: #F4F7F2 !important;
   color: #4D554B !important;
   font-weight: 650 !important;
-  font-size: 12px !important;
-  padding: 7px 11px !important;
+  font-size: 12.5px !important;
+  padding: 6px 11px !important;
   border-bottom: 1px solid #E3E7E1 !important;
 }
 html[data-qianlai-theme="active"] [data-question-scroll] tbody td {
-  padding: 8px 11px !important;
+  padding: 6px 11px !important;
   border-bottom: 1px solid #EFF2ED !important;
   color: #1A1C1A !important;
   vertical-align: middle !important;
 }
 html[data-qianlai-theme="active"] [data-question-scroll] tbody tr:last-child td {
   border-bottom: none !important;
+}
+html[data-qianlai-theme="active"] [data-question-scroll] p {
+  margin: 4px 0 !important;
 }
 html[data-qianlai-theme="active"] [data-question-scroll] code {
   padding: 1px 6px !important;

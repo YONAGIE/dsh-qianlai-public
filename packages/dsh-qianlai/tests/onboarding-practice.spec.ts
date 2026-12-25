@@ -195,10 +195,12 @@ describe('新手演练 X/6（左对话直驱投喂 + 真活自动点亮 + 零正
     }))
     const text = collectText(tree)
     expect(text).toContain('新手演练 · 点一下交由左对话张姐带您走一遍')
-    expect(text).toContain('1 / 6')
+    // 面板内不再重复渲染顶栏已有的 X/6 徽标与冗余「收起」按钮
+    expect(text).not.toContain('1 / 6')
     expect(text).not.toMatch(/玩一玩|试玩|重玩|闯关|通关/)
 
     const btns = collectButtons(tree)
+    expect(btns.find(b => b.props['data-qianlai-practice-close'])).toBeUndefined()
     // 点击第 2 项「在对话里演练 ›」直接投喂到左侧原生对话，附带【新手演练·示范（不写入正式账本）】边界
     const vatDemoBtn = btns.find(b => b.props['data-qianlai-practice-feed-demo'] === 'vat')!
     ;(vatDemoBtn.props.onClick as () => void)()

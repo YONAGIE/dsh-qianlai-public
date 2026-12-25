@@ -542,11 +542,16 @@ export function readWorkBriefing(
       ? `${weekStartDate} 至 ${weekEndInclusive}`
       : `${range.from} 至 ${range.to}`
 
+    const isIncomeOnlyPendingExpense = revCents > 0n && expCents === 0n
+    const monthProfitHeadline = isIncomeOnlyPendingExpense
+      ? `暂估结余 ${formatMoneyBadge(totals.profit)}（待补成本与费用）`
+      : `本月${netCents >= 0n ? '净利润' : '净亏损'} ${formatMoneyBadge(totals.profit)}${netMarginText && netCents >= 0n ? `（净利率 ${netMarginText}）` : ''}`
+
     const headline = !hasActivity
       ? quietNote!
       : scope === 'week'
         ? `本周新记 ${scopedVouchers.length} 张凭证，账上银行余额 ${formatMoneyBadge(fundsData.totalBalance)}，${dedupAttention.length > 0 ? `当前有 ${dedupAttention.length} 项待您确认。` : '目前暂无阻塞待办。'}`
-        : `${periodLabel}已记 ${scopedVouchers.length} 张凭证，银行余额 ${formatMoneyBadge(fundsData.totalBalance)}，本月${netCents >= 0n ? '净利润' : '净亏损'} ${formatMoneyBadge(totals.profit)}${netMarginText && netCents >= 0n ? `（净利率 ${netMarginText}）` : ''}，${dedupAttention.length > 0 ? `还剩 ${dedupAttention.length} 项待您确认。` : '本月账务已齐备。'}`
+        : `${periodLabel}已记 ${scopedVouchers.length} 张凭证，银行余额 ${formatMoneyBadge(fundsData.totalBalance)}，${monthProfitHeadline}，${dedupAttention.length > 0 ? `还剩 ${dedupAttention.length} 项待您确认。` : '本月账务已齐备。'}`
 
     const { diagnostics, annualRhythm } = buildWorkBriefingDiagnosticsAndRhythm({
       store,

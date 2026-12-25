@@ -186,6 +186,7 @@ const INFLOW_CHOICES: readonly ClaimChoice[] = [
 
 interface ClaimUiState {
   readonly pickedByLine: Readonly<Record<number, string>>
+  readonly expandedMoreByLine: Readonly<Record<number, boolean>>
   readonly feedback: string
 }
 
@@ -230,19 +231,28 @@ export function registerStatementClaimChat(
     totalCount: number
     lines: readonly StatementClaimLine[]
   }) {
-    const [ui, setUi] = useState<ClaimUiState>({ pickedByLine: {}, feedback: '' })
-    const pillStyle = {
+    const [ui, setUi] = useState<ClaimUiState>({ pickedByLine: {}, expandedMoreByLine: {}, feedback: '' })
+    const choiceBtnStyle = {
       borderRadius: 999,
-      padding: '4px 11px',
+      padding: '7px 14px',
       font: 'inherit',
-      fontSize: 11.5,
-      fontWeight: 600,
+      fontSize: 13.5,
+      fontWeight: 650,
+      cursor: 'pointer',
+    } as const
+    const headerBtnStyle = {
+      borderRadius: 999,
+      padding: '6px 14px',
+      font: 'inherit',
+      fontSize: 13,
+      fontWeight: 650,
       cursor: 'pointer',
     } as const
 
     const handleChoice = async (line: StatementClaimLine, choice: ClaimChoice) => {
       if (ui.pickedByLine[line.lineId]) return
       setUi(prev => ({
+        ...prev,
         pickedByLine: { ...prev.pickedByLine, [line.lineId]: choice.id },
         feedback: '',
       }))
@@ -253,6 +263,7 @@ export function registerStatementClaimChat(
           const nextPicked = { ...prev.pickedByLine }
           delete nextPicked[line.lineId]
           return {
+            ...prev,
             pickedByLine: nextPicked,
             feedback: (err as Error)?.message || '发送失败，请等当前对话就绪后重试。',
           }
@@ -265,21 +276,23 @@ export function registerStatementClaimChat(
       'data-qianlai-statement-claim-card': 'true',
       style: {
         ...panelSectionStyle,
-        maxWidth: '40rem',
+        maxWidth: '42rem',
+        padding: '18px 20px',
+        borderRadius: 16,
         borderColor: V11.blueBorder,
-        background: 'linear-gradient(180deg, #F7FBFF 0%, #FFFFFF 36%)',
+        background: 'linear-gradient(180deg, #F7FBFF 0%, #FFFFFF 34%)',
         display: 'grid',
-        gap: 10,
+        gap: 13,
       },
       children: [
         jsx('div', {
-          style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' },
+          style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' },
           children: [
             jsx('div', {
-              style: { display: 'inline-flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' },
+              style: { display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
               children: [
-                jsx('strong', { style: { fontSize: 14, fontWeight: 750, color: V11.ink }, children: `银行流水待认领（${totalCount} 笔）` }),
-                accountRef ? jsx('span', { style: v11BadgeStyle('blue'), children: accountRef }) : null,
+                jsx('strong', { style: { fontSize: 16, fontWeight: 800, color: V11.ink }, children: `银行流水待认领（${totalCount} 笔）` }),
+                accountRef ? jsx('span', { style: { ...v11BadgeStyle('blue'), fontSize: 12.5 }, children: accountRef }) : null,
               ],
             }),
             jsx('button', {
@@ -291,23 +304,19 @@ export function registerStatementClaimChat(
                   setUi(prev => ({ ...prev, feedback: '可直接把发票或回单拖入左侧输入框，或点输入框旁的 + 号上传。' }))
                 }
               },
-              style: { ...V11_GHOST_BUTTON, ...pillStyle },
-              children: '上传对应发票 / 回单',
+              style: { ...V11_GHOST_BUTTON, ...headerBtnStyle },
+              children: '上传发票 / 回单',
             }),
           ],
-        }),
-        jsx('p', {
-          style: { margin: 0, fontSize: 12, color: V11.muted, lineHeight: 1.5 },
-          children: '点一下用途按钮，张姐直接替您预演记账或关联已有凭证，右侧工作台同步消警。',
         }),
         ui.feedback ? jsx('div', {
           role: 'status',
           style: {
-            padding: '7px 10px',
+            padding: '8px 12px',
             borderRadius: 10,
             background: '#FFF8F3',
             border: `1px solid ${V11.coralBorder}`,
-            fontSize: 12,
+            fontSize: 13,
             color: V11.coralDeep,
           },
           children: ui.feedback,
@@ -317,64 +326,84 @@ export function registerStatementClaimChat(
           const absNum = Math.abs(Number(line.amount.replace(/,/g, '').trim()) || 0)
           const choices = isOutflow ? OUTFLOW_CHOICES : INFLOW_CHOICES
           const picked = ui.pickedByLine[line.lineId]
+          const showMore = Boolean(ui.expandedMoreByLine[line.lineId])
+          const primaryChoices = choices.slice(0, 3)
+          const extraChoices = choices.slice(3)
+          const pickedChoice = picked ? choices.find(c => c.id === picked) : undefined
+          const visibleChoices = picked
+            ? (pickedChoice ? [pickedChoice] : primaryChoices)
+            : (showMore ? choices : primaryChoices)
+
           return jsx('div', {
             'data-qianlai-claim-line': String(line.lineId),
             style: {
-              padding: '10px 12px',
-              borderRadius: 12,
+              padding: '13px 15px',
+              borderRadius: 14,
               background: picked ? '#F5FAF3' : V11.white,
               border: `1px solid ${picked ? V11.greenBorder : V11.lineSoft}`,
               display: 'grid',
-              gap: 7,
+              gap: 10,
             },
             children: [
               jsx('div', {
-                style: { display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' },
+                style: { display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' },
                 children: [
                   jsx('div', {
-                    style: { display: 'inline-flex', alignItems: 'center', gap: 7, flexWrap: 'wrap', fontSize: 12.5 },
+                    style: { display: 'inline-flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' },
                     children: [
-                      jsx('span', { className: 'ql-num', style: { color: V11.muted }, children: line.date }),
-                      jsx('strong', { style: { color: V11.ink }, children: line.counterparty || line.description || `流水 #${line.lineId}` }),
-                      line.counterparty && line.description ? jsx('span', { style: { color: V11.muted, fontSize: 11.5 }, children: line.description }) : null,
+                      jsx('strong', { style: { fontSize: 15.5, fontWeight: 750, color: V11.ink }, children: line.counterparty || line.description || `流水 #${line.lineId}` }),
+                      line.counterparty && line.description ? jsx('span', { style: { color: V11.muted, fontSize: 13 }, children: line.description }) : null,
+                      jsx('span', { className: 'ql-num', style: { color: V11.weak, fontSize: 12.5 }, children: line.date }),
                     ],
                   }),
                   jsx('strong', {
                     className: 'ql-num',
-                    style: { fontSize: 13.5, fontWeight: 800, color: isOutflow ? V11.coralDeep : '#2D5E1E' },
+                    style: { fontSize: 17.5, fontWeight: 800, color: isOutflow ? V11.coralDeep : '#2D5E1E', letterSpacing: '-0.02em' },
                     children: formatCurrency(line.amount, { showPlus: !isOutflow }),
                   }),
                 ],
               }),
               isOutflow && absNum >= 1000 && !picked ? jsx('span', {
-                style: { fontSize: 11, color: V11.muted },
-                children: '提示：达 ¥1,000 及以上支出须取得合规发票方可在企税前扣除（¥1,000 以下免票仅限依法无需税务登记的按次纳税个人）。',
+                style: { fontSize: 12.5, color: V11.muted, lineHeight: 1.45 },
+                children: '≥¥1,000 须合规发票税前扣除（¥1,000 以下免票仅限依法无需税务登记的按次纳税个人）',
               }) : null,
               jsx('div', {
-                style: { display: 'flex', flexWrap: 'wrap', gap: 6 },
-                children: choices.map(choice => {
-                  const isPicked = picked === choice.id
-                  const locked = Boolean(picked)
-                  return jsx('button', {
+                style: { display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' },
+                children: [
+                  ...visibleChoices.map(choice => {
+                    const isPicked = picked === choice.id
+                    const locked = Boolean(picked)
+                    return jsx('button', {
+                      type: 'button',
+                      className: locked ? undefined : 'ql-btn-ghost',
+                      'data-qianlai-claim-choice': `${line.lineId}:${choice.id}`,
+                      disabled: locked,
+                      onClick: () => { void handleChoice(line, choice) },
+                      style: locked
+                        ? { ...V11_PRIMARY_BUTTON, ...choiceBtnStyle, background: '#EEF7E9', borderColor: V11.greenBorder, color: '#2D5E1E', cursor: 'default' }
+                        : { ...V11_GHOST_BUTTON, ...choiceBtnStyle, background: V11.white },
+                      children: isPicked ? `✓ 已交张姐：${choice.label}` : choice.label,
+                    }, choice.id)
+                  }),
+                  !picked && extraChoices.length > 0 ? jsx('button', {
                     type: 'button',
-                    'data-qianlai-claim-choice': `${line.lineId}:${choice.id}`,
-                    disabled: locked,
-                    onClick: () => { void handleChoice(line, choice) },
-                    style: locked
-                      ? (isPicked
-                          ? { ...V11_PRIMARY_BUTTON, ...pillStyle, background: '#EEF7E9', borderColor: V11.greenBorder, color: '#2D5E1E', cursor: 'default' }
-                          : { ...V11_GHOST_BUTTON, ...pillStyle, background: '#EDF0EC', borderColor: '#DCE0D9', color: '#90978D', cursor: 'default' })
-                      : { ...V11_GHOST_BUTTON, ...pillStyle, background: V11.white },
-                    children: isPicked ? `✓ 已交张姐：${choice.label}` : choice.label,
-                  }, choice.id)
-                }),
+                    className: 'ql-btn-ghost',
+                    'data-qianlai-claim-more': String(line.lineId),
+                    onClick: () => setUi(prev => ({
+                      ...prev,
+                      expandedMoreByLine: { ...prev.expandedMoreByLine, [line.lineId]: !prev.expandedMoreByLine[line.lineId] },
+                    })),
+                    style: { ...V11_GHOST_BUTTON, ...choiceBtnStyle, color: V11.muted, background: '#FAFBF9' },
+                    children: showMore ? '收起' : '其他用途 ▾',
+                  }, 'more') : null,
+                ],
               }),
             ],
           }, String(line.lineId))
         }),
         totalCount > lines.length ? jsx('span', {
-          style: { fontSize: 11.5, color: V11.muted },
-          children: `当前展示前 ${lines.length} 笔，共 ${totalCount} 笔待认领；处理完这几笔后可继续认领其余流水。`,
+          style: { fontSize: 12.5, color: V11.muted },
+          children: `当前展示前 ${lines.length} 笔，共 ${totalCount} 笔待认领。`,
         }) : null,
       ],
     })

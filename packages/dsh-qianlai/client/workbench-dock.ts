@@ -485,6 +485,7 @@ export function registerWorkbenchDock(ctx, { jsx, useEffect, useState, usePreset
   function WorkbenchInputDock({ sessionId, useSessions }) {
     const active = usePreset(sessionId, useSessions) === 'moneycome-zhangjie'
     const state = useWorkbenchState(sessionId, active)
+    const [pendingOpenForSession, setPendingOpenForSession] = useState('')
     const snapshot = state?.snapshot
     if (!active || !snapshot?.ready || !snapshot.dock) return null
     const dock = snapshot.dock
@@ -493,28 +494,59 @@ export function registerWorkbenchDock(ctx, { jsx, useEffect, useState, usePreset
     const progressAttentionItems = (snapshot.subpages?.progress?.items ?? []).filter(item => item.status === 'attention')
     const attentionCount = progressExceptions.length > 0 ? progressExceptions.length : progressAttentionItems.length
     const showPendingSecondary = dock.secondarySubpage === 'progress' && attentionCount > 0
-    return jsx('div', {
+    const pendingDrawerOpen = showPendingSecondary && pendingOpenForSession === sessionId
+
+    const pendingRows = progressExceptions.length > 0
+      ? progressExceptions.slice(0, 5).map(ex => ({
+          id: ex.id,
+          title: ex.title,
+          detail: ex.detail,
+          primary: { label: ex.actionLabel, intent: ex.intent, prompt: ex.prompt },
+          secondary: ex.secondaryActionLabel && ex.secondaryPrompt
+            ? { label: ex.secondaryActionLabel, intent: 'send-prompt', prompt: ex.secondaryPrompt }
+            : null,
+        }))
+      : progressAttentionItems.slice(0, 5).map(item => ({
+          id: item.id,
+          title: `${item.title} · ${item.statusText}`,
+          detail: item.detail,
+          primary: {
+            label: '交给张姐处理',
+            intent: 'send-prompt',
+            prompt: item.prompt || `请帮我处理「${item.title}」这项待确认事项，直接给我操作选项。`,
+          },
+          secondary: null,
+        }))
+
+    const runPendingAction = (action) => {
+      setPendingOpenForSession('')
+      workbenchClient.runAction(sessionId, action)
+    }
+
+    const barStyle = {
+      boxSizing: 'border-box',
+      width: 'calc(100% - var(--dsh-composer-side-clearance, 16px) - var(--dsh-composer-side-clearance, 16px))',
+      maxWidth: 'var(--dsh-composer-card-max-width, 712px)',
+      flex: 'none',
+      display: 'flex',
+      flexWrap: 'wrap',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: '8px 12px',
+      margin: '0 auto',
+      padding: '10px 14px',
+      borderRadius: 'var(--dsw-radius-lg, 12px)',
+      border: attention ? `1px solid ${V11.coralBorder}` : `1px solid ${V11.greenBorder}`,
+      background: attention ? V11.coralTint : V11.greenTint,
+      color: V11.ink,
+      fontSize: 13.5,
+    }
+
+    const dockBar = jsx('div', {
       role: 'region',
       'aria-label': '当前下一步行动条',
       'data-qianlai-workbench-dock': dock.kind,
-      style: {
-        boxSizing: 'border-box',
-        width: 'calc(100% - var(--dsh-composer-side-clearance, 16px) - var(--dsh-composer-side-clearance, 16px))',
-        maxWidth: 'var(--dsh-composer-card-max-width, 712px)',
-        flex: 'none',
-        display: 'flex',
-        flexWrap: 'wrap',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        gap: '8px 12px',
-        margin: '0 auto',
-        padding: '9px 13px',
-        borderRadius: 'var(--dsw-radius-lg, 12px)',
-        border: attention ? `1px solid ${V11.coralBorder}` : `1px solid ${V11.greenBorder}`,
-        background: attention ? V11.coralTint : V11.greenTint,
-        color: V11.ink,
-        fontSize: 13,
-      },
+      style: barStyle,
       children: [
         jsx('div', {
           style: { display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: '1 1 200px' },
@@ -522,6 +554,7 @@ export function registerWorkbenchDock(ctx, { jsx, useEffect, useState, usePreset
             jsx('span', {
               style: {
                 ...v11BadgeStyle(attention ? 'attention' : 'done'),
+                fontSize: 12.5,
                 background: V11.white,
                 flexShrink: 0,
               },
@@ -539,6 +572,7 @@ export function registerWorkbenchDock(ctx, { jsx, useEffect, useState, usePreset
                 textOverflow: 'ellipsis',
                 whiteSpace: 'nowrap',
                 color: V11.body,
+                fontWeight: 550,
               },
               title: dock.summary,
               children: dock.summary,
@@ -550,39 +584,153 @@ export function registerWorkbenchDock(ctx, { jsx, useEffect, useState, usePreset
           children: [
             dock.secondarySubpage && dock.secondaryLabel ? jsx('button', {
               type: 'button',
-              className: 'ql-btn-ghost',
-              onClick: () => workbenchClient.openSubpage(sessionId, dock.secondarySubpage),
+              className: pendingDrawerOpen ? 'ql-btn-danger-active' : 'ql-btn-ghost',
+              'data-qianlai-dock-pending-toggle': showPendingSecondary ? 'true' : undefined,
+              'aria-expanded': showPendingSecondary ? pendingDrawerOpen : undefined,
+              onClick: () => {
+                if (showPendingSecondary) {
+                  setPendingOpenForSession(prev => prev === sessionId ? '' : sessionId)
+                } else {
+                  workbenchClient.openSubpage(sessionId, dock.secondarySubpage)
+                }
+              },
               style: showPendingSecondary
                 ? {
                     ...V11_GHOST_BUTTON,
-                    padding: '5px 10px',
-                    fontSize: 12,
-                    borderColor: V11.coralBorder,
-                    background: V11.coralTint,
-                    color: '#B42318',
+                    borderRadius: 999,
+                    padding: '6px 12px',
+                    fontSize: 13,
+                    borderColor: pendingDrawerOpen ? '#B42318' : V11.coralBorder,
+                    background: pendingDrawerOpen ? '#B42318' : V11.white,
+                    color: pendingDrawerOpen ? V11.white : '#B42318',
                     fontWeight: 700,
                   }
                 : {
                     ...V11_GHOST_BUTTON,
-                    padding: '5px 10px',
-                    fontSize: 12.5,
+                    borderRadius: 999,
+                    padding: '6px 12px',
+                    fontSize: 13,
                     background: V11.white,
                   },
-              children: showPendingSecondary ? `待确认 (${attentionCount}) ›` : dock.secondaryLabel + ' ›',
+              children: showPendingSecondary
+                ? (pendingDrawerOpen ? `收起待确认 (${attentionCount})` : `待确认 (${attentionCount}) ▾`)
+                : dock.secondaryLabel + ' ›',
             }) : null,
             jsx('button', {
               type: 'button',
               className: 'ql-btn-primary',
-              onClick: () => workbenchClient.runAction(sessionId, dock.primaryAction),
+              onClick: () => runPendingAction(dock.primaryAction),
               style: {
                 ...V11_PRIMARY_BUTTON,
-                padding: '5px 13px',
-                fontSize: 12.5,
+                borderRadius: 999,
+                padding: '6px 15px',
+                fontSize: 13,
               },
               children: dock.primaryAction.label,
             }),
           ],
         }),
+      ],
+    })
+
+    if (!pendingDrawerOpen) return dockBar
+
+    return jsx('div', {
+      style: {
+        boxSizing: 'border-box',
+        width: 'calc(100% - var(--dsh-composer-side-clearance, 16px) - var(--dsh-composer-side-clearance, 16px))',
+        maxWidth: 'var(--dsh-composer-card-max-width, 712px)',
+        flex: 'none',
+        margin: '0 auto',
+        display: 'grid',
+        gap: 8,
+      },
+      children: [
+        jsx('section', {
+          role: 'region',
+          'aria-label': '对话内待确认事项清单',
+          'data-qianlai-dock-pending-drawer': 'true',
+          style: {
+            border: `1.5px solid ${V11.coralBorder}`,
+            borderRadius: 16,
+            padding: '14px 16px',
+            background: V11.white,
+            boxShadow: '0 10px 28px rgba(26, 28, 26, 0.1)',
+            display: 'grid',
+            gap: 10,
+            maxHeight: 'min(48vh, 380px)',
+            overflowY: 'auto',
+          },
+          children: [
+            jsx('div', {
+              style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' },
+              children: [
+                jsx('strong', {
+                  style: { fontSize: 15.5, fontWeight: 800, color: V11.ink },
+                  children: `当前有 ${attentionCount} 项待确认 · 点一下直接在对话办完`,
+                }),
+                jsx('button', {
+                  type: 'button',
+                  className: 'ql-btn-primary',
+                  'data-qianlai-dock-walkthrough': 'true',
+                  onClick: () => runPendingAction({
+                    label: '交给张姐逐项带办',
+                    intent: 'send-prompt',
+                    prompt: `请按优先级把 ${snapshot.activePeriod || '本月'} 这 ${attentionCount} 项待确认事项逐一弹选择卡递给我确认或补传，一次只问我最关键的一件事。`,
+                  }),
+                  style: { ...V11_PRIMARY_BUTTON, borderRadius: 999, padding: '6px 15px', fontSize: 13 },
+                  children: '让张姐逐项递给我办',
+                }),
+              ],
+            }),
+            jsx('div', {
+              style: { display: 'grid', gap: 8 },
+              children: pendingRows.map(row => jsx('div', {
+                'data-qianlai-dock-pending-item': row.id,
+                style: {
+                  padding: '11px 13px',
+                  borderRadius: 12,
+                  background: '#FFF9F7',
+                  border: `1px solid ${V11.coralBorder}`,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 10,
+                  flexWrap: 'wrap',
+                },
+                children: [
+                  jsx('div', {
+                    style: { display: 'grid', gap: 3, flex: '1 1 240px', minWidth: 0 },
+                    children: [
+                      jsx('strong', { style: { fontSize: 14, fontWeight: 750, color: V11.ink, lineHeight: 1.4 }, children: row.title }),
+                      row.detail ? jsx('span', { style: { fontSize: 13, color: V11.muted, lineHeight: 1.45 }, children: row.detail }) : null,
+                    ],
+                  }),
+                  jsx('div', {
+                    style: { display: 'inline-flex', alignItems: 'center', gap: 7, flexShrink: 0, flexWrap: 'wrap' },
+                    children: [
+                      row.secondary ? jsx('button', {
+                        type: 'button',
+                        className: 'ql-btn-ghost',
+                        onClick: () => runPendingAction(row.secondary),
+                        style: { ...V11_GHOST_BUTTON, borderRadius: 999, padding: '6px 13px', fontSize: 13, background: V11.white },
+                        children: row.secondary.label,
+                      }) : null,
+                      jsx('button', {
+                        type: 'button',
+                        className: 'ql-btn-primary',
+                        onClick: () => runPendingAction(row.primary),
+                        style: { ...V11_PRIMARY_BUTTON, borderRadius: 999, padding: '6px 14px', fontSize: 13 },
+                        children: row.primary.label,
+                      }),
+                    ],
+                  }),
+                ],
+              }, row.id)),
+            }),
+          ],
+        }),
+        { ...dockBar, style: { ...barStyle, width: '100%', maxWidth: 'none', margin: 0 } },
       ],
     })
   }

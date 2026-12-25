@@ -543,5 +543,71 @@ describe('左对话喂饭三张核心卡片 + 右工作台实时变化 Diff 脉�
 
     const sampleTree = renderTree(getCloseComp()({ node: makeReadyCloseNode(true), sessionId: 's11', useSessions: () => {} }))
     expect(collectButtons(sampleTree).find(b => b.props['data-qianlai-closing-lock'])).toBeUndefined()
+
+    // 5e. 报税作战卡：reason 已包含截止日期时不重复拼接「（下次截止 xxx）」；流水卡支持「其他用途 ▾」展开次要按钮
+    const { ctx: taxCtx, getComponent: getTaxComp } = makeSlotHost()
+    registerTaxFilingChat(taxCtx, {
+      jsx,
+      useState: <S,>(init: S | (() => S)): [S, (next: S | ((p: S) => S)) => void] => [
+        typeof init === 'function' ? (init as () => S)() : init,
+        vi.fn(),
+      ],
+      usePreset: () => 'moneycome-zhangjie',
+      toolResultText: toolText,
+      panelSectionStyle: {},
+      pickFiles: vi.fn(() => true),
+      openReportsSubpage: vi.fn(),
+    })
+    const taxTreeDupCheck = renderTree(getTaxComp()({
+      node: {
+        id: 'dup-1',
+        data: {
+          brief: {
+            accepted: true,
+            filingMonthLabel: '2026年12月征期',
+            company: '杭州云岫数字科技有限公司',
+            actionItems: [],
+            exemptItems: [{
+              taxKind: 'vat',
+              title: '增值税及附加（按季）',
+              reason: '12 月无需申报，下次报 2026-Q4（截止 2027-01-15）。',
+              nextDueDate: '2027-01-15',
+            }],
+            filedItems: [],
+            otherObligations: [],
+            sandboxCheck: { supported: false, reason: '' },
+            complianceNotice: '钱来张姐绝不静默代报。',
+          },
+        },
+      },
+      sessionId: 's12',
+      useSessions: () => {},
+    }))
+    const taxDupTxt = collectText(taxTreeDupCheck)
+    expect(taxDupTxt.match(/2027-01-15/g)?.length).toBe(1)
+
+    // 流水卡默认展示前 3 个高频按钮 + 「其他用途 ▾」，点击后展开剩余按钮
+    let expandState: unknown = undefined
+    const expandUseState = <S,>(init: S | (() => S)): [S, (next: S | ((p: S) => S)) => void] => {
+      if (expandState === undefined) expandState = typeof init === 'function' ? (init as () => S)() : init
+      return [expandState as S, next => { expandState = typeof next === 'function' ? (next as (p: S) => S)(expandState as S) : next }]
+    }
+    const { ctx: expCtx, getComponent: getExpComp } = makeSlotHost()
+    registerStatementClaimChat(expCtx, {
+      jsx,
+      useState: expandUseState,
+      usePreset: () => 'moneycome-zhangjie',
+      toolResultText: toolText,
+      panelSectionStyle: {},
+      sendReply: vi.fn(),
+      pickFiles: vi.fn(() => true),
+    })
+    const claimFolded = renderTree(getExpComp()({ node: mergedNode, sessionId: 's13', useSessions: () => {} }))
+    const moreBtn = collectButtons(claimFolded).find(b => b.props['data-qianlai-claim-more'] === '201')
+    expect(moreBtn).toBeDefined()
+    expect(collectButtons(claimFolded).find(b => b.props['data-qianlai-claim-choice'] === '201:already_posted')).toBeUndefined()
+    ;(moreBtn!.props.onClick as () => void)()
+    const claimExpanded = renderTree(getExpComp()({ node: mergedNode, sessionId: 's13', useSessions: () => {} }))
+    expect(collectButtons(claimExpanded).find(b => b.props['data-qianlai-claim-choice'] === '201:already_posted')).toBeDefined()
   })
 })

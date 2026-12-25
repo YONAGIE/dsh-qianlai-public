@@ -285,10 +285,10 @@ export function registerClosingActionChat(
 
     const pillBtn = {
       borderRadius: 999,
-      padding: '5px 13px',
+      padding: '9px 18px',
       font: 'inherit',
-      fontSize: 12,
-      fontWeight: 650,
+      fontSize: 14,
+      fontWeight: 700,
       cursor: 'pointer',
     } as const
 
@@ -322,47 +322,91 @@ export function registerClosingActionChat(
       if (btn.prompt) void triggerPrompt(btn.id, btn.prompt)
     }
 
+    const passedChecks = data.checks.filter(c => c.passed)
+
     return jsx('section', {
       'aria-label': `${data.periodKey} 月末结账体检卡`,
       'data-qianlai-closing-action-card': data.canClose ? 'ready' : 'blocked',
       style: {
         ...panelSectionStyle,
-        maxWidth: '40rem',
+        maxWidth: '42rem',
+        padding: '18px 20px',
+        borderRadius: 16,
         borderColor: data.canClose ? V11.greenBorder : V11.coralBorder,
         display: 'grid',
-        gap: 10,
+        gap: 13,
       },
       children: [
         jsx('div', {
-          style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' },
+          style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' },
           children: [
-            jsx('strong', { style: { fontSize: 14, fontWeight: 800, color: V11.ink }, children: `${data.periodKey} · 月末结账体检` }),
+            jsx('strong', { style: { fontSize: 16, fontWeight: 800, color: V11.ink }, children: `${data.periodKey} · 月末结账体检` }),
             jsx('span', {
               className: 'ql-num',
-              style: v11BadgeStyle(data.canClose ? 'done' : 'attention'),
+              style: { ...v11BadgeStyle(data.canClose ? 'done' : 'attention'), fontSize: 12.5, padding: '4px 11px' },
               children: data.canClose
                 ? `✓ ${passedCount}/${totalChecks} 项全部通过`
-                : `通过 ${passedCount}/${totalChecks} · 剩 ${failedChecks.length} 项待清`,
+                : `剩 ${failedChecks.length} 项待处理`,
             }),
           ],
         }),
 
-        jsx('div', {
-          style: { display: 'flex', flexWrap: 'wrap', gap: 6 },
-          children: data.checks.map((row, idx) => jsx('span', {
-            style: v11BadgeStyle(row.passed ? 'done' : 'attention'),
-            children: `${row.passed ? '✓' : '!'} ${row.check}`,
-          }, `chk-${idx}`)),
+        // 首屏聚焦未通过项（大字直给），已通过项折进轻量折叠条
+        failedChecks.length > 0 ? jsx('div', {
+          style: { display: 'grid', gap: 7 },
+          children: failedChecks.map((row, idx) => jsx('div', {
+            style: {
+              padding: '10px 13px',
+              borderRadius: 11,
+              background: '#FFF8F6',
+              border: `1px solid ${V11.coralBorder}`,
+              fontSize: 14,
+              fontWeight: 650,
+              color: V11.ink,
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+            },
+            children: [
+              jsx('span', { style: { color: V11.coralDeep, fontWeight: 800 }, children: '!' }),
+              row.check,
+            ],
+          }, `fail-${idx}`)),
+        }) : jsx('div', {
+          style: {
+            padding: '11px 14px',
+            borderRadius: 12,
+            background: '#F5FAF3',
+            border: `1px solid ${V11.greenBorder}`,
+            fontSize: 14.5,
+            fontWeight: 700,
+            color: '#2D5E1E',
+          },
+          children: `✓ ${data.periodKey} 全部 ${totalChecks} 项结账体检通过，可直接出表并结账锁月。`,
         }),
+
+        passedChecks.length > 0 && failedChecks.length > 0 ? jsx('details', {
+          style: { fontSize: 13, color: V11.muted },
+          children: [
+            jsx('summary', { style: { cursor: 'pointer', fontWeight: 600, color: '#2D5E1E' }, children: `已通过 ${passedChecks.length} 项体检` }),
+            jsx('div', {
+              style: { display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 7 },
+              children: passedChecks.map((row, idx) => jsx('span', {
+                style: { ...v11BadgeStyle('done'), fontSize: 12.5 },
+                children: `✓ ${row.check}`,
+              }, `pass-${idx}`)),
+            }),
+          ],
+        }) : null,
 
         ui.feedback ? jsx('div', {
           role: 'status',
           style: {
-            padding: '7px 10px',
+            padding: '8px 12px',
             borderRadius: 10,
             background: '#FFF8F3',
             border: `1px solid ${V11.coralBorder}`,
-            fontSize: 12,
+            fontSize: 13,
             color: V11.coralDeep,
           },
           children: ui.feedback,
@@ -370,7 +414,7 @@ export function registerClosingActionChat(
 
         data.canClose
           ? jsx('div', {
-              style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
+              style: { display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' },
               children: [
                 !data.isSampleBook ? jsx('button', {
                   type: 'button',
@@ -408,7 +452,7 @@ export function registerClosingActionChat(
             })
           : blockerActions.length > 0
             ? jsx('div', {
-                style: { display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' },
+                style: { display: 'flex', alignItems: 'center', gap: 9, flexWrap: 'wrap' },
                 children: blockerActions.map(btn => {
                   const done = Boolean(ui.triggeredIds[btn.id])
                   return jsx('button', {
@@ -427,8 +471,8 @@ export function registerClosingActionChat(
               })
             : hasNotEndedOnly
               ? jsx('span', {
-                  style: { fontSize: 12, color: V11.muted },
-                  children: `${data.periodKey} 尚未到月末结束，可继续正常记账，月底结束后即可一键结账锁月。`,
+                  style: { fontSize: 13.5, color: V11.muted },
+                  children: `${data.periodKey} 尚未到月末结束，月底后即可一键结账锁月。`,
                 })
               : null,
       ],
