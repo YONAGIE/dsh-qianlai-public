@@ -27,6 +27,7 @@ import { registerPayrollForm } from './payroll-work.js'
 import { createQianlaiSelect } from './qianlai-select.js'
 import { registerCompanyReportChat } from './report-chat.js'
 import type { ClientContext, ClientInjectScope, OnboardingView, WorkbenchClientState } from './rpc-contracts.js'
+import { extractToolCallId, extractToolText, safeParseJsonObject } from './shared/utils.js'
 import { registerStatementClaimChat } from './statement-claim-chat.js'
 import { registerTaxFilingChat } from './tax-filing-chat.js'
 import { TaxSandboxPanel, type TaxSandboxHostState } from './tax-sandbox.js'
@@ -57,34 +58,45 @@ function WechatPanel({ sessionId }) {
     latestState.current = state
   }, [state])
   const statusFailures = useRef(0)
-  const dialog = useRef<{ showModal?: () => void } | null>(null)
+  const dialog = useRef<{ open?: boolean; showModal?: () => void } | null>(null)
   const control = useRef<AbortController | null>(null)
+  const disconnectControl = useRef<AbortController | null>(null)
   const sequence = useRef(0)
   const labels = { disconnected: '微信尚未连接', loading: '正在获取二维码…', waiting: '等待微信扫码', scanned: '已扫码，请在微信确认', connected: '微信已连接', expired: '二维码已过期', error: '连接未完成' }
   const buttonLabels = { disconnected: '连接微信', loading: '正在连接微信…', waiting: '等待微信扫码', scanned: '已扫码，待确认', connected: '微信已连接', expired: '重新连接微信', error: '微信连接异常，点击查看' }
   const request = useCallback(async (action: string) => {
     if (action === 'status' && control.current) return
+    const isDisconnect = action === 'disconnect'
     const version = ++sequence.current
-    control.current?.abort()
+    if (isDisconnect) {
+      disconnectControl.current?.abort()
+    } else {
+      control.current?.abort()
+    }
     const abort = new AbortController()
-    control.current = abort
+    if (isDisconnect) disconnectControl.current = abort
+    else control.current = abort
     const timer = setTimeout(() => abort.abort(), 15000)
     try {
       if (!connection) throw Error('微信接入服务尚未就绪，请稍后重试。')
       const result = await connection.rpc.call('/api', 'qianlai/wechat', { action, ...(sessionId ? { sessionId } : {}) }, abort.signal)
-      if (version !== sequence.current || abort.signal.aborted) return
+      if (!isDisconnect && (version !== sequence.current || abort.signal.aborted)) return
       if (!result.ok) throw Error(result.error.message)
       if (action === 'status') statusFailures.current = 0
       const value = result.value as Record<string, unknown> & { status: string }
       setState(value)
       return value
     } catch (error) {
-      if (version === sequence.current) {
+      if (isDisconnect || version === sequence.current) {
         if (action === 'status' && latestState.current.status === 'connected' && ++statusFailures.current < 3) return
-        const previous = action === 'disconnect' ? latestState.current : { status: 'error' }
+        const previous = isDisconnect ? latestState.current : { status: 'error' }
         setState({ ...previous, message: (error as Error)?.message || '请求失败，请重试。' })
       }
-    } finally { clearTimeout(timer); if (version === sequence.current) control.current = null }
+    } finally {
+      clearTimeout(timer)
+      if (isDisconnect && disconnectControl.current === abort) disconnectControl.current = null
+      if (!isDisconnect && version === sequence.current) control.current = null
+    }
   }, [sessionId])
   const cancelPending = useCallback(() => {
     sequence.current++
@@ -99,8 +111,12 @@ function WechatPanel({ sessionId }) {
     } finally { setDisconnecting(false) }
   }
   useEffect(() => {
+    if (open && dialog.current && !dialog.current.open) {
+      try { dialog.current.showModal?.() } catch { /* ignore already-open native dialog */ }
+    }
+  }, [open])
+  useEffect(() => {
     let cancelled = false
-    if (open) dialog.current?.showModal?.()
     // Viewing the existing binding must not start a desktop handoff.
     void Promise.resolve().then(async () => {
       if (cancelled) return
@@ -108,9 +124,10 @@ function WechatPanel({ sessionId }) {
       if (!cancelled && open && result && !result.canDisconnect && ['disconnected', 'expired', 'error'].includes(result.status))
         void request('start')
     })
+    // 弹窗打开时每 2 秒轮询扫码；弹窗收起时降频至 15 秒检查连接态，避免后台持续空打 RPC
     const timer = setInterval(() => {
       if (!cancelled) void request('status')
-    }, 2000)
+    }, open ? 2000 : 15_000)
     return () => {
       cancelled = true
       clearInterval(timer)
@@ -422,22 +439,37 @@ const WORKBENCH_MUTATING_TOOLS = new Set([
 ])
 
 const WORKING_TOOL_LABELS: Readonly<Record<string, string>> = {
+  moneycome_onboarding: '正在推进企业建档与档案核对…',
+  moneycome_set_opening_balances: '正在核对并录入期初余额…',
+  moneycome_set_company_facts: '正在更新企业财税事实设置…',
   moneycome_read_upload: '正在读取并识别上传原件…',
   moneycome_read_referenced_pdf: '正在读取并解析附件原件…',
   moneycome_check_invoice: '正在核验发票抬头、金额与税额…',
   moneycome_import_statement: '正在自查并导入银行对账单流水…',
   moneycome_unrecorded_statement_lines: '正在整理待认领的银行流水…',
   moneycome_link_statement: '正在把银行流水关联到对应凭证…',
+  moneycome_receipt_match: '正在核对分次回款与收款凭证…',
   moneycome_record_entry: '正在匹配规则并生成会计凭证…',
+  moneycome_void_voucher: '正在作废误记凭证…',
+  moneycome_reverse_voucher: '正在编制冲销凭证…',
   moneycome_add_evidence: '正在补挂合同或凭据原件…',
+  moneycome_work_matter: '正在更新跨会话财务待办…',
+  moneycome_funds_schedule: '正在登记资金收付安排…',
   moneycome_payroll: '正在核对工资表、社保与个税…',
   moneycome_benefits: '正在核对社保与公积金缴费明细…',
   moneycome_tax_work: '正在核算本期报税底稿与回执…',
+  moneycome_upcoming: '正在核查近期税费申报截止日…',
+  moneycome_read_balances: '正在汇总科目余额明细…',
+  moneycome_read_profit: '正在核算本期与本年累计利润…',
+  moneycome_financial_statements: '正在汇总资产负债表与利润表…',
   moneycome_closing_check: '正在执行月末结账体检…',
   moneycome_close_period: '正在执行月末结转并锁定账期…',
   moneycome_company_report: '正在编制月度资产负债表与利润表…',
+  moneycome_export_review_pack: '正在打包全套复核材料…',
+  moneycome_historical_backfill: '正在处理历史缺月补账…',
   moneycome_work_briefing: '正在汇总老板财务工作汇报…',
   moneycome_book_status: '正在核对当前账本进度…',
+  ask_user_question: '等待您在左对话点选确认…',
 }
 
 function watchOnboarding(sessionId) {
@@ -479,12 +511,13 @@ function watchOnboarding(sessionId) {
     if (next.revision === revision) return
     const incremental = next.revision === revision + 1
     revision = next.revision
-    // Loading conversation history must not reopen a manually closed panel.
+    // Loading conversation history or replace must clear stale in-flight working indicators.
     if (!incremental || next.change.kind === 'replace') {
       starts.clear()
       openings.clear()
       mutatingCalls.clear()
       mutatedInTurn = false
+      workbenchClient?.setWorkingStatus?.(sessionId, null)
     }
     if (!incremental || next.change.kind !== 'append') return
     for (const { event } of next.change.entries) {
@@ -517,12 +550,13 @@ function watchOnboarding(sessionId) {
         }
       }
       if (event.type !== 'tool/result') continue
-      const callId = event.data?.message?.source?.callId
+      const callId = extractToolCallId(event)
+      if (!callId) continue
       const showOnboarding = starts.delete(callId)
       const refreshHandoff = openings.delete(callId)
       const isMutating = mutatingCalls.delete(callId)
       if (!showOnboarding && !refreshHandoff && !isMutating) continue
-      const result = parseJson(toolResultText(event))
+      const result = safeParseJsonObject(extractToolText(event) ?? toolResultText(event))
       if (result?.accepted !== true) continue
       if (showOnboarding && result.card) openOnboarding(sessionId)
       if (refreshHandoff) void onboardingRequest(sessionId, 'status')
@@ -539,6 +573,7 @@ function watchOnboarding(sessionId) {
       clearTimeout(refreshTimer)
       refreshTimer = null
     }
+    workbenchClient?.setWorkingStatus?.(sessionId, null)
     if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
       document.removeEventListener('visibilitychange', onVisibility)
     }
@@ -741,13 +776,21 @@ function OnboardingEditor({ sessionId, view, section, profile = undefined }: { s
     setError('')
     setServerIssue(null)
     setNotice('')
+    const submittedPatch = { ...patch }
     try {
       const draft = await onboardingRequest(sessionId, 'edit-section', {
-        draftId: view.draftId, revision: view.revision, section, input: serializeSectionPatch(patch),
+        draftId: view.draftId, revision: view.revision, section, input: serializeSectionPatch(submittedPatch),
       })
       onboardingTaxPreviews.delete(sessionId)
       refreshOnboarding(sessionId, draft)
-      setEdits({})
+      // 仅清除本次已提交且期间未被再次修改的键，保留保存飞行期间用户新输入的编辑
+      setEdits(prev => {
+        const remaining: Record<string, { value: unknown; initial: unknown }> = {}
+        for (const [k, v] of Object.entries(prev)) {
+          if (!Object.hasOwn(submittedPatch, k) || v.value !== submittedPatch[k]) remaining[k] = v
+        }
+        return remaining
+      })
       setNotice('已保存到建档草稿')
     } catch (error) {
       const err = error as Error & { code?: string; details?: { field?: string; index?: number } }
@@ -896,7 +939,12 @@ function OnboardingEditor({ sessionId, view, section, profile = undefined }: { s
               ).map(([label, key, options]) => field(label, 'account-' + index + '-' + key,
                 { ...options, value: account[key], set: value => updateAccount(index, key, value) })) }),
               jsx('button', { type: 'button', style: { ...panelAction, marginTop: 8 }, disabled: saving,
-                onClick: () => change('accounts', input.accounts.filter((_, row) => row !== index)), children: '移除账户' }),
+                onClick: () => {
+                  // 移除账户后清理按索引存储的校验态，避免旧账户报错张冠李戴到后移的下一账户
+                  setReviewed(prev => Object.fromEntries(Object.entries(prev).filter(([k]) => !k.startsWith('account-'))))
+                  setServerIssue(prev => (prev?.name?.startsWith('account-') ? null : prev))
+                  change('accounts', input.accounts.filter((_, row) => row !== index))
+                }, children: '移除账户' }),
             ],
           }, account.id ?? index)),
           jsx('div', { style: { gridColumn: '1 / -1' }, children: jsx('button', {
@@ -938,8 +986,11 @@ function OnboardingEditor({ sessionId, view, section, profile = undefined }: { s
         file: { name: file.name, mimeType: file.type || '', base64 },
       })
       const recognizedFields = res.fields && typeof res.fields === 'object' ? res.fields : {}
+      // 保留识别飞行期间用户已经手动编辑的字段，不静默覆盖手填内容
       const allowed = Object.fromEntries(
-        Object.entries(recognizedFields).filter(([key, val]) => Object.hasOwn(current, key) && typeof val === 'string' && val.trim()),
+        Object.entries(recognizedFields).filter(
+          ([key, val]) => Object.hasOwn(current, key) && !Object.hasOwn(edits, key) && typeof val === 'string' && val.trim(),
+        ),
       )
       const count = Object.keys(allowed).length
       if (count > 0) {
@@ -1225,6 +1276,8 @@ function CompanyOnboardingReadout({ sessionId }) {
 let useWorkbenchState: (sessionId: string, active: boolean) => WorkbenchClientState | null = () => null
 let ZhangjieWorkbenchPanel: (props: { sessionId: string; state: WorkbenchClientState }) => unknown = () => null
 
+const detachedSerialBySession = new Map<string, number>()
+
 function CompanyTaxSandboxTab({ sessionId }: { sessionId: string }) {
   const [sandboxState, setSandboxState] = useState<TaxSandboxHostState | undefined>(() => onboardingTaxSandboxes.get(sessionId))
   const [draftView, setDraftView] = useState<OnboardingView | null>(null)
@@ -1298,11 +1351,12 @@ function CompanyTaxSandboxTab({ sessionId }: { sessionId: string }) {
     const pollMs = sandboxState?.phase === 'submitted' ? 450 : 180
     const tick = async () => {
       if (cancelled) return
+      const reqSerial = detachedSerialBySession.get(sessionId) ?? 0
       try {
         const cached = onboardingTaxSandboxFrames.get(sessionId)
         const extra = cached && cached.seq > 0 ? { lastFrameSeq: cached.seq } : {}
         const raw = await taxRequest('status', detachedFlowId, sessionId, detachedDraftId, extra) as Record<string, unknown>
-        if (cancelled) return
+        if (cancelled || (detachedSerialBySession.get(sessionId) ?? 0) !== reqSerial) return
         mergeAndPublishDetached(raw)
         if (!raw || raw.phase === 'idle') return
         if (raw.phase === 'failed') return
@@ -1321,8 +1375,11 @@ function CompanyTaxSandboxTab({ sessionId }: { sessionId: string }) {
 
   const sendDetached = useCallback(async (action: string, payload: Record<string, unknown> = {}) => {
     if (!detachedFlowId || !detachedDraftId) return
+    const reqSerial = (detachedSerialBySession.get(sessionId) ?? 0) + 1
+    detachedSerialBySession.set(sessionId, reqSerial)
     try {
       const raw = await taxRequest(action, detachedFlowId, sessionId, detachedDraftId, payload) as Record<string, unknown>
+      if (detachedSerialBySession.get(sessionId) !== reqSerial) return
       mergeAndPublishDetached(raw)
     } catch {
       if (action === 'cancel') updateOnboardingTaxSandbox(sessionId, null)
@@ -1415,7 +1472,7 @@ function CompanyTaxSandboxTab({ sessionId }: { sessionId: string }) {
       flexDirection: 'column',
     },
     children: panelState
-      ? jsx(TaxSandboxPanel, { state: panelState })
+      ? jsx(TaxSandboxPanel, { state: panelState }, panelState.flowId ?? 'default')
       : jsx('div', {
         style: {
           flex: 1,
@@ -1497,6 +1554,8 @@ function ZhangjieSandboxTabTitle({ sessionId, useSessions }) {
       const sb = onboardingTaxSandboxes.get(sessionId)
       setMeta({ phase: sb?.phase, connected: sb?.sandbox?.connected })
     }
+    // 切会话时立刻同步新 sessionId 的沙箱态，杜绝残留上一会话绿点与标题
+    sync(sessionId)
     return subscribeOnboarding(sync)
   }, [sessionId])
   if (!active) return jsx('span', { children: '张姐税务沙箱' })
@@ -1547,11 +1606,17 @@ let holders = 0
 let release: (() => void) | undefined
 const applyLayer = () => {
   ensureQianlaiStyles()
+  if (typeof document !== 'undefined' && document.documentElement) {
+    document.documentElement.setAttribute('data-qianlai-theme', 'active')
+  }
   if (theme && holders > 0 && !release) release = theme.overrideTokens('dsh-qianlai', TOKENS)
 }
 const dropLayer = () => {
   release?.()
   release = undefined
+  if (typeof document !== 'undefined' && document.documentElement) {
+    document.documentElement.removeAttribute('data-qianlai-theme')
+  }
 }
 function useQianlaiTheme(active) {
   useEffect(() => {
@@ -1611,7 +1676,7 @@ function ZhangjieAvatar({ sessionId, useSessions }) {
     style: { display: 'inline-flex', gap: 6, alignItems: 'center', minWidth: 0, maxWidth: '100%' },
     children: [
       jsx(Avatar, {}),
-      jsx(WechatPanel, { sessionId }),
+      jsx(WechatPanel, { sessionId }, 'wechat:' + (sessionId || 'new')),
       jsx(WorkbenchHeaderPill, { sessionId, active }),
       jsx(WorkbenchBriefHost, { sessionId, active }),
     ],
@@ -1622,7 +1687,7 @@ function ZhangjieAvatar({ sessionId, useSessions }) {
 function ZhangjieTheme({ sessionId, useSessions }) {
   const active = usePreset(sessionId, useSessions) === PRESET
   useQianlaiTheme(active)
-  return active ? jsx(WechatPanel, { sessionId }) : null
+  return active ? jsx(WechatPanel, { sessionId }, 'wechat:' + (sessionId || 'new')) : null
 }
 
 function parseJson(text) {
@@ -1788,7 +1853,14 @@ export function apply(ctx: ClientContext) {
   })
   ctx.inject(['sidebarRight', 'sidebarRightTabs'], scope => {
     sidebarRight = scope.sidebarRight
-    scope.effect(() => () => { sidebarRight = undefined; onboardingTaxPreviews.clear(); onboardingTaxSandboxes.clear() }, 'dsh-qianlai: onboarding sidebar')
+    scope.effect(() => () => {
+      sidebarRight = undefined
+      onboardingTaxPreviews.clear()
+      onboardingTaxSandboxes.clear()
+      onboardingTaxSandboxFrames.clear()
+      detachedSerialBySession.clear()
+      workbenchClient.dispose()
+    }, 'dsh-qianlai: onboarding sidebar')
     scope.effect(() => scope.sidebarRightTabs?.register({
       id: ONBOARDING_TAB, kind: ONBOARDING_TAB, title: () => '企业建档', keepMounted: true,
     }), 'dsh-qianlai: onboarding tab type')
@@ -1820,7 +1892,7 @@ export function apply(ctx: ClientContext) {
   registerCompanyReportChat(ctx, { jsx, useState, useRef, usePreset, toolResultText, buttonStyle, panelSectionStyle, workbenchClient })
   ctx.inject(['uiConversation'], scope => {
     const events = scope.uiConversation?.events
-    if (events) events.register(questionHistoryDefinition(events))
+    if (events) scope.effect(() => events.register(questionHistoryDefinition(events)), 'dsh-qianlai: question history')
   })
   ctx.slots.inject('conversation.chat.node', () =>
     ctx.slots.register(

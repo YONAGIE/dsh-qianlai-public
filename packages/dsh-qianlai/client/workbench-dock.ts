@@ -1,5 +1,4 @@
 import {
-  qlIcon,
   V11,
   V11_GHOST_BUTTON,
   V11_PRIMARY_BUTTON,
@@ -18,6 +17,25 @@ export { computeWorkbenchDelta, type WorkbenchDeltaKey, type WorkbenchLiveDelta,
 export function createWorkbenchClient({ getConnection, openSidebar, toggleSidebar, sendReply, pickFiles }) {
   const states = new Map()
   const listeners = new Set<(sessionId: string, entry: unknown) => void>()
+  const practiceInFlight = new Set<string>()
+
+  function scheduleLiveDeltaClear(sessionId: string, entry: Record<string, unknown>, deltaSeq: number) {
+    if (entry.liveDeltaTimer !== null && typeof window !== 'undefined' && typeof window.clearTimeout === 'function') {
+      window.clearTimeout(entry.liveDeltaTimer as ReturnType<typeof setTimeout>)
+      entry.liveDeltaTimer = null
+    }
+    // 左对话仍在干活时暂缓倒计时，避免被「处理中」状态条遮住到过期；等回合结束后再完整展示 10 秒
+    if ((entry.workingStatus as WorkbenchWorkingStatus | null)?.active) return
+    if (typeof window !== 'undefined' && typeof window.setTimeout === 'function') {
+      entry.liveDeltaTimer = window.setTimeout(() => {
+        entry.liveDeltaTimer = null
+        if ((entry.liveDelta as WorkbenchLiveDelta | null)?.seq === deltaSeq) {
+          entry.liveDelta = null
+          notify(sessionId)
+        }
+      }, 10_000)
+    }
+  }
 
   function ensure(sessionId) {
     let entry = states.get(sessionId)
@@ -45,7 +63,8 @@ export function createWorkbenchClient({ getConnection, openSidebar, toggleSideba
   }
 
   function notify(sessionId) {
-    const entry = ensure(sessionId)
+    const entry = states.get(sessionId)
+    if (!entry) return
     for (const listener of listeners) listener(sessionId, entry)
   }
 
@@ -67,7 +86,6 @@ export function createWorkbenchClient({ getConnection, openSidebar, toggleSideba
     entry.loading = true
     entry.error = ''
     entry.initialized = true
-    if (requestedPeriod !== undefined) entry.periodKey = requestedPeriod
     notify(sessionId)
     const abort = new AbortController()
     const timer = typeof window !== 'undefined' && typeof window.setTimeout === 'function'
@@ -97,20 +115,22 @@ export function createWorkbenchClient({ getConnection, openSidebar, toggleSideba
           entry.briefOpen = true
           entry.briefMode = 'steps'
         }
-        const delta = computeWorkbenchDelta(prevSnapshot, value, ++entry.deltaSeq)
-        if (delta) {
-          entry.liveDelta = delta
+        // 切换账期或企业时立即清空上一账期的同步脉冲，杜绝跨期串台
+        if (
+          prevSnapshot?.ready &&
+          value.ready &&
+          (prevSnapshot.activePeriod !== value.activePeriod || prevSnapshot.company?.name !== value.company?.name)
+        ) {
           if (entry.liveDeltaTimer !== null && typeof window !== 'undefined' && typeof window.clearTimeout === 'function') {
             window.clearTimeout(entry.liveDeltaTimer)
+            entry.liveDeltaTimer = null
           }
-          if (typeof window !== 'undefined' && typeof window.setTimeout === 'function') {
-            entry.liveDeltaTimer = window.setTimeout(() => {
-              entry.liveDeltaTimer = null
-              if (entry.liveDelta?.seq === delta.seq) {
-                entry.liveDelta = null
-                notify(sessionId)
-              }
-            }, 10_000)
+          entry.liveDelta = null
+        } else {
+          const delta = computeWorkbenchDelta(prevSnapshot, value, ++entry.deltaSeq)
+          if (delta) {
+            entry.liveDelta = delta
+            scheduleLiveDeltaClear(sessionId, entry, delta.seq)
           }
         }
         entry.error = ''
@@ -119,9 +139,12 @@ export function createWorkbenchClient({ getConnection, openSidebar, toggleSideba
       }
       notify(sessionId)
       return entry.snapshot
-    } catch {
+    } catch (error) {
       if (seq === entry.seq) {
         entry.loading = false
+        entry.error = (error as Error)?.name === 'AbortError'
+          ? '工作台读取超时，请稍后重试。'
+          : ((error as Error)?.message || '工作台读取失败，请稍后重试。')
         notify(sessionId)
       }
       return null
@@ -149,7 +172,7 @@ export function createWorkbenchClient({ getConnection, openSidebar, toggleSideba
 
   function togglePanel(sessionId) {
     const toggled = toggleSidebar(sessionId)
-    void refresh(sessionId)
+    if (toggled) void refresh(sessionId)
     return toggled
   }
 
@@ -240,13 +263,19 @@ export function createWorkbenchClient({ getConnection, openSidebar, toggleSideba
 
   async function completePracticeTask(sessionId: string, taskId: string) {
     const entry = ensure(sessionId)
-    if (entry.snapshot?.practice && !entry.snapshot.practice.completedIds.includes(taskId)) {
-      const nextIds = [...entry.snapshot.practice.completedIds, taskId]
+    const flightKey = `${sessionId}:${taskId}`
+    // 已完成或同任务正在提交时直接幂等返回，避免双重 RPC
+    if (entry.snapshot?.practice?.completedIds?.includes(taskId) || practiceInFlight.has(flightKey)) {
+      return { accepted: true, taskId, practice: entry.snapshot?.practice }
+    }
+    const prevPractice = entry.snapshot?.practice ?? null
+    if (prevPractice) {
+      const nextIds = [...prevPractice.completedIds, taskId]
       const dailyDone = nextIds.filter(id => id !== 'sankey').length
       entry.snapshot = {
         ...entry.snapshot,
         practice: {
-          ...entry.snapshot.practice,
+          ...prevPractice,
           completedIds: nextIds,
           completedCount: nextIds.length,
           dailyCompletedCount: dailyDone,
@@ -256,36 +285,62 @@ export function createWorkbenchClient({ getConnection, openSidebar, toggleSideba
       notify(sessionId)
     }
     const conn = getConnection()
-    if (!sessionId || !conn?.rpc?.call) return { accepted: false, message: '服务暂未就绪。' }
+    if (!sessionId || !conn?.rpc?.call) {
+      if (prevPractice && entry.snapshot) {
+        entry.snapshot = { ...entry.snapshot, practice: prevPractice }
+        notify(sessionId)
+      }
+      return { accepted: false, message: '服务暂未就绪。' }
+    }
+    practiceInFlight.add(flightKey)
     try {
       const response = await conn.rpc.call('/api', 'qianlai/workbench', {
         action: 'practice-complete',
         sessionId,
         taskId,
+        ...(entry.periodKey ? { periodKey: entry.periodKey } : {}),
       }, typeof AbortSignal?.timeout === 'function' ? AbortSignal.timeout(8_000) : undefined)
       if (response?.ok && response.value?.accepted && response.value.practice && entry.snapshot) {
         entry.snapshot = { ...entry.snapshot, practice: response.value.practice }
         notify(sessionId)
+        return response.value
+      }
+      // RPC 失败时回滚乐观更新，避免假亮勾
+      if (prevPractice && entry.snapshot) {
+        entry.snapshot = { ...entry.snapshot, practice: prevPractice }
+        notify(sessionId)
       }
       return response?.ok ? response.value : { accepted: false, message: '演练进度保存失败。' }
     } catch {
+      if (prevPractice && entry.snapshot) {
+        entry.snapshot = { ...entry.snapshot, practice: prevPractice }
+        notify(sessionId)
+      }
       return { accepted: false, message: '演练进度保存超时。' }
+    } finally {
+      practiceInFlight.delete(flightKey)
     }
   }
 
   function setWorkingStatus(sessionId: string, status: WorkbenchWorkingStatus | null) {
-    const entry = ensure(sessionId)
+    const entry = states.get(sessionId) ?? (status ? ensure(sessionId) : null)
+    if (!entry) return
     const prevActive = entry.workingStatus?.active ?? false
     const prevLabel = entry.workingStatus?.label ?? ''
     const nextActive = status?.active ?? false
     const nextLabel = status?.label ?? ''
     if (prevActive === nextActive && prevLabel === nextLabel) return
     entry.workingStatus = status
+    // 回合结束解除 workingStatus 时，若已有未过期的 liveDelta，立即开启完整 10 秒展示倒计时
+    if (!nextActive && entry.liveDelta) {
+      scheduleLiveDeltaClear(sessionId, entry, entry.liveDelta.seq)
+    }
     notify(sessionId)
   }
 
   function clearLiveDelta(sessionId: string) {
-    const entry = ensure(sessionId)
+    const entry = states.get(sessionId)
+    if (!entry) return
     if (entry.liveDeltaTimer !== null && typeof window !== 'undefined' && typeof window.clearTimeout === 'function') {
       window.clearTimeout(entry.liveDeltaTimer)
       entry.liveDeltaTimer = null
@@ -296,20 +351,28 @@ export function createWorkbenchClient({ getConnection, openSidebar, toggleSideba
   }
 
   function clearTrialLaunch(sessionId) {
-    const entry = ensure(sessionId)
-    if (!entry.trialLaunch) return
+    const entry = states.get(sessionId)
+    if (!entry?.trialLaunch) return
     entry.trialLaunch = null
     notify(sessionId)
   }
 
   function runAction(sessionId, action) {
     if (!action || !sessionId) return false
+    const safeSend = (prompt: string) => {
+      try {
+        const res = sendReply(sessionId, prompt)
+        if (res && typeof (res as Promise<unknown>).catch === 'function') {
+          void (res as Promise<unknown>).catch(() => {})
+        }
+        return true
+      } catch {
+        return false
+      }
+    }
     if (action.intent === 'pick-files') {
       if (pickFiles(sessionId)) return true
-      if (action.prompt) {
-        void sendReply(sessionId, action.prompt)
-        return true
-      }
+      if (action.prompt) return safeSend(action.prompt)
       return false
     }
     if (action.intent === 'open-subpage') {
@@ -317,10 +380,21 @@ export function createWorkbenchClient({ getConnection, openSidebar, toggleSideba
       return true
     }
     if (action.intent === 'send-prompt' && action.prompt) {
-      void sendReply(sessionId, action.prompt)
-      return true
+      return safeSend(action.prompt)
     }
     return false
+  }
+
+  function dispose() {
+    for (const entry of states.values()) {
+      if (entry.liveDeltaTimer !== null && typeof window !== 'undefined' && typeof window.clearTimeout === 'function') {
+        window.clearTimeout(entry.liveDeltaTimer)
+        entry.liveDeltaTimer = null
+      }
+    }
+    states.clear()
+    listeners.clear()
+    practiceInFlight.clear()
   }
 
   return {
@@ -341,6 +415,7 @@ export function createWorkbenchClient({ getConnection, openSidebar, toggleSideba
     clearLiveDelta,
     clearTrialLaunch,
     runAction,
+    dispose,
   }
 }
 
@@ -357,37 +432,7 @@ export function registerWorkbenchDock(ctx, { jsx, useEffect, useState, usePreset
       return unsubscribe
     }, [active, sessionId])
     void tick
-    return sessionId ? workbenchClient.getState(sessionId) : null
-  }
-
-  function WorkbenchBriefButton({ sessionId, active }) {
-    const state = useWorkbenchState(sessionId, active)
-    const brief = state?.snapshot?.ready ? state.snapshot.onboardingBrief : null
-    if (!active || !brief) return null
-    return jsx('button', {
-      type: 'button',
-      className: 'ql-btn-ghost',
-      'data-qianlai-brief-trigger': true,
-      title: '重看张姐接账汇报（支持一页总览与打印存 PDF）',
-      onClick: () => workbenchClient.openBrief(sessionId, 'steps'),
-      style: {
-        display: 'inline-flex',
-        alignItems: 'center',
-        gap: 4,
-        border: `1px solid ${V11.purpleBorder}`,
-        borderRadius: 9,
-        padding: '4px 8px',
-        font: 'inherit',
-        fontSize: 12,
-        fontWeight: 580,
-        cursor: 'pointer',
-        background: V11.purpleTint,
-        color: V11.ink,
-        whiteSpace: 'nowrap',
-        flexShrink: 0,
-      },
-      children: [qlIcon(jsx, 'brief', 13), '接账汇报'],
-    })
+    return active && sessionId ? workbenchClient.getState(sessionId) : null
   }
 
   function WorkbenchHeaderPill({ sessionId, active }) {
@@ -549,5 +594,5 @@ export function registerWorkbenchDock(ctx, { jsx, useEffect, useState, usePreset
     ),
   )
 
-  return { WorkbenchHeaderPill, WorkbenchBriefButton, useWorkbenchState }
+  return { WorkbenchHeaderPill, useWorkbenchState }
 }

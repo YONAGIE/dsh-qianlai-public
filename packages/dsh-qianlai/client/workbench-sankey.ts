@@ -422,9 +422,31 @@ export function createWorkbenchSankeyComponent({
     }, [trialLaunch, onConsumeTrialLaunch, onSampleStarted])
 
     const isTrial = Boolean(trialDraft)
-    const displayModel = trialDraft ? buildTrialSankeyModel(trialDraft, levers) : model
+    // 手动 ref 级缓存 displayModel 与 layout：沙盘态鼠标每移动 1px 触发 hover 重渲染时保持对象引用稳定，
+    // 绝不销毁重建 60fps Canvas 粒子动画或重复跑 computeSankeyGeometry。
+    const modelCacheRef = useRef<{
+      trialDraft: SankeyTrialDraft | null
+      levers: SankeyTrialLevers
+      model: WorkbenchSankeyModel
+      displayModel: WorkbenchSankeyModel
+      layout: ReturnType<typeof computeSankeyGeometry>
+    } | null>(null)
+    let displayModel: WorkbenchSankeyModel
+    let layout: ReturnType<typeof computeSankeyGeometry>
+    if (
+      modelCacheRef.current &&
+      modelCacheRef.current.trialDraft === trialDraft &&
+      modelCacheRef.current.levers === levers &&
+      modelCacheRef.current.model === model
+    ) {
+      displayModel = modelCacheRef.current.displayModel
+      layout = modelCacheRef.current.layout
+    } else {
+      displayModel = trialDraft ? buildTrialSankeyModel(trialDraft, levers) : model
+      layout = computeSankeyGeometry(displayModel)
+      modelCacheRef.current = { trialDraft, levers, model, displayModel, layout }
+    }
     const isEmpty = displayModel.mode === 'empty' || displayModel.nodes.length === 0
-    const layout = computeSankeyGeometry(displayModel)
     const selectedNode = selectedNodeId ? displayModel.nodes.find(n => n.id === selectedNodeId) ?? null : null
 
     let activeNodes: ReadonlySet<string> | null = null
@@ -486,14 +508,30 @@ export function createWorkbenchSankeyComponent({
       const revealStart = window.performance.now()
       let lastTs = revealStart
       let rafId = 0
+      let visible = true
+      let disposed = false
+
+      const scheduleNext = () => {
+        if (disposed || reducedMotion || !visible || (typeof document !== 'undefined' && document.hidden)) return
+        if (!rafId) rafId = window.requestAnimationFrame(drawFrame)
+      }
+
+      const stopLoop = () => {
+        if (rafId) {
+          window.cancelAnimationFrame(rafId)
+          rafId = 0
+        }
+      }
 
       const drawFrame = (now: number) => {
+        rafId = 0
+        if (disposed || !visible || (typeof document !== 'undefined' && document.hidden)) return
         const dt = Math.min(0.05, Math.max(0, (now - lastTs) / 1000))
         lastTs = now
         const dpr = Math.min(window.devicePixelRatio || 1, 2)
         const rect = canvas.getBoundingClientRect()
         if (rect.width <= 0 || rect.height <= 0) {
-          if (!reducedMotion) rafId = window.requestAnimationFrame(drawFrame)
+          // 侧边栏折叠或切去其他 keepMounted Tab 时立即停帧，等 ResizeObserver / IntersectionObserver 恢复可见再启
           return
         }
         const cw = Math.max(1, Math.round(rect.width * dpr))
@@ -573,12 +611,54 @@ export function createWorkbenchSankeyComponent({
         }
 
         ctx.restore()
-        if (!reducedMotion) rafId = window.requestAnimationFrame(drawFrame)
+        scheduleNext()
+      }
+
+      const onVisibility = () => {
+        if (typeof document !== 'undefined' && document.hidden) {
+          stopLoop()
+        } else {
+          lastTs = window.performance.now()
+          scheduleNext()
+        }
+      }
+      if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+        document.addEventListener('visibilitychange', onVisibility)
+      }
+      let io: IntersectionObserver | null = null
+      if (typeof window.IntersectionObserver === 'function') {
+        io = new window.IntersectionObserver(entries => {
+          visible = entries.some(e => e.isIntersecting)
+          if (visible) {
+            lastTs = window.performance.now()
+            scheduleNext()
+          } else {
+            stopLoop()
+          }
+        })
+        io.observe(canvas)
+      }
+      let ro: ResizeObserver | null = null
+      if (typeof window.ResizeObserver === 'function') {
+        ro = new window.ResizeObserver(entries => {
+          const hasBox = entries.some(e => e.contentRect.width > 0 && e.contentRect.height > 0)
+          if (hasBox && visible) {
+            lastTs = window.performance.now()
+            scheduleNext()
+          }
+        })
+        ro.observe(canvas)
       }
 
       rafId = window.requestAnimationFrame(drawFrame)
       return () => {
-        if (rafId) window.cancelAnimationFrame(rafId)
+        disposed = true
+        stopLoop()
+        io?.disconnect()
+        ro?.disconnect()
+        if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+          document.removeEventListener('visibilitychange', onVisibility)
+        }
       }
     }, [isEmpty, displayModel])
 

@@ -236,7 +236,7 @@ export interface ClientSessionEvent {
     readonly reason?: { readonly kind?: string }
     readonly message?: {
       readonly isError?: boolean
-      readonly source?: { readonly kind?: string; readonly callId?: string }
+      readonly source?: { readonly kind?: string; readonly callId?: string; readonly toolCallId?: string }
       readonly content?: readonly { readonly type?: string; readonly text?: string }[]
     }
   }
@@ -297,24 +297,49 @@ export type JsxFn = (type: unknown, props: Record<string, unknown>, key?: string
 
 export interface WorkbenchClientState {
   readonly loading: boolean
-  readonly error: string | null
+  readonly error: string
   readonly snapshot: WorkbenchSnapshot | null
+  readonly periodKey?: string
   readonly subpage: WorkbenchSubpage
-  readonly selectedPeriod?: string
+  readonly initialized: boolean
+  readonly briefOpen: boolean
+  readonly briefMode: 'steps' | 'onepage'
+  readonly trialLaunch: { readonly mode: 'sample' | 'input'; readonly seq: number } | null
+  readonly workingStatus: { readonly active: boolean; readonly label: string } | null
+  readonly liveDelta: {
+    readonly seq: number
+    readonly summary: string
+    readonly chips: readonly string[]
+    readonly changedKeys: readonly string[]
+    readonly updatedAt: number
+  } | null
 }
 
 export interface WorkbenchClientApi {
   getState(sessionId: string): WorkbenchClientState
-  subscribe(listener: () => void): () => void
+  subscribe(listener: (sessionId: string, entry: WorkbenchClientState) => void): () => void
   refresh(sessionId: string, periodKey?: string): Promise<WorkbenchSnapshot | null>
-  setPeriod(sessionId: string, periodKey: string): Promise<WorkbenchSnapshot | null>
-  openSubpage(sessionId: string, subpage: WorkbenchSubpage): void
-  toggleSidebar(sessionId: string): void
-  runAction(sessionId: string, action: WorkbenchAction): void
+  setSubpage(sessionId: string, subpage: WorkbenchSubpage): void
+  openSubpage(sessionId: string, subpage?: WorkbenchSubpage): void
+  togglePanel(sessionId: string): boolean
+  openBrief(sessionId: string, mode?: 'steps' | 'onepage'): void
+  dismissBrief(sessionId: string): Promise<void>
   downloadReport(
     sessionId: string,
     item: { readonly id: string; readonly kind: ReportKind; readonly periodKey: string },
   ): Promise<BinaryDownloadPayload | RpcRefusal>
+  fetchBriefing(
+    sessionId: string,
+    options?: { readonly scope?: 'month' | 'week'; readonly periodKey?: string },
+  ): Promise<WorkBriefingResult | RpcRefusal>
+  runSankeyTrial(sessionId: string, payload: Record<string, unknown>): Promise<unknown>
+  openSankeyTrial(sessionId: string, mode?: 'sample' | 'input'): void
+  completePracticeTask(sessionId: string, taskId: PracticeTaskId): Promise<unknown>
+  setWorkingStatus(sessionId: string, status: { readonly active: boolean; readonly label: string } | null): void
+  clearLiveDelta(sessionId: string): void
+  clearTrialLaunch(sessionId: string): void
+  runAction(sessionId: string, action: WorkbenchAction): boolean
+  dispose(): void
 }
 
 export interface ClientDepsBase {

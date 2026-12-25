@@ -7,6 +7,7 @@ import { effectiveCompanyFacts, onboardingBookStatus } from './company-onboardin
 import { currentWork, pendingPayrollPeriod, pendingTaxReview, staleFinancialReport } from './current-work.js'
 import { deadlineTaxKind, recordedFilingReceipts, registeredVatCadence, upcomingDeadlines } from './deadlines.js'
 import { missingEvidenceRoles } from './entries.js'
+import { resolveTaxpayerIdentity } from './finance-metrics.js'
 import { bankSubjectCode, payrollAndSocialEventKinds } from './pack-meta.js'
 import { buildOnboardingBrief, type OnboardingBrief } from './onboarding-brief.js'
 import { readOnboardingPractice, type OnboardingPracticeState } from './onboarding-practice.js'
@@ -234,10 +235,11 @@ function computePeriods(store: BookStore, startMonth: string, currentMonth: stri
   ])
   let cursor = startMonth
   let guard = 0
-  while (cursor <= currentMonth && guard++ < 36) {
+  while (cursor <= currentMonth && guard++ < 240) {
     set.add(cursor)
     cursor = nextMonthKey(cursor)
   }
+  if (currentMonth >= startMonth) set.add(currentMonth)
   if (set.size === 0) set.add(startMonth)
   return [...set].sort().reverse()
 }
@@ -383,9 +385,11 @@ function readWorkbenchSnapshot(store: BookStore, pack: LoadedPack, now: Date, re
     if (!alreadyCovered && !accountRefs.includes(reg.accountRef)) accountRefs.push(reg.accountRef)
   }
   let totalFundsCents = 0n
+  let hasStatementBalance = false
   const fundAccounts = accountRefs.map(accountRef => {
     const imports = coverage.filter(c => c.accountRef === accountRef).sort((a, b) => a.from.localeCompare(b.from) || a.to.localeCompare(b.to))
-    const targetImport = imports.filter(i => i.from <= range.to).at(-1)
+    const targetImport = imports.filter(i => i.from <= range.to && i.openingBalanceCents !== null).at(-1)
+      ?? imports.filter(i => i.from <= range.to).at(-1)
     let balanceCents = 0n
     let openingText: string | null = null
     if (targetImport && targetImport.openingBalanceCents !== null) {
@@ -393,6 +397,7 @@ function readWorkbenchSnapshot(store: BookStore, pack: LoadedPack, now: Date, re
       balanceCents = targetImport.openingBalanceCents + moved
       openingText = formatCents(targetImport.openingBalanceCents)
       totalFundsCents += balanceCents
+      hasStatementBalance = true
     }
     const acctLines = lines.filter(l => l.accountRef === accountRef)
     return {
@@ -408,6 +413,13 @@ function readWorkbenchSnapshot(store: BookStore, pack: LoadedPack, now: Date, re
   const advancesSummary = readPersonalAdvances(store, pack.payload, { periodKey: activePeriod })
   const advanceSubjectCode = advancesSummary.liabilitySubjectCode
   const bankSubject = bankSubjectCode(pack.payload)
+  // 无有效银行流水期初余额时，用账面 1002 银行存款余额兜底，不再静默归零
+  if (!hasStatementBalance && bankSubject) {
+    const bookBankNet = store.movements(activePeriod).find(m => m.subjectCode === bankSubject)?.netDebitCents ?? 0n
+    if (bookBankNet !== 0n) {
+      totalFundsCents = bookBankNet
+    }
+  }
   const hasPersonalAdvance = advancesSummary.items.length > 0 || (
     Boolean(advanceSubjectCode) && vouchers.some(v =>
       v.legs.some(l => l.subjectCode === advanceSubjectCode && l.direction === 'credit') &&
@@ -882,11 +894,7 @@ function readWorkbenchSnapshot(store: BookStore, pack: LoadedPack, now: Date, re
   ]
 
   const enterprise = draft?.enterprise
-  const taxpayerIdentityLabel = enterprise?.taxpayerIdentity === 'general'
-    ? '一般纳税人'
-    : enterprise?.taxpayerIdentity === 'unknown'
-      ? '待核实'
-      : '小规模纳税人'
+  const taxpayerIdentityLabel = resolveTaxpayerIdentity(store).label
   const onboardingSummary: { label: string; value: string }[] = [
     { label: '企业全称', value: company.name },
     ...(company.taxId ? [{ label: '信用代码', value: `尾号 ${company.taxId.slice(-4)}` }] : []),
@@ -932,6 +940,7 @@ function readWorkbenchSnapshot(store: BookStore, pack: LoadedPack, now: Date, re
       hasRealVouchers: store.postedPeriods().length > 0,
       activePeriod,
       hasPayroll,
+      pack,
     }),
     sankey,
     menu,

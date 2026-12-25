@@ -3,6 +3,7 @@
  * 在左侧对话触发张姐干活并刷新快照后，精确提炼「刚刚改了哪几项」，驱动顶部同步条与卡片微脉冲高亮。
  */
 import type { WorkbenchSnapshot } from './rpc-contracts.js'
+import { formatCurrency } from './shared/utils.js'
 
 export type WorkbenchDeltaKey = 'sankey' | 'hero' | 'progress' | 'funds' | 'reports' | 'archive' | 'practice'
 
@@ -17,14 +18,6 @@ export interface WorkbenchLiveDelta {
 export interface WorkbenchWorkingStatus {
   readonly active: boolean
   readonly label: string
-}
-
-function fmtMoney(raw: string): string {
-  const clean = raw.replace(/,/g, '').trim()
-  const m = /^(-?)(\d+)(\.\d+)?$/.exec(clean)
-  if (!m) return raw
-  const [, sign, intPart, frac = ''] = m
-  return `${sign}${intPart!.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}${frac}`
 }
 
 export function computeWorkbenchDelta(
@@ -61,7 +54,7 @@ export function computeWorkbenchDelta(
   const prevBal = prev.subpages?.funds?.totalBalance
   const nextBal = next.subpages?.funds?.totalBalance
   if (prevBal !== undefined && nextBal !== undefined && prevBal !== nextBal) {
-    chips.push(`对公余额更新至 ¥${fmtMoney(nextBal)}`)
+    chips.push(`对公余额更新至 ${formatCurrency(nextBal)}`)
     keys.add('funds')
   }
 
@@ -75,13 +68,13 @@ export function computeWorkbenchDelta(
   ) {
     const mode = next.sankey?.mode
     if (mode === 'partial' && nextProfit) {
-      chips.push(`收支与桑基图已刷新（已录收入 ¥${fmtMoney(nextProfit.revenue)}，待补支出）`)
+      chips.push(`收支与桑基图已刷新（已录收入 ${formatCurrency(nextProfit.revenue)}，待补支出）`)
     } else if (mode === 'partial_expense' && nextProfit) {
-      chips.push(`收支与桑基图已刷新（已录支出 ¥${fmtMoney(nextProfit.expense)}，待补收入）`)
+      chips.push(`收支与桑基图已刷新（已录支出 ${formatCurrency(nextProfit.expense)}，待补收入）`)
     } else if (mode === 'loss' && nextProfit) {
-      chips.push(`收支与桑基图已刷新（净亏 ¥${fmtMoney(nextProfit.profit.replace(/^-/, ''))}）`)
+      chips.push(`收支与桑基图已刷新（净亏 ${formatCurrency(nextProfit.profit.replace(/^-/, ''))}）`)
     } else {
-      chips.push(nextProfit ? `收支与桑基图已刷新（净利 ¥${fmtMoney(nextProfit.profit)}）` : '资金流向图已实时刷新')
+      chips.push(nextProfit ? `收支与桑基图已刷新（净利 ${formatCurrency(nextProfit.profit)}）` : '资金流向图已实时刷新')
     }
     keys.add('sankey')
     keys.add('reports')

@@ -1,4 +1,5 @@
 import {
+  formatCurrency,
   formatMoney,
   qlIcon,
   V11,
@@ -18,6 +19,7 @@ import type {
   WorkBriefingScope,
 } from './rpc-contracts.js'
 import { createOnboardingPracticeLauncher } from './onboarding-practice-launcher.js'
+import { downloadBase64File } from './shared/utils.js'
 import { createTaxFilingModal } from './tax-filing-modal.js'
 import { createWorkBriefingModal } from './work-briefing-modal.js'
 import { createWorkbenchSankeyComponent } from './workbench-sankey.js'
@@ -35,16 +37,7 @@ const WORKBENCH_SUBPAGE_TITLES = {
 }
 
 function downloadBase64Workbook(file) {
-  const bytes = Uint8Array.from(window.atob(file.base64), char => char.charCodeAt(0))
-  const blob = new window.Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
-  const url = window.URL.createObjectURL(blob)
-  const link = window.document.createElement('a')
-  link.href = url
-  link.download = file.fileName
-  window.document.body.append(link)
-  link.click()
-  link.remove()
-  window.setTimeout(() => window.URL.revokeObjectURL(url), 60_000)
+  downloadBase64File(file.base64, file.fileName, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
 }
 
 export function workbenchTabLabel(state) {
@@ -68,7 +61,7 @@ export function createWorkbenchPanelComponents({
   const surface = 'var(--dsw-alias-fill-primary, #FFFFFF)'
   const WorkbenchSankeyCard = createWorkbenchSankeyComponent({ jsx, useState, useEffect, useRef })
   const WorkBriefingModal = createWorkBriefingModal({ jsx, useState, useEffect })
-  const OnboardingPracticeLauncher = createOnboardingPracticeLauncher({ jsx, useEffect })
+  const OnboardingPracticeLauncher = createOnboardingPracticeLauncher({ jsx, useEffect, useState })
   const TaxFilingModal = createTaxFilingModal({ jsx, useEffect })
 
   const pillButton = (active = false) => ({
@@ -242,7 +235,7 @@ export function createWorkbenchPanelComponents({
                 }) : null,
                 typeof onTogglePractice === 'function' ? jsx('button', {
                   type: 'button',
-                  className: 'ql-btn-ghost',
+                  className: changedSet.has('practice') ? 'ql-btn-ghost ql-live-changed' : 'ql-btn-ghost',
                   'data-qianlai-open-practice': 'header',
                   'aria-expanded': Boolean(practiceOpen),
                   onClick: onTogglePractice,
@@ -349,20 +342,31 @@ export function createWorkbenchPanelComponents({
         }),
 
         // 第 2 层（绝对 C 位）：真账驱动浅白汇报 60fps 动态流光桑基图（自动拉伸铺满剩余视口高度，支持独立演示沙盘与下钻）
-        snapshot.sankey ? jsx(WorkbenchSankeyCard, {
-          model: snapshot.sankey,
-          onAskNode: (prompt, label) => workbenchClient.runAction(sessionId, { label, intent: 'send-prompt', prompt }),
-          onPickFiles: () => workbenchClient.runAction(sessionId, { label: '上传材料', intent: 'pick-files' }),
-          ...(typeof workbenchClient.runSankeyTrial === 'function'
-            ? { onRunTrial: payload => workbenchClient.runSankeyTrial(sessionId, payload) }
-            : {}),
-          trialLaunch,
-          ...(typeof workbenchClient.clearTrialLaunch === 'function'
-            ? { onConsumeTrialLaunch: () => workbenchClient.clearTrialLaunch(sessionId) }
-            : {}),
-          ...(typeof onCompletePractice === 'function'
-            ? { onSampleStarted: () => onCompletePractice('sankey') }
-            : {}),
+        snapshot.sankey ? jsx('div', {
+          className: changedSet.has('sankey') ? 'ql-live-changed' : undefined,
+          style: {
+            display: 'flex',
+            flexDirection: 'column',
+            flex: '1 1 auto',
+            minHeight: 0,
+            borderRadius: 18,
+            border: changedSet.has('sankey') ? `1px solid ${V11.greenBorder}` : '1px solid transparent',
+          },
+          children: jsx(WorkbenchSankeyCard, {
+            model: snapshot.sankey,
+            onAskNode: (prompt, label) => workbenchClient.runAction(sessionId, { label, intent: 'send-prompt', prompt }),
+            onPickFiles: () => workbenchClient.runAction(sessionId, { label: '上传材料', intent: 'pick-files' }),
+            ...(typeof workbenchClient.runSankeyTrial === 'function'
+              ? { onRunTrial: payload => workbenchClient.runSankeyTrial(sessionId, payload) }
+              : {}),
+            trialLaunch,
+            ...(typeof workbenchClient.clearTrialLaunch === 'function'
+              ? { onConsumeTrialLaunch: () => workbenchClient.clearTrialLaunch(sessionId) }
+              : {}),
+            ...(typeof onCompletePractice === 'function'
+              ? { onSampleStarted: () => onCompletePractice('sankey') }
+              : {}),
+          }),
         }) : null,
 
         // 空账期新手演练轻引导条（仅在空账且未全完成且面板未展开时展露；有真账时绝不隐藏或抢占正常业务待办）
@@ -535,7 +539,7 @@ export function createWorkbenchPanelComponents({
                 jsx('div', {
                   className: 'ql-num ql-menu-sub',
                   style: { fontSize: 11, color: muted, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
-                  children: row.subtitle.replace(/¥(\d[\d.]*)/g, (_, n) => formatMoney('¥' + n)),
+                  children: row.subtitle.replace(/([+-]?¥[+-]?\d[\d,.]*)/g, m => formatCurrency(m)),
                 }),
               ],
             }, row.key)
@@ -1381,6 +1385,7 @@ export function createWorkbenchPanelComponents({
       const reqSeq = ++briefingSeq.current
       setBriefingOpen(true)
       setBriefingScope(nextScope)
+      setBriefingData(null)
       setBriefingLoading(true)
       setBriefingError('')
       try {
@@ -1454,7 +1459,11 @@ export function createWorkbenchPanelComponents({
           error: briefingError,
           briefing: briefingData,
           onChangeScope: next => void loadBriefing(next),
-          onClose: () => setBriefingOpen(false),
+          onClose: () => {
+            briefingSeq.current += 1
+            setBriefingLoading(false)
+            setBriefingOpen(false)
+          },
         }) : null,
         jsx(TaxFilingModal, {
           item: taxGuideItem,

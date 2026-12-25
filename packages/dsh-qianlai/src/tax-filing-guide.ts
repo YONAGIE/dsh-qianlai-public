@@ -1,4 +1,4 @@
-import { formatCents, parseAmountToCents, type AccountingPackPayload } from '@moneycome/fintax-core'
+import { parseAmountToCents, type AccountingPackPayload } from '@moneycome/fintax-core'
 
 import { checkPeriod } from './balances.js'
 import { effectiveCompanyFacts, registeredTaxObligations } from './company-onboarding.js'
@@ -8,11 +8,25 @@ import {
   registeredVatCadence,
   type RecordedFilingReceipt,
 } from './deadlines.js'
+import { readProfitMetricsCents, resolveTaxpayerIdentity } from './finance-metrics.js'
+import { formatCnySigned, parseDecimalToCentsSafe } from './format-money.js'
 import { parseInvoiceTaxRate } from './invoices.js'
 import { payrollAndSocialEventKinds } from './pack-meta.js'
 import type { LoadedPack } from './pack.js'
 import { reviewPayroll } from './payroll-work.js'
-import { isCalendarDate, monthRange, PERIOD_KEY, previousPeriod, refuse, todayInChina, type Refusal } from './period.js'
+import {
+  addMonths,
+  daysBetween,
+  formatPeriodCn,
+  isCalendarDate,
+  monthRange,
+  PERIOD_KEY,
+  previousPeriod,
+  quarterOfMonth,
+  refuse,
+  todayInChina,
+  type Refusal,
+} from './period.js'
 import { balanceTransferItems, readProfit } from './reports.js'
 import type { BookStore } from './store.js'
 import { taxPortalFor } from './tax-portals.js'
@@ -151,44 +165,18 @@ const CORE_TAX_PATTERN = /(?:增值税|企业所得税|个人所得税)/
 
 const percent = new Intl.NumberFormat('en-US', { style: 'percent', maximumSignificantDigits: 15 })
 
-function daysBetween(from: string, to: string): number {
-  return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000)
-}
-
-function addMonths(month: string, n: number): string {
-  const [y, m] = month.split('-').map(Number) as [number, number]
-  const total = y * 12 + (m - 1) + n
-  return `${Math.floor(total / 12)}-${String((total % 12) + 1).padStart(2, '0')}`
-}
-
 function formatMonthCn(month: string): string {
-  const [y, m] = month.split('-')
-  return `${y}年${Number(m)}月`
+  return formatPeriodCn(month)
 }
 
 function formatYuan(cents: bigint): string {
-  return `¥${formatCents(cents)}`
+  return formatCnySigned(cents)
 }
 
 function formatYuanString(raw: string): string {
   const trimmed = raw.trim()
-  return trimmed.startsWith('¥') || trimmed.startsWith('￥') ? trimmed : `¥${trimmed}`
-}
-
-function quarterOfMonth(month: string): { year: number; q: number; key: string; months: [string, string, string] } {
-  const [y, m] = month.split('-').map(Number) as [number, number]
-  const q = Math.floor((m - 1) / 3) + 1
-  const start = (q - 1) * 3 + 1
-  return {
-    year: y,
-    q,
-    key: `${y}-Q${q}`,
-    months: [
-      `${y}-${String(start).padStart(2, '0')}`,
-      `${y}-${String(start + 1).padStart(2, '0')}`,
-      `${y}-${String(start + 2).padStart(2, '0')}`,
-    ],
-  }
+  if (!trimmed) return '¥0.00'
+  return formatCnySigned(parseDecimalToCentsSafe(trimmed))
 }
 
 function quarterEndMonth(quarterKey: string): string {
@@ -300,17 +288,20 @@ function buildMonthlyVatDraft(store: BookStore, pack: LoadedPack, month: string)
   if (incompleteCount > 0) warnings.push(`有 ${incompleteCount} 张销项发票金额或税率待补核。`)
   if (unrecordedCount > 0) warnings.push(`有 ${unrecordedCount} 张销项发票尚未生成凭证。`)
   if (diffCents !== null && diffCents !== 0n) warnings.push('账上收入与销项开票金额存在差额，填表前请核对是否有未开票收入或漏记发票。')
+  const taxpayer = resolveTaxpayerIdentity(store)
   const baseForThreshold = invoicedNetCents !== null && invoicedNetCents > revenueCents ? invoicedNetCents : revenueCents
-  if (baseForThreshold > 0n && baseForThreshold < VAT_MONTH_EXEMPT_THRESHOLD_CENTS) {
-    if (baseForThreshold >= VAT_MONTH_APPROACH_THRESHOLD_CENTS) {
-      warnings.push('高风险预警：本机账上月度销售额（含普票、专票及未开票收入口径）已接近 10 万元免征临界线；法定月度 ≤ 10 万元（含本数）普票免征增值税，专票部分不免，请控制后续开票节奏并以电子税务局实际计算为准。')
-    } else {
-      warnings.push('本机账上月度销售额（含普票、专票及未开票收入口径）在 10 万元以内；法定月度 ≤ 10 万元（含本数）普票免征增值税，专票部分不免，接近或达到 10 万元将触发高风险预警（最终以电子税务局实际计算为准）。')
+  if (!taxpayer.isGeneral) {
+    if (baseForThreshold > 0n && baseForThreshold < VAT_MONTH_EXEMPT_THRESHOLD_CENTS) {
+      if (baseForThreshold >= VAT_MONTH_APPROACH_THRESHOLD_CENTS) {
+        warnings.push('高风险预警：本机账上月度销售额（含普票、专票及未开票收入口径）已接近 10 万元免征临界线；法定月度 ≤ 10 万元（含本数）普票免征增值税，专票部分不免，请控制后续开票节奏并以电子税务局实际计算为准。')
+      } else {
+        warnings.push('本机账上月度销售额（含普票、专票及未开票收入口径）在 10 万元以内；法定月度 ≤ 10 万元（含本数）普票免征增值税，专票部分不免，接近或达到 10 万元将触发高风险预警（最终以电子税务局实际计算为准）。')
+      }
+    } else if (baseForThreshold === VAT_MONTH_EXEMPT_THRESHOLD_CENTS) {
+      warnings.push('高风险预警：本机账上月度销售额已正好达到 10 万元临界点；法定 ≤ 10 万元（含本数）普票免征，但只要再增加任何普票、专票或未开票收入即超线全额计税，请务必核对当月全部收入并在电子税务局最终确认。')
+    } else if (baseForThreshold > VAT_MONTH_EXEMPT_THRESHOLD_CENTS) {
+      warnings.push('本机账上月度销售额（含普票、专票及未开票收入口径）已超过 10 万元免征线，将按规定全额计税，请核对适用征收率及附加税费（最终以电子税务局计算为准）。')
     }
-  } else if (baseForThreshold === VAT_MONTH_EXEMPT_THRESHOLD_CENTS) {
-    warnings.push('高风险预警：本机账上月度销售额已正好达到 10 万元临界点；法定 ≤ 10 万元（含本数）普票免征，但只要再增加任何普票、专票或未开票收入即超线全额计税，请务必核对当月全部收入并在电子税务局最终确认。')
-  } else if (baseForThreshold > VAT_MONTH_EXEMPT_THRESHOLD_CENTS) {
-    warnings.push('本机账上月度销售额（含普票、专票及未开票收入口径）已超过 10 万元免征线，将按规定全额计税，请核对适用征收率及附加税费（最终以电子税务局计算为准）。')
   }
 
   const hasActivity = invoiceCount > 0 || revenueCents !== 0n
@@ -371,20 +362,23 @@ function buildQuarterlyVatDraft(store: BookStore, pack: LoadedPack, quarterKey: 
     })
   }
 
+  const taxpayer = resolveTaxpayerIdentity(store)
   const warnings = [...prep.warnings]
   const revCents = parseAmountToCents(prep.revenueOnBooks) ?? 0n
   const invCents = prep.invoicedAmountExclTax ? (parseAmountToCents(prep.invoicedAmountExclTax) ?? 0n) : 0n
   const maxSales = invCents > revCents ? invCents : revCents
-  if (maxSales > 0n && maxSales < VAT_QUARTER_EXEMPT_THRESHOLD_CENTS) {
-    if (maxSales >= VAT_QUARTER_APPROACH_THRESHOLD_CENTS) {
-      warnings.push('高风险预警：本机账上季度销售额（含普票、专票及未开票收入口径）已接近 30 万元免征临界线；法定季度 ≤ 30 万元（含本数）普票免征增值税，专票部分不免，请控制后续开票节奏并以电子税务局计算为准。')
-    } else {
-      warnings.push('本机账上季度销售额（含普票、专票及未开票收入口径）在 30 万元以内；法定季度 ≤ 30 万元（含本数）普票免征增值税，专票部分不免，接近或达到 30 万元将触发高风险预警（最终以电子税务局计算为准）。')
+  if (!taxpayer.isGeneral) {
+    if (maxSales > 0n && maxSales < VAT_QUARTER_EXEMPT_THRESHOLD_CENTS) {
+      if (maxSales >= VAT_QUARTER_APPROACH_THRESHOLD_CENTS) {
+        warnings.push('高风险预警：本机账上季度销售额（含普票、专票及未开票收入口径）已接近 30 万元免征临界线；法定季度 ≤ 30 万元（含本数）普票免征增值税，专票部分不免，请控制后续开票节奏并以电子税务局计算为准。')
+      } else {
+        warnings.push('本机账上季度销售额（含普票、专票及未开票收入口径）在 30 万元以内；法定季度 ≤ 30 万元（含本数）普票免征增值税，专票部分不免，接近或达到 30 万元将触发高风险预警（最终以电子税务局计算为准）。')
+      }
+    } else if (maxSales === VAT_QUARTER_EXEMPT_THRESHOLD_CENTS) {
+      warnings.push('高风险预警：本机账上季度销售额已正好达到 30 万元临界点；法定 ≤ 30 万元（含本数）普票免征，但只要再增加任何普票、专票或未开票收入即超线全额计税，请务必核对当季全部收入并在电子税务局最终确认。')
+    } else if (maxSales > VAT_QUARTER_EXEMPT_THRESHOLD_CENTS) {
+      warnings.push('本机账上季度销售额（含普票、专票及未开票收入口径）已超过 30 万元免征线，将按规定全额计税，请核对适用征收率及附加税费（最终以电子税务局计算为准）。')
     }
-  } else if (maxSales === VAT_QUARTER_EXEMPT_THRESHOLD_CENTS) {
-    warnings.push('高风险预警：本机账上季度销售额已正好达到 30 万元临界点；法定 ≤ 30 万元（含本数）普票免征，但只要再增加任何普票、专票或未开票收入即超线全额计税，请务必核对当季全部收入并在电子税务局最终确认。')
-  } else if (maxSales > VAT_QUARTER_EXEMPT_THRESHOLD_CENTS) {
-    warnings.push('本机账上季度销售额（含普票、专票及未开票收入口径）已超过 30 万元免征线，将按规定全额计税，请核对适用征收率及附加税费（最终以电子税务局计算为准）。')
   }
 
   const hasActivity = prep.outputInvoices.length > 0 || revCents !== 0n
@@ -535,18 +529,18 @@ function buildCitPrepaymentDraft(store: BookStore, pack: LoadedPack, quarterKey:
   }
 
   const ytd = profit.yearToDate
-  const totals = ytd.totals!
-  const revCents = parseAmountToCents(totals.revenue) ?? 0n
-  const expCents = parseAmountToCents(totals.expense) ?? 0n
-  const profitCents = parseAmountToCents(totals.profit) ?? 0n
+  const ytdMetrics = readProfitMetricsCents(store, pack.payload, ytd.from, ytd.to)
+  const revCents = ytdMetrics.operatingRevenueCents
+  const expExclCitCents = ytdMetrics.totalExpenseCents - ytdMetrics.incomeTaxCents
+  const profitCents = ytdMetrics.profitBeforeTaxCents
   const unclosed = qMonths.filter((m) => !store.lockedPeriods().includes(m))
 
   const figures: TaxFilingDraftFigure[] = [
     { label: '税款所属期', value: quarterKey },
     { label: '累计统计区间', value: `${ytd.from} 至 ${ytd.to}` },
-    { label: '本年累计营业收入', value: formatYuanString(totals.revenue) },
-    { label: '本年累计成本与费用', value: formatYuanString(totals.expense) },
-    { label: '本年累计利润总额', value: formatYuanString(totals.profit), note: '账面利润参考，最终应纳税所得额以税局申报表为准' },
+    { label: '本年累计营业收入', value: formatYuan(revCents) },
+    { label: '本年累计成本与费用（不含企税）', value: formatYuan(expExclCitCents) },
+    { label: '本年累计利润总额', value: formatYuan(profitCents), note: '税前利润总额参考（未扣所得税费用），最终应纳税所得额以税局申报表为准' },
   ]
 
   const warnings: string[] = []
@@ -556,11 +550,11 @@ function buildCitPrepaymentDraft(store: BookStore, pack: LoadedPack, quarterKey:
   if (unclosed.length > 0) {
     warnings.push(`本季尚有未结账月份（${unclosed.join('、')}），补录票据或折旧摊销后利润总额可能变化。`)
   }
-  if (profitCents <= 0n && (revCents !== 0n || expCents !== 0n)) {
+  if (profitCents <= 0n && (revCents !== 0n || expExclCitCents !== 0n)) {
     warnings.push('本机累计利润总额为 0 或亏损，仍须在征期内按规定完成企业所得税季度预缴申报（不可跳过不报）。')
   }
 
-  const hasActivity = revCents !== 0n || expCents !== 0n
+  const hasActivity = revCents !== 0n || expExclCitCents !== 0n
   const readiness: TaxFilingReadiness = hasActivity
     ? 'ready-draft'
     : unclosed.length === 0
@@ -572,7 +566,7 @@ function buildCitPrepaymentDraft(store: BookStore, pack: LoadedPack, quarterKey:
       ? '疑似可零申报 · 请核实'
       : '账务未齐 · 建议先核对'
   const readinessDetail = readiness === 'ready-draft'
-    ? `本机 ${ytd.from} 至 ${ytd.to} 累计营收 ${formatYuanString(totals.revenue)}、利润总额 ${formatYuanString(totals.profit)}，可对照电子税务局预缴表核对。`
+    ? `本机 ${ytd.from} 至 ${ytd.to} 累计营收 ${formatYuan(revCents)}、利润总额 ${formatYuan(profitCents)}，可对照电子税务局预缴表核对。`
     : readiness === 'zero-filing-candidate'
       ? `${quarterKey} 账上无收支且已结账，可在电子税务局核对零申报。`
       : `${quarterKey} 账上暂无收支且仍有未结月份，请先确认是否漏记费用或收入。`
@@ -613,7 +607,13 @@ function buildCitAnnualDraft(store: BookStore, pack: LoadedPack, year: string) {
   }
 }
 
-function stepsForKind(kind: TaxFilingKind, periodKey: string, cadence: 'monthly' | 'quarterly' | 'yearly', portalName: string): string[] {
+function stepsForKind(
+  kind: TaxFilingKind,
+  periodKey: string,
+  cadence: 'monthly' | 'quarterly' | 'yearly',
+  portalName: string,
+  isGeneralTaxpayer = false,
+): string[] {
   if (kind === 'payroll-withholding') {
     return [
       `在电脑上打开「${portalName}」，选择当前公司并确认顶部税款所属期为 ${periodKey}。`,
@@ -623,9 +623,12 @@ function stepsForKind(kind: TaxFilingKind, periodKey: string, cadence: 'monthly'
     ]
   }
   if (kind === 'vat') {
+    const formTitle = isGeneralTaxpayer
+      ? '增值税及附加税费申报（一般纳税人适用）'
+      : '增值税及附加税费申报（小规模纳税人）'
     return [
-      `登录「${portalName}」（企业业务身份），进入「我要办税 → 税费申报及缴纳 → 增值税及附加税费申报（小规模纳税人）」。`,
-      `核对税款所属期为 ${periodKey}（${cadence === 'monthly' ? '按月' : '按季'}）；系统通常会自动带出数电发票数据，请对照上方「销项开票不含税金额」核验是否一致。`,
+      `登录「${portalName}」（企业业务身份），进入「我要办税 → 税费申报及缴纳 → ${formTitle}」。`,
+      `核对税款所属期为 ${periodKey}（${cadence === 'monthly' ? '按月' : '按季'}）；系统通常会自动带出数电发票数据，请对照上方「销项开票不含税金额」${isGeneralTaxpayer ? '及进项抵扣勾选数据' : ''}核验是否一致。`,
       '若有未开票收入按实际补填；确认附加税费（城建税/教育费附加/地方教育附加）已联动生成，核对无误后由您本人点击确认申报（如有应纳税额再缴款）。',
       `申报完成后，把「申报回执 PDF」或「申报成功截图」发回本对话，张姐会自动归档消警。`,
     ]
@@ -696,12 +699,15 @@ function matchOfficialCheck(
   snapshot: OfficialFilingCheckSnapshot | undefined,
   taxKind: TaxFilingKind,
   periodKey: string,
+  filingMonth: string,
 ): TaxFilingActionItem['officialCheck'] | undefined {
   if (!snapshot) return undefined
+  const checkedMonth = snapshot.checkedAt.slice(0, 7)
   const matched = snapshot.items.find((item) => {
     if (item.taxKind !== taxKind) return false
-    if (item.periodKey && item.periodKey !== periodKey) return false
-    return true
+    if (item.periodKey) return item.periodKey === periodKey
+    // 未返回属期时，仅当抓拍时间与当前征期同月才允许匹配，避免历史月快照误套新属期
+    return checkedMonth === filingMonth
   })
   if (!matched) return undefined
   return {
@@ -790,6 +796,8 @@ export function buildTaxFilingBrief(
     }
 
     const filingMonth = today.slice(0, 7)
+    // 由有效评估日派生 effectiveNow，确保传入 asOfDate 跨月预查时不会把未来已到属期误报 PERIOD_FUTURE
+    const effectiveNow = options.asOfDate ? new Date(`${today}T12:00:00+08:00`) : now
     const [yearNum, monthNum] = filingMonth.split('-').map(Number) as [number, number]
     const prevMonth = previousPeriod(filingMonth)
     const isQuarterFilingMonth = monthNum === 1 || monthNum === 4 || monthNum === 7 || monthNum === 10
@@ -797,8 +805,13 @@ export function buildTaxFilingBrief(
     const currentQuarter = quarterOfMonth(filingMonth)
     const facts = effectiveCompanyFacts(store)
     const hasPayroll = facts['entity.has_payroll'] !== 'no'
+    const taxpayer = resolveTaxpayerIdentity(store)
     const vatCadence = registeredVatCadence(store, today) ?? 'unknown'
-    const effectiveVatCadence: 'monthly' | 'quarterly' = vatCadence === 'monthly' ? 'monthly' : 'quarterly'
+    const effectiveVatCadence: 'monthly' | 'quarterly' = vatCadence === 'monthly'
+      ? 'monthly'
+      : taxpayer.isGeneral && vatCadence === 'unknown'
+        ? 'monthly'
+        : 'quarterly'
     const obligations = registeredTaxObligations(store)
     const linkedSurcharges = [...new Set(obligations.map((o) => o.taxItem).filter((item) => SURCHARGE_PATTERN.test(item)))]
     const receipts = recordedFilingReceipts(store)
@@ -849,7 +862,7 @@ export function buildTaxFilingBrief(
       const periodKey = prevMonth
       const receipt = matchReceipt(receipts, 'payroll-withholding', periodKey)
       const dueDate = lookupDueDate(pack.payload, 'iit.monthly', periodKey, conventionalMonthDueDate(filingMonth))
-      const iitDraft = buildPayrollIitDraft(store, pack, periodKey, now)
+      const iitDraft = buildPayrollIitDraft(store, pack, periodKey, effectiveNow)
       const hasAnyPayrollRecord = iitDraft.readiness === 'ready-draft'
       if (receipt) {
         pushFiled('payroll-withholding', periodKey, receipt, true)
@@ -859,18 +872,18 @@ export function buildTaxFilingBrief(
           title: '工资个人所得税（月报）',
           reason: `已按企业画像设为「暂时不发工资」，且账本中未见 ${periodKey} 工资记录，本月无需发薪个税底稿（若扣缴端登记有在职人员仍需零申报，请另行核实）。`,
         })
-      } else if (periodKey < company.accountingStartMonth && daysBetween(today, dueDate) < 0) {
+      } else if (periodKey < company.accountingStartMonth && !store.historicalOpening(periodKey)) {
         exemptItems.push({
           taxKind: 'payroll-withholding',
           title: '工资个人所得税（月报）',
-          reason: `${periodKey} 早于本机起账月 ${company.accountingStartMonth} 且该月征期已过；下一属期 ${filingMonth} 将在 ${addMonths(filingMonth, 1)}-15 前申报。`,
+          reason: `${periodKey} 早于本机起账月 ${company.accountingStartMonth}，请以旧账为准；下一属期 ${filingMonth} 将在 ${addMonths(filingMonth, 1)}-15 前申报。`,
           nextPeriodKey: filingMonth,
           nextDueDate: lookupDueDate(pack.payload, 'iit.monthly', filingMonth, `${addMonths(filingMonth, 1)}-15`),
         })
       } else {
         const u = makeUrgency(dueDate)
         const portalName = '自然人电子税务局（扣缴端 · 电脑软件）'
-        const officialCheck = matchOfficialCheck(latestCheck, 'payroll-withholding', periodKey)
+        const officialCheck = matchOfficialCheck(latestCheck, 'payroll-withholding', periodKey, filingMonth)
         actionItems.push({
           taxKind: 'payroll-withholding',
           title: '工资个人所得税',
@@ -899,12 +912,12 @@ export function buildTaxFilingBrief(
         const dueDate = lookupDueDate(pack.payload, 'iit.monthly', periodKey, conventionalMonthDueDate(filingMonth))
         if (receipt) {
           pushFiled('vat', periodKey, receipt, true)
-        } else if (periodKey < company.accountingStartMonth && daysBetween(today, dueDate) < 0) {
+        } else if (periodKey < company.accountingStartMonth && !store.historicalOpening(periodKey)) {
           const nextDueDate = lookupDueDate(pack.payload, 'iit.monthly', filingMonth, `${addMonths(filingMonth, 1)}-15`)
           exemptItems.push({
             taxKind: 'vat',
             title: '增值税及附加（按月）',
-            reason: `${periodKey} 早于起账月 ${company.accountingStartMonth} 且征期已过；下期 ${filingMonth} 截止 ${nextDueDate}。`,
+            reason: `${periodKey} 早于起账月 ${company.accountingStartMonth}，历史属期请以旧账为准；下期 ${filingMonth} 截止 ${nextDueDate}。`,
             nextPeriodKey: filingMonth,
             nextDueDate,
             daysUntilNext: daysBetween(today, nextDueDate),
@@ -913,7 +926,7 @@ export function buildTaxFilingBrief(
           const u = makeUrgency(dueDate)
           const draft = buildMonthlyVatDraft(store, pack, periodKey)
           const portalName = '电子税务局（网页版或手机 App）'
-          const officialCheck = matchOfficialCheck(latestCheck, 'vat', periodKey)
+          const officialCheck = matchOfficialCheck(latestCheck, 'vat', periodKey, filingMonth)
           actionItems.push({
             taxKind: 'vat',
             title: '增值税及附加（按月）',
@@ -927,11 +940,11 @@ export function buildTaxFilingBrief(
             portalName,
             portalHint: linkedSurcharges.length
               ? `已认定 ${linkedSurcharges.join('、')}，在电子税务局与增值税一表集成申报，无需单独跑表。`
-              : '小规模增值税与城建税、教育费附加在电子税务局一表集成申报。',
+              : `${taxpayer.isGeneral ? '一般纳税人' : '小规模'}增值税与城建税、教育费附加在电子税务局一表集成申报。`,
             ...(linkedSurcharges.length ? { linkedSurcharges } : {}),
             draftFigures: draft.figures,
             warnings: draft.warnings,
-            steps: stepsForKind('vat', periodKey, 'monthly', portalName),
+            steps: stepsForKind('vat', periodKey, 'monthly', portalName, taxpayer.isGeneral),
             ...(officialCheck ? { officialCheck } : {}),
           })
         }
@@ -943,21 +956,21 @@ export function buildTaxFilingBrief(
           const dueDate = lookupDueDate(pack.payload, 'vat.quarterly', periodKey, conventionalMonthDueDate(filingMonth))
           if (receipt) {
             pushFiled('vat', periodKey, receipt, true)
-          } else if (prevQuarter.months[2] < company.accountingStartMonth && daysBetween(today, dueDate) < 0) {
+          } else if (prevQuarter.months[2] < company.accountingStartMonth && !store.historicalOpening(prevQuarter.months[2])) {
             const nextDueDate = lookupDueDate(pack.payload, 'vat.quarterly', currentQuarter.key, `${addMonths(currentQuarter.months[2], 1)}-15`)
             exemptItems.push({
               taxKind: 'vat',
               title: '增值税及附加（按季）',
-              reason: `${periodKey} 早于本机起账月 ${company.accountingStartMonth} 且征期已过；下次申报属期 ${currentQuarter.key}，截止 ${nextDueDate}。`,
+              reason: `${periodKey} 早于本机起账月 ${company.accountingStartMonth}，历史属期请以旧账为准；下次申报属期 ${currentQuarter.key}，截止 ${nextDueDate}。`,
               nextPeriodKey: currentQuarter.key,
               nextDueDate,
               daysUntilNext: daysBetween(today, nextDueDate),
             })
           } else {
             const u = makeUrgency(dueDate)
-            const draft = buildQuarterlyVatDraft(store, pack, periodKey, now)
+            const draft = buildQuarterlyVatDraft(store, pack, periodKey, effectiveNow)
             const portalName = '电子税务局（网页版或手机 App）'
-            const officialCheck = matchOfficialCheck(latestCheck, 'vat', periodKey)
+            const officialCheck = matchOfficialCheck(latestCheck, 'vat', periodKey, filingMonth)
             actionItems.push({
               taxKind: 'vat',
               title: '增值税及附加（按季）',
@@ -975,7 +988,7 @@ export function buildTaxFilingBrief(
               ...(linkedSurcharges.length ? { linkedSurcharges } : {}),
               draftFigures: draft.figures,
               warnings: draft.warnings,
-              steps: stepsForKind('vat', periodKey, 'quarterly', portalName),
+              steps: stepsForKind('vat', periodKey, 'quarterly', portalName, taxpayer.isGeneral),
               ...(officialCheck ? { officialCheck } : {}),
             })
           }
@@ -984,7 +997,7 @@ export function buildTaxFilingBrief(
           const nextFilingMonth = addMonths(currentQuarter.months[2], 1)
           const nextDueDate = lookupDueDate(pack.payload, 'vat.quarterly', nextPeriodKey, `${nextFilingMonth}-15`)
           const daysUntilNext = daysBetween(today, nextDueDate)
-          const prep = quarterFilingPrep(store, pack, nextPeriodKey, now)
+          const prep = quarterFilingPrep(store, pack, nextPeriodKey, effectiveNow)
           const previewSummary = prep.accepted
             ? `截至当前 ${nextPeriodKey} 账上营业收入 ${formatYuanString(prep.revenueOnBooks)}${prep.invoicedAmountExclTax ? `、销项开票 ${formatYuanString(prep.invoicedAmountExclTax)}` : ''}，下月征期前补齐即可。`
             : undefined
@@ -1009,12 +1022,12 @@ export function buildTaxFilingBrief(
         const dueDate = lookupDueDate(pack.payload, 'cit.prepay.quarterly', periodKey, conventionalMonthDueDate(filingMonth))
         if (receipt) {
           pushFiled('income-prepayment', periodKey, receipt, true)
-        } else if (prevQuarter.months[2] < company.accountingStartMonth && daysBetween(today, dueDate) < 0) {
+        } else if (prevQuarter.months[2] < company.accountingStartMonth && !store.historicalOpening(prevQuarter.months[2])) {
           const nextDueDate = lookupDueDate(pack.payload, 'cit.prepay.quarterly', currentQuarter.key, `${addMonths(currentQuarter.months[2], 1)}-15`)
           exemptItems.push({
             taxKind: 'income-prepayment',
             title: '企业所得税季度预缴',
-            reason: `${periodKey} 早于本机起账月 ${company.accountingStartMonth} 且征期已过；下次报 ${currentQuarter.key}，截止 ${nextDueDate}。`,
+            reason: `${periodKey} 早于本机起账月 ${company.accountingStartMonth}，历史属期请以旧账为准；下次报 ${currentQuarter.key}，截止 ${nextDueDate}。`,
             nextPeriodKey: currentQuarter.key,
             nextDueDate,
             daysUntilNext: daysBetween(today, nextDueDate),
@@ -1023,7 +1036,7 @@ export function buildTaxFilingBrief(
           const u = makeUrgency(dueDate)
           const draft = buildCitPrepaymentDraft(store, pack, periodKey)
           const portalName = '电子税务局（网页版或手机 App）'
-          const officialCheck = matchOfficialCheck(latestCheck, 'income-prepayment', periodKey)
+          const officialCheck = matchOfficialCheck(latestCheck, 'income-prepayment', periodKey, filingMonth)
           actionItems.push({
             taxKind: 'income-prepayment',
             title: '企业所得税季度预缴',
@@ -1069,7 +1082,7 @@ export function buildTaxFilingBrief(
         const u = makeUrgency(dueDate)
         const draft = buildCitAnnualDraft(store, pack, targetYear)
         const portalName = '电子税务局（网页版）'
-        const officialCheck = matchOfficialCheck(latestCheck, 'income-annual', targetYear)
+        const officialCheck = matchOfficialCheck(latestCheck, 'income-annual', targetYear, filingMonth)
         actionItems.push({
           taxKind: 'income-annual',
           title: '企业所得税年度汇算清缴',

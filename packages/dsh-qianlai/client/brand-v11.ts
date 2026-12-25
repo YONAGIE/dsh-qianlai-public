@@ -202,19 +202,23 @@ export function v11IconBadge(tone: 'green' | 'blue' | 'coral' | 'purple' | 'neut
   }
 }
 
+import { formatCurrency } from './shared/utils.js'
+
+export { formatCurrency }
+
 /**
- * 为纯数字金额补充千分位逗号（保留已有正负号、小数位和既有逗号）。
+ * 为纯数字或含币符金额补充千分位逗号，且始终保持正负号位于 ¥ 之前（如 `-¥12,500.00`）。
+ * 保留既有调用约定：若入参未带 ¥，则返回纯带逗号数字；若入参已带 ¥，则返回带 ¥ 且符号前置的规范格式。
  */
 export function formatMoney(raw: string | number | null | undefined): string {
   if (raw === null || raw === undefined) return '0.00'
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) ? formatCurrency(raw, { prefix: '' }) : '—'
+  }
   const str = String(raw).trim()
   if (!str) return '0.00'
-  const m = str.match(/^([+-]?)(¥?)(\d[\d,]*)(\.\d+)?$/)
-  if (!m) return str
-  const [, sign = '', currency = '', intPart = '', decPart = ''] = m
-  const cleanInt = intPart.replace(/,/g, '')
-  const formattedInt = cleanInt.replace(/\B(?=(\d{3})+(?!\d))/g, ',')
-  return `${sign}${currency}${formattedInt}${decPart}`
+  const hasYuan = /[¥￥]/.test(str)
+  return formatCurrency(str, { prefix: hasYuan ? '¥' : '' })
 }
 
 export type QlIconName =
@@ -340,7 +344,7 @@ const GLOBAL_CSS = `
 .ql-select-option:hover:not(:disabled) { background: #EEF4E7 !important; }
 .ql-select-option[aria-selected="true"] { background: #9AE36D !important; color: #1A1C1A !important; font-weight: 650 !important; }
 .ql-select-option[aria-selected="true"]:hover { background: #8BD85C !important; }
-[data-qianlai-onboarding] input[type="checkbox"], [data-qianlai-workbench] input[type="checkbox"], section input[type="checkbox"] {
+[data-qianlai-onboarding] input[type="checkbox"], [data-qianlai-workbench] input[type="checkbox"] {
   accent-color: #1A1C1A;
 }
 .ql-num { font-variant-numeric: tabular-nums; }
@@ -450,8 +454,8 @@ const GLOBAL_CSS = `
   max-width: 100%;
   overflow: hidden;
 }
-/* 原生确认卡（凭证确认 / 收款核对 / 工资与税务核对）Markdown 凭证表格美化 */
-[data-question-scroll] blockquote {
+/* 仅在钱来张姐主题激活时美化原生确认卡 Markdown 凭证表格，绝不污染宿主其他 Agent 会话 */
+html[data-qianlai-theme="active"] [data-question-scroll] blockquote {
   margin: 0 0 10px !important;
   padding: 8px 12px !important;
   border-left: 3px solid #75CE3F !important;
@@ -461,10 +465,10 @@ const GLOBAL_CSS = `
   font-size: 13px !important;
   line-height: 1.55 !important;
 }
-[data-question-scroll] blockquote p {
+html[data-qianlai-theme="active"] [data-question-scroll] blockquote p {
   margin: 0 !important;
 }
-[data-question-scroll] table {
+html[data-qianlai-theme="active"] [data-question-scroll] table {
   width: 100% !important;
   border-collapse: separate !important;
   border-spacing: 0 !important;
@@ -476,7 +480,7 @@ const GLOBAL_CSS = `
   font-variant-numeric: tabular-nums !important;
   background: #FFFFFF !important;
 }
-[data-question-scroll] thead th {
+html[data-qianlai-theme="active"] [data-question-scroll] thead th {
   background: #F4F7F2 !important;
   color: #4D554B !important;
   font-weight: 650 !important;
@@ -484,16 +488,16 @@ const GLOBAL_CSS = `
   padding: 7px 11px !important;
   border-bottom: 1px solid #E3E7E1 !important;
 }
-[data-question-scroll] tbody td {
+html[data-qianlai-theme="active"] [data-question-scroll] tbody td {
   padding: 8px 11px !important;
   border-bottom: 1px solid #EFF2ED !important;
   color: #1A1C1A !important;
   vertical-align: middle !important;
 }
-[data-question-scroll] tbody tr:last-child td {
+html[data-qianlai-theme="active"] [data-question-scroll] tbody tr:last-child td {
   border-bottom: none !important;
 }
-[data-question-scroll] code {
+html[data-qianlai-theme="active"] [data-question-scroll] code {
   padding: 1px 6px !important;
   border-radius: 5px !important;
   background: #F1F3F0 !important;

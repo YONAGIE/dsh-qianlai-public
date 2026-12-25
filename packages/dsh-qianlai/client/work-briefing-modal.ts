@@ -8,6 +8,7 @@
  * 4. 对比度死线：品牌绿 #9AE36D 一律配深炭黑 #1A1C1A；白底状态绿字用 WCAG 达标深绿 #2D5E1E。
  */
 import {
+  formatCurrency,
   formatMoney,
   V11,
   V11_GHOST_BUTTON,
@@ -483,19 +484,19 @@ export function createWorkBriefingModal({
               children: [
                 {
                   label: '本期营业收入',
-                  value: '¥' + formatMoney(effectiveBriefing.cashAndProfit.revenue),
+                  value: formatCurrency(effectiveBriefing.cashAndProfit.revenue),
                   sub: effectiveBriefing.cashAndProfit.momComparison?.revenueDiffText || '不含税营收口径',
                   accent: false,
                 },
                 {
                   label: '本期成本与费用',
-                  value: '¥' + formatMoney(effectiveBriefing.cashAndProfit.expense),
+                  value: formatCurrency(effectiveBriefing.cashAndProfit.expense),
                   sub: effectiveBriefing.cashAndProfit.grossMarginText ? `毛利率 ${effectiveBriefing.cashAndProfit.grossMarginText}` : '含业务成本、运营与税费',
                   accent: false,
                 },
                 {
                   label: effectiveBriefing.cashAndProfit.profit.startsWith('-') ? '本期净亏损' : (overview?.mode === 'invoice-only' ? '暂估结余（待核费用）' : '本期净利润'),
-                  value: '¥' + formatMoney(effectiveBriefing.cashAndProfit.profit),
+                  value: formatCurrency(effectiveBriefing.cashAndProfit.profit),
                   sub: overview?.mode === 'invoice-only'
                     ? '未扣成本、工资与税费'
                     : (effectiveBriefing.cashAndProfit.netMarginText ? `净利率 ${effectiveBriefing.cashAndProfit.netMarginText}` : ''),
@@ -1386,7 +1387,10 @@ export function createWorkBriefingModal({
               jsx('button', {
                 type: 'button',
                 'data-qianlai-briefing-exit-demo': 'true',
-                onClick: () => setDemoPreview(false),
+                onClick: () => {
+                  setDemoPreview(false)
+                  setSelectedCell(null)
+                },
                 style: {
                   ...V11_GHOST_BUTTON,
                   borderRadius: 999,

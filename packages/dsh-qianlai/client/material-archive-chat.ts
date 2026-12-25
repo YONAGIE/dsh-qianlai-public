@@ -1,4 +1,5 @@
 import { V11, V11_GHOST_BUTTON } from './brand-v11.js'
+import { downloadBase64File } from './shared/utils.js'
 
 const archiveChatKind = 'moneycome-material-archive'
 
@@ -40,16 +41,7 @@ export function materialArchiveDefinition(toolResultText) {
 }
 
 function downloadOriginal(file) {
-  const bytes = Uint8Array.from(window.atob(file.base64), char => char.charCodeAt(0))
-  const blob = new window.Blob([bytes], { type: 'application/octet-stream' })
-  const url = window.URL.createObjectURL(blob)
-  const link = window.document.createElement('a')
-  link.href = url
-  link.download = file.fileName
-  window.document.body.append(link)
-  link.click()
-  link.remove()
-  window.setTimeout(() => window.URL.revokeObjectURL(url), 60_000)
+  downloadBase64File(file.base64, file.fileName, 'application/octet-stream')
 }
 
 export function registerMaterialArchiveChat(ctx, { jsx, usePreset, useState, useRef, toolResultText, buttonStyle, panelSectionStyle }) {

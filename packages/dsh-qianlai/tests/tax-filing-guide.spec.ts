@@ -143,7 +143,7 @@ describe('t20 报税期省心闭环：确定性作战单、甩图纠偏、回执
       expect(iit.filingReadiness).toBe('ready-draft')
       expect(iit.portalName).toContain('自然人电子税务局（扣缴端')
       expect(iit.portalHint).toContain('电子税务局 App')
-      expect(iit.draftFigures.find(f => f.label === '应发工资总额')?.value).toBe('¥36000.00')
+      expect(iit.draftFigures.find(f => f.label === '应发工资总额')?.value).toBe('¥36,000.00')
       expect(iit.draftFigures.find(f => f.label === '工资表人数')?.value).toBe('2 人')
       expect(iit.steps.length).toBeGreaterThanOrEqual(4)
 
@@ -205,8 +205,8 @@ describe('t20 报税期省心闭环：确定性作战单、甩图纠偏、回执
       expect(vat.periodKey).toBe('2026-11')
       expect(vat.cadence).toBe('monthly')
       expect(vat.filingReadiness).toBe('ready-draft')
-      expect(vat.draftFigures.find(f => f.label === '销项开票不含税金额')?.value).toBe('¥50000.00')
-      expect(vat.draftFigures.find(f => f.label === '账上营业收入')?.value).toBe('¥50000.00')
+      expect(vat.draftFigures.find(f => f.label === '销项开票不含税金额')?.value).toBe('¥50,000.00')
+      expect(vat.draftFigures.find(f => f.label === '账上营业收入')?.value).toBe('¥50,000.00')
       expect(vat.warnings.some(w => w.includes('10 万元'))).toBe(true)
 
       // 归档 2026-11 增值税申报回执 → 立刻从 actionItems 消警并进入 filedItems
@@ -274,12 +274,12 @@ describe('t20 报税期省心闭环：确定性作战单、甩图纠偏、回执
 
       const vat = brief.actionItems.find(i => i.taxKind === 'vat')!
       expect(vat.periodKey).toBe('2026-Q4')
-      expect(vat.draftFigures.find(f => f.label === '季度销项开票不含税金额')?.value).toBe('¥120000.00')
+      expect(vat.draftFigures.find(f => f.label === '季度销项开票不含税金额')?.value).toBe('¥120,000.00')
       expect(vat.warnings.some(w => w.includes('30 万元'))).toBe(true)
 
       const cit = brief.actionItems.find(i => i.taxKind === 'income-prepayment')!
       expect(cit.periodKey).toBe('2026-Q4')
-      expect(cit.draftFigures.find(f => f.label === '本年累计营业收入')?.value).toBe('¥120000.00')
+      expect(cit.draftFigures.find(f => f.label === '本年累计营业收入')?.value).toBe('¥120,000.00')
       expect(cit.warnings.some(w => w.includes('2026-01 至 2026-10'))).toBe(true)
 
       // 上海地区诚实标明未接内置沙箱，引导发截图核对

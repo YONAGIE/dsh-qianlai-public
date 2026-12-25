@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import { closingActionDefinition, registerClosingActionChat } from '../client/closing-action-chat.js'
+import { formatMoney } from '../client/brand-v11.js'
+import { formatCurrency } from '../client/shared/utils.js'
 import { registerStatementClaimChat, statementClaimDefinition } from '../client/statement-claim-chat.js'
 import { registerTaxFilingChat, taxFilingChatDefinition } from '../client/tax-filing-chat.js'
 import { computeWorkbenchDelta } from '../client/workbench-delta.js'
@@ -112,11 +114,16 @@ describe('左对话喂饭三张核心卡片 + 右工作台实时变化 Diff 脉�
     const sendReply = vi.fn()
     const pickFiles = vi.fn(() => true)
     const jsx = (type: unknown, props: Record<string, unknown>, key?: unknown) => ({ type, props, key })
-    let stateVal: unknown = {}
-    const useState = <S,>(init: S | (() => S)): [S, (next: S | ((p: S) => S)) => void] => [
-      (stateVal ?? (typeof init === 'function' ? (init as () => S)() : init)) as S,
-      next => { stateVal = typeof next === 'function' ? (next as (p: S) => S)(stateVal as S) : next },
-    ]
+    let stateVal: unknown = undefined
+    const useState = <S,>(init: S | (() => S)): [S, (next: S | ((p: S) => S)) => void] => {
+      if (stateVal === undefined) {
+        stateVal = typeof init === 'function' ? (init as () => S)() : init
+      }
+      return [
+        stateVal as S,
+        next => { stateVal = typeof next === 'function' ? (next as (p: S) => S)(stateVal as S) : next },
+      ]
+    }
     registerStatementClaimChat(ctx, {
       jsx,
       useState,
@@ -393,5 +400,148 @@ describe('左对话喂饭三张核心卡片 + 右工作台实时变化 Diff 脉�
     const incDelta = computeWorkbenchDelta(base, incomeOnlyAfter, 8)
     expect(incDelta).not.toBeNull()
     expect(incDelta!.chips.some(c => c.includes('已录收入 ¥92,000.00') && !c.includes('净利'))).toBe(true)
+  })
+
+  it('5. 审计回归：金额格式化绝不出 ¥-xxx；流水卡同轮前置提问不误吞、多账户合并、发送失败回滚；结账卡多按钮互不解锁且样本账不出锁月', async () => {
+    // 5a. 负金额规范化（正负号永远在 ¥ 前）
+    expect(formatCurrency('-12500.00')).toBe('-¥12,500.00')
+    expect(formatCurrency('¥-12500.00')).toBe('-¥12,500.00')
+    expect(formatCurrency(Number.NaN)).toBe('—')
+    expect(formatMoney('¥-12500.00')).toBe('-¥12,500.00')
+
+    // 5b. 银行流水认领卡：同轮先 ask_user_question 后导两份对账单（第二份 0 笔待认领）不吞卡、不清空第一份
+    const claimDef = statementClaimDefinition(toolText)
+    const mergedNode = runProjection(claimDef as never, [
+      { type: 'turn/start', seq: 1, data: { turn: 9 } },
+      { type: 'tool/call', seq: 2, data: { turn: 9, name: 'ask_user_question', callId: 'q1', arguments: '{}' } },
+      { type: 'tool/call', seq: 3, data: { turn: 9, name: 'moneycome_import_statement', callId: 'imp1', arguments: '{}' } },
+      {
+        type: 'tool/result',
+        seq: 4,
+        data: {
+          turn: 9,
+          message: {
+            source: { kind: 'tool', toolCallId: 'imp1' },
+            content: [{
+              type: 'text',
+              text: JSON.stringify({
+                accepted: true,
+                accountRef: '招行 5678',
+                lines: [{ lineId: 201, date: '2026-11-12', amount: '-3500.00', counterparty: '设计师小周', voucherNo: null }],
+              }),
+            }],
+          },
+        },
+      },
+      { type: 'tool/call', seq: 5, data: { turn: 9, name: 'moneycome_import_statement', callId: 'imp2', arguments: '{}' } },
+      {
+        type: 'tool/result',
+        seq: 6,
+        data: {
+          turn: 9,
+          message: {
+            source: { kind: 'tool', callId: 'imp2' },
+            content: [{
+              type: 'text',
+              text: JSON.stringify({
+                accepted: true,
+                accountRef: '建行 1234',
+                lines: [{ lineId: 202, date: '2026-11-15', amount: '-500.00', counterparty: '物业费', voucherNo: 'PZ-202611-009' }],
+              }),
+            }],
+          },
+        },
+      },
+      { type: 'turn/end', seq: 7, data: { turn: 9, reason: { kind: 'completed' } } },
+    ])
+    expect(mergedNode).not.toBeNull()
+    expect((mergedNode!.data as { lines: { lineId: number }[] }).lines.map(l => l.lineId)).toEqual([201])
+
+    // 5c. 流水认领卡 sendReply 拒绝时回滚锁态且展示错误，pickFiles=false 给出兜底提示
+    const { ctx: cCtx, getComponent: getClaimComp } = makeSlotHost()
+    const failingSend = vi.fn(async () => { throw new Error('对话正忙') })
+    const deniedPick = vi.fn(() => false)
+    const jsx = (type: unknown, props: Record<string, unknown>, key?: unknown) => ({ type, props, key })
+    let claimState: unknown = undefined
+    const claimUseState = <S,>(init: S | (() => S)): [S, (next: S | ((p: S) => S)) => void] => {
+      if (claimState === undefined) claimState = typeof init === 'function' ? (init as () => S)() : init
+      return [claimState as S, next => { claimState = typeof next === 'function' ? (next as (p: S) => S)(claimState as S) : next }]
+    }
+    registerStatementClaimChat(cCtx, {
+      jsx,
+      useState: claimUseState,
+      usePreset: () => 'moneycome-zhangjie',
+      toolResultText: toolText,
+      panelSectionStyle: {},
+      sendReply: failingSend,
+      pickFiles: deniedPick,
+    })
+    const treeClaim1 = renderTree(getClaimComp()({ node: mergedNode, sessionId: 's9', useSessions: () => {} }))
+    const choiceBtn = collectButtons(treeClaim1).find(b => b.props['data-qianlai-claim-choice'] === '201:expense_missing_invoice')!
+    await (choiceBtn.props.onClick as () => Promise<void>)()
+    const treeClaimAfterFail = renderTree(getClaimComp()({ node: mergedNode, sessionId: 's9', useSessions: () => {} }))
+    const retryBtn = collectButtons(treeClaimAfterFail).find(b => b.props['data-qianlai-claim-choice'] === '201:expense_missing_invoice')!
+    expect(retryBtn.props.disabled).toBe(false)
+    expect(collectText(treeClaimAfterFail)).toContain('对话正忙')
+
+    const uploadBtn = collectButtons(treeClaimAfterFail).find(b => b.props['data-qianlai-claim-upload'])!
+    ;(uploadBtn.props.onClick as () => void)()
+    const treeClaimPickFallback = renderTree(getClaimComp()({ node: mergedNode, sessionId: 's9', useSessions: () => {} }))
+    expect(collectText(treeClaimPickFallback)).toContain('拖入左侧输入框')
+
+    // 5d. 结账体检卡：点击「生成报表」不会解锁已点的「确认结账锁月」；样本账隐藏锁月按钮
+    const closeDef = closingActionDefinition(toolText)
+    const makeReadyCloseNode = (isSampleBook: boolean) => runProjection(closeDef as never, [
+      { type: 'turn/start', seq: 1, data: { turn: 10 } },
+      { type: 'tool/call', seq: 2, data: { turn: 10, name: 'moneycome_closing_check', callId: 'c10', arguments: '{}' } },
+      {
+        type: 'tool/result',
+        seq: 3,
+        data: {
+          turn: 10,
+          message: {
+            source: { kind: 'tool', callId: 'c10' },
+            content: [{
+              type: 'text',
+              text: JSON.stringify({
+                accepted: true,
+                periodKey: '2026-11',
+                locked: false,
+                canClose: true,
+                isSampleBook,
+                checks: [{ check: '每张凭证借贷平衡', passed: true, blockers: [] }],
+              }),
+            }],
+          },
+        },
+      },
+      { type: 'turn/end', seq: 4, data: { turn: 10, reason: { kind: 'completed' } } },
+    ])
+    const { ctx: clCtx, getComponent: getCloseComp } = makeSlotHost()
+    let closeState: unknown = undefined
+    const closeUseState = <S,>(init: S | (() => S)): [S, (next: S | ((p: S) => S)) => void] => {
+      if (closeState === undefined) closeState = typeof init === 'function' ? (init as () => S)() : init
+      return [closeState as S, next => { closeState = typeof next === 'function' ? (next as (p: S) => S)(closeState as S) : next }]
+    }
+    registerClosingActionChat(clCtx, {
+      jsx,
+      useState: closeUseState,
+      usePreset: () => 'moneycome-zhangjie',
+      toolResultText: toolText,
+      panelSectionStyle: {},
+      sendReply: vi.fn(),
+      pickFiles: vi.fn(() => true),
+    })
+    const formalCloseNode = makeReadyCloseNode(false)
+    const ct1 = renderTree(getCloseComp()({ node: formalCloseNode, sessionId: 's10', useSessions: () => {} }))
+    await (collectButtons(ct1).find(b => b.props['data-qianlai-closing-lock'])!.props.onClick as () => Promise<void>)()
+    const ct2 = renderTree(getCloseComp()({ node: formalCloseNode, sessionId: 's10', useSessions: () => {} }))
+    await (collectButtons(ct2).find(b => b.props['data-qianlai-closing-report'])!.props.onClick as () => Promise<void>)()
+    const ct3 = renderTree(getCloseComp()({ node: formalCloseNode, sessionId: 's10', useSessions: () => {} }))
+    expect(collectButtons(ct3).find(b => b.props['data-qianlai-closing-lock'])!.props.disabled).toBe(true)
+    expect(collectButtons(ct3).find(b => b.props['data-qianlai-closing-report'])!.props.disabled).toBe(true)
+
+    const sampleTree = renderTree(getCloseComp()({ node: makeReadyCloseNode(true), sessionId: 's11', useSessions: () => {} }))
+    expect(collectButtons(sampleTree).find(b => b.props['data-qianlai-closing-lock'])).toBeUndefined()
   })
 })

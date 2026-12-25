@@ -70,7 +70,11 @@ export function registerWorkbench(
         if (!isPracticeTaskId(payload.taskId)) {
           return reply(refuse('PRACTICE_TASK_INVALID', '无效的新手演练项目。'))
         }
-        return reply(completeOnboardingPracticeTask(store, payload.taskId, now()))
+        const reqPeriod = typeof payload.periodKey === 'string' && PERIOD_KEY.test(payload.periodKey) ? payload.periodKey : undefined
+        return reply(completeOnboardingPracticeTask(store, payload.taskId, now(), {
+          ...(reqPeriod ? { activePeriod: reqPeriod } : {}),
+          pack,
+        }))
       }
       if (action === 'briefing') {
         const scope: WorkBriefingScope = payload.scope === 'week' ? 'week' : 'month'

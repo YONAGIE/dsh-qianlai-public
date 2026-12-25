@@ -10,9 +10,15 @@
 import { formatCents, naturalWeekOf } from '@moneycome/fintax-core'
 
 import { readBalances } from './balances.js'
-import { packParameter } from './entries.js'
+import {
+  formatCnySigned,
+  formatGroupedYuanFromDecimal,
+  formatPctFromCents,
+  parseDecimalToCentsSafe,
+} from './format-money.js'
+import { readPackParameter } from './pack-meta.js'
 import type { LoadedPack } from './pack.js'
-import { monthRange, PERIOD_KEY, previousPeriod, refuse, todayInChina } from './period.js'
+import { formatPeriodCn, monthRange, PERIOD_KEY, previousPeriod, refuse, todayInChina } from './period.js'
 import { balanceTransferItems, readProfit } from './reports.js'
 import type { BookStore } from './store.js'
 import {
@@ -144,36 +150,24 @@ export interface WorkBriefingResult {
 const BOUNDARY_NOTE = '说明：以上数据仅基于本机已入账凭证与归档材料客观汇总，不构成税务筹划或经营决策建议。'
 
 function formatGroupedYuan(rawDecimal: string): string {
-  const negative = rawDecimal.startsWith('-')
-  const unsigned = negative ? rawDecimal.slice(1) : rawDecimal
-  const [intPart = '0', decPart] = unsigned.split('.')
-  const grouped = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ',')
-  return `${negative ? '-' : ''}${decPart !== undefined ? `${grouped}.${decPart}` : grouped}`
+  return formatGroupedYuanFromDecimal(rawDecimal)
 }
 
 function formatMoneyBadge(rawDecimal: string): string {
-  return `¥${formatGroupedYuan(rawDecimal)}`
+  return formatCnySigned(parseDecimalToCentsSafe(rawDecimal))
 }
 
 function parseDecimalToCents(rawDecimal: string): bigint {
-  const trimmed = rawDecimal.trim()
-  const negative = trimmed.startsWith('-')
-  const unsigned = negative ? trimmed.slice(1) : trimmed
-  const [whole = '0', frac = ''] = unsigned.split('.')
-  const padded = (frac + '00').slice(0, 2)
-  const cents = BigInt(whole.replace(/,/g, '') || '0') * 100n + BigInt(padded)
-  return negative ? -cents : cents
+  return parseDecimalToCentsSafe(rawDecimal)
 }
 
 function formatPctBigint(part: bigint, total: bigint): string {
   if (total <= 0n || part <= 0n) return '0.0%'
-  const tenths = (part * 1000n + total / 2n) / total
-  return `${(Number(tenths) / 10).toFixed(1)}%`
+  return formatPctFromCents(part, total)
 }
 
 function formatPeriodTitle(periodKey: string): string {
-  const [y, m] = periodKey.split('-')
-  return y && m ? `${y}年${Number(m)}月` : periodKey
+  return formatPeriodCn(periodKey)
 }
 
 function formatShanghaiDate(date: Date): string {
@@ -207,7 +201,7 @@ function extractTopExpenses(
 ): WorkBriefingExpenseItem[] {
   const payload = pack.payload
   const exclude = balanceTransferItems(payload).map(i => i.itemId)
-  const expenseLineIds = packParameter(payload, 'headline.expense.lines')?.split('|') ?? [
+  const expenseLineIds = readPackParameter(payload, 'headline.expense.lines')?.split('|') ?? [
     'line.cost',
     'line.tax_surcharge',
     'line.admin',
@@ -239,7 +233,7 @@ function extractTopExpenses(
         if (!expenseCodes.has(leg.subjectCode)) continue
         const isDebitNormal = normal.get(leg.subjectCode) === 'debit'
         const delta = (leg.direction === 'debit') === isDebitNormal ? leg.amountCents : -leg.amountCents
-        if (delta <= 0n) continue
+        // 保留贷方红冲/冲减分录参与净额聚合，最后统一按 > 0n 过滤，与月度口径保持一致。
         const label = cleanExpenseName(names.get(leg.subjectCode) ?? leg.subjectName)
         byLabel.set(label, (byLabel.get(label) ?? 0n) + delta)
       }

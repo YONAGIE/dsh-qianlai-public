@@ -7,6 +7,7 @@
  */
 import { V11, V11_GHOST_BUTTON, V11_PRIMARY_BUTTON, v11BadgeStyle } from './brand-v11.js'
 import type { ClientContext, ClientSessionEvent, JsxFn } from './rpc-contracts.js'
+import { extractToolCallId, extractToolText, formatCurrency, safeParseJsonObject } from './shared/utils.js'
 
 export const statementClaimKind = 'moneycome-statement-claim'
 const watchTools = new Set(['moneycome_import_statement', 'moneycome_unrecorded_statement_lines'])
@@ -22,22 +23,12 @@ export interface StatementClaimLine {
 }
 
 interface ClaimCardState {
-  readonly callId?: string
+  readonly pendingCallIds?: readonly string[]
   readonly accountRef?: string
   readonly totalCount?: number
   readonly lines?: readonly StatementClaimLine[]
   readonly yielded?: boolean
   readonly anchorSeq?: number
-}
-
-function parseJson(raw: unknown): Record<string, unknown> | null {
-  if (typeof raw !== 'string' || raw.length > 262_144) return null
-  try {
-    const val = JSON.parse(raw)
-    return val && typeof val === 'object' && !Array.isArray(val) ? val as Record<string, unknown> : null
-  } catch {
-    return null
-  }
 }
 
 export function statementClaimDefinition(toolResultText: (event: ClientSessionEvent) => string | undefined) {
@@ -69,20 +60,23 @@ export function statementClaimDefinition(toolResultText: (event: ClientSessionEv
         const name = event.data?.name ?? ''
         if (yieldTools.has(name)) return { ...state, yielded: true }
         if (name === 'moneycome_record_entry') {
-          const args = parseJson(event.data?.arguments)
+          const args = safeParseJsonObject(event.data?.arguments)
           if (args?.preview !== true) return { ...state, yielded: true }
           return state
         }
         if (watchTools.has(name) && typeof event.data?.callId === 'string') {
-          return { ...state, callId: event.data.callId }
+          // 顺序语义：后续出现待认领流水工具时解除先前 ask_user_question 的让位，且保留全部同轮 callId 支持多份对账单合并
+          const prevIds = state.pendingCallIds ?? []
+          const nextIds = prevIds.includes(event.data.callId) ? prevIds : [...prevIds, event.data.callId]
+          return { ...state, yielded: false, pendingCallIds: nextIds }
         }
         return state
       }
-      const source = event.data?.message?.source as { callId?: string; toolCallId?: string } | undefined
-      const callId = source?.callId ?? source?.toolCallId
-      if (!state.callId || callId !== state.callId) return state
-      const parsed = parseJson(toolResultText(event))
+      const callId = extractToolCallId(event)
+      if (!callId || !state.pendingCallIds?.includes(callId)) return state
+      const parsed = safeParseJsonObject(extractToolText(event) ?? toolResultText(event))
       if (!parsed || parsed.accepted !== true || !Array.isArray(parsed.lines)) return state
+
       const unrecorded: StatementClaimLine[] = []
       for (const raw of parsed.lines) {
         if (!raw || typeof raw !== 'object') continue
@@ -98,12 +92,24 @@ export function statementClaimDefinition(toolResultText: (event: ClientSessionEv
           voucherNo: null,
         })
       }
-      if (unrecorded.length === 0) return { ...state, lines: [] }
+
+      // 多份对账单同轮导入时按 lineId 合并保留（第二份 0 笔未认领不抹掉第一份待认领流水）
+      const mergedMap = new Map<number, StatementClaimLine>()
+      for (const existing of state.lines ?? []) mergedMap.set(existing.lineId, existing)
+      for (const item of unrecorded) mergedMap.set(item.lineId, item)
+      const merged = [...mergedMap.values()]
+      if (merged.length === 0) return { ...state, lines: [], totalCount: 0 }
+
+      const nextAccountRef = typeof parsed.accountRef === 'string' && parsed.accountRef
+        ? (state.accountRef && state.accountRef !== parsed.accountRef ? `${state.accountRef} 等多账户` : parsed.accountRef)
+        : state.accountRef
+      const incomingTotal = typeof parsed.totalCount === 'number' ? parsed.totalCount : unrecorded.length
+      const nextTotal = Math.max(merged.length, (state.totalCount ?? 0) + (unrecorded.length > 0 ? incomingTotal - unrecorded.length : 0))
       return {
         ...state,
-        ...(typeof parsed.accountRef === 'string' ? { accountRef: parsed.accountRef } : {}),
-        totalCount: typeof parsed.totalCount === 'number' ? parsed.totalCount : unrecorded.length,
-        lines: unrecorded.slice(0, 5),
+        ...(nextAccountRef ? { accountRef: nextAccountRef } : {}),
+        totalCount: nextTotal,
+        lines: merged.slice(0, 5),
       }
     },
     publication: ({ event }: { event: ClientSessionEvent }) => event.type === 'turn/end' ? 'immediate' : 'none',
@@ -136,27 +142,27 @@ const OUTFLOW_CHOICES: readonly ClaimChoice[] = [
   {
     id: 'expense_invoiced',
     label: '采购 / 费用（有票）',
-    buildPrompt: line => `流水 #${line.lineId}（${line.date} 支出 ¥${line.amount.replace(/^-/, '')}${line.counterparty ? `，对手方 ${line.counterparty}` : ''}）属于公司正常业务采购或费用且有合规发票，请帮我预演记账并关联这条流水。`,
+    buildPrompt: line => `流水 #${line.lineId}（${line.date} 支出 ¥${line.amount.trim().replace(/^-/, '')}${line.counterparty ? `，对手方 ${line.counterparty}` : ''}）属于公司正常业务采购或费用且有合规发票，请帮我预演记账并关联这条流水。`,
   },
   {
     id: 'expense_missing_invoice',
     label: '缺票支出（待补票）',
-    buildPrompt: line => `流水 #${line.lineId}（${line.date} 支出 ¥${line.amount.replace(/^-/, '')}${line.counterparty ? `，对手方 ${line.counterparty}` : ''}）是公司经营支出但目前缺发票，请按缺票合规口径帮我预演记账或登记待补发票事项（并说明 1,000 元个人按次免票边界）。`,
+    buildPrompt: line => `流水 #${line.lineId}（${line.date} 支出 ¥${line.amount.trim().replace(/^-/, '')}${line.counterparty ? `，对手方 ${line.counterparty}` : ''}）是公司经营支出但目前缺发票，请按缺票合规口径帮我预演记账或登记待补发票事项（并说明 1,000 元个人按次免票边界）。`,
   },
   {
     id: 'payroll_or_reimburse',
     label: '发薪 / 员工报销',
-    buildPrompt: line => `流水 #${line.lineId}（${line.date} 支出 ¥${line.amount.replace(/^-/, '')}${line.counterparty ? `，对手方 ${line.counterparty}` : ''}）是发放员工工资或报销费用，请核对工资表/垫付台账并帮我关联入账。`,
+    buildPrompt: line => `流水 #${line.lineId}（${line.date} 支出 ¥${line.amount.trim().replace(/^-/, '')}${line.counterparty ? `，对手方 ${line.counterparty}` : ''}）是发放员工工资或报销费用，请核对工资表/垫付台账并帮我关联入账。`,
   },
   {
     id: 'advance_or_shareholder',
     label: '还老板垫付 / 往来',
-    buildPrompt: line => `流水 #${line.lineId}（${line.date} 支出 ¥${line.amount.replace(/^-/, '')}${line.counterparty ? `，对手方 ${line.counterparty}` : ''}）属于归还老板个人垫付或股东往来款，请核对个人垫付台账后预演记账并关联这条流水。`,
+    buildPrompt: line => `流水 #${line.lineId}（${line.date} 支出 ¥${line.amount.trim().replace(/^-/, '')}${line.counterparty ? `，对手方 ${line.counterparty}` : ''}）属于归还老板个人垫付或股东往来款，请核对个人垫付台账后预演记账并关联这条流水。`,
   },
   {
     id: 'already_posted',
     label: '已记过账 · 关联',
-    buildPrompt: line => `流水 #${line.lineId}（${line.date} 支出 ¥${line.amount.replace(/^-/, '')}${line.counterparty ? `，对手方 ${line.counterparty}` : ''}）对应的发票/凭证之前已经入账了，请直接帮我查找匹配凭证并调用 moneycome_link_statement 关联这条流水。`,
+    buildPrompt: line => `流水 #${line.lineId}（${line.date} 支出 ¥${line.amount.trim().replace(/^-/, '')}${line.counterparty ? `，对手方 ${line.counterparty}` : ''}）对应的发票/凭证之前已经入账了，请直接帮我查找匹配凭证并调用 moneycome_link_statement 关联这条流水。`,
   },
 ]
 
@@ -164,19 +170,24 @@ const INFLOW_CHOICES: readonly ClaimChoice[] = [
   {
     id: 'customer_receipt',
     label: '客户销售回款',
-    buildPrompt: line => `流水 #${line.lineId}（${line.date} 收入 ¥${line.amount.replace(/^\+/, '')}${line.counterparty ? `，对手方 ${line.counterparty}` : ''}）是客户销售服务或货款回款，请核对已开销项发票并帮我预演入账或关联流水。`,
+    buildPrompt: line => `流水 #${line.lineId}（${line.date} 收入 ¥${line.amount.trim().replace(/^\+/, '')}${line.counterparty ? `，对手方 ${line.counterparty}` : ''}）是客户销售服务或货款回款，请核对已开销项发票并帮我预演入账或关联流水。`,
   },
   {
     id: 'owner_inject',
     label: '股东注资 / 借款',
-    buildPrompt: line => `流水 #${line.lineId}（${line.date} 收入 ¥${line.amount.replace(/^\+/, '')}${line.counterparty ? `，对手方 ${line.counterparty}` : ''}）是老板/股东投入资金或临时借款，请帮我预演入账并关联这条流水。`,
+    buildPrompt: line => `流水 #${line.lineId}（${line.date} 收入 ¥${line.amount.trim().replace(/^\+/, '')}${line.counterparty ? `，对手方 ${line.counterparty}` : ''}）是老板/股东投入资金或临时借款，请帮我预演入账并关联这条流水。`,
   },
   {
     id: 'already_posted_in',
     label: '已开票入账 · 关联',
-    buildPrompt: line => `流水 #${line.lineId}（${line.date} 收入 ¥${line.amount.replace(/^\+/, '')}${line.counterparty ? `，对手方 ${line.counterparty}` : ''}）之前已经按销项发票记过账了，请直接匹配凭证并调用 moneycome_link_statement 关联这条流水。`,
+    buildPrompt: line => `流水 #${line.lineId}（${line.date} 收入 ¥${line.amount.trim().replace(/^\+/, '')}${line.counterparty ? `，对手方 ${line.counterparty}` : ''}）之前已经按销项发票记过账了，请直接匹配凭证并调用 moneycome_link_statement 关联这条流水。`,
   },
 ]
+
+interface ClaimUiState {
+  readonly pickedByLine: Readonly<Record<number, string>>
+  readonly feedback: string
+}
 
 export function registerStatementClaimChat(
   ctx: ClientContext,
@@ -208,22 +219,18 @@ export function registerStatementClaimChat(
     ctx.slots.register({ name: 'conversation.chat.node', key: statementClaimKind }, StatementClaimCard),
   )
 
-  function StatementClaimCard({
-    node,
+  function StatementClaimCardBody({
     sessionId,
-    useSessions,
+    accountRef,
+    totalCount,
+    lines,
   }: {
-    node: { readonly data?: { readonly accountRef?: string; readonly totalCount?: number; readonly lines?: readonly StatementClaimLine[] } }
     sessionId: string
-    useSessions: unknown
+    accountRef?: string
+    totalCount: number
+    lines: readonly StatementClaimLine[]
   }) {
-    const active = usePreset(sessionId, useSessions) === 'moneycome-zhangjie'
-    const [pickedByLine, setPickedByLine] = useState({} as Record<number, string>)
-    const data = node.data
-    const lines = data?.lines ?? []
-    if (!active || lines.length === 0) return null
-
-    const totalCount = data?.totalCount ?? lines.length
+    const [ui, setUi] = useState<ClaimUiState>({ pickedByLine: {}, feedback: '' })
     const pillStyle = {
       borderRadius: 999,
       padding: '4px 11px',
@@ -232,6 +239,26 @@ export function registerStatementClaimChat(
       fontWeight: 600,
       cursor: 'pointer',
     } as const
+
+    const handleChoice = async (line: StatementClaimLine, choice: ClaimChoice) => {
+      if (ui.pickedByLine[line.lineId]) return
+      setUi(prev => ({
+        pickedByLine: { ...prev.pickedByLine, [line.lineId]: choice.id },
+        feedback: '',
+      }))
+      try {
+        await sendReply(sessionId, choice.buildPrompt(line))
+      } catch (err) {
+        setUi(prev => {
+          const nextPicked = { ...prev.pickedByLine }
+          delete nextPicked[line.lineId]
+          return {
+            pickedByLine: nextPicked,
+            feedback: (err as Error)?.message || '发送失败，请等当前对话就绪后重试。',
+          }
+        })
+      }
+    }
 
     return jsx('section', {
       'aria-label': '银行流水一键认领',
@@ -252,14 +279,18 @@ export function registerStatementClaimChat(
               style: { display: 'inline-flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' },
               children: [
                 jsx('strong', { style: { fontSize: 14, fontWeight: 750, color: V11.ink }, children: `银行流水待认领（${totalCount} 笔）` }),
-                data?.accountRef ? jsx('span', { style: v11BadgeStyle('blue'), children: data.accountRef }) : null,
+                accountRef ? jsx('span', { style: v11BadgeStyle('blue'), children: accountRef }) : null,
               ],
             }),
             jsx('button', {
               type: 'button',
               className: 'ql-btn-ghost',
               'data-qianlai-claim-upload': 'true',
-              onClick: () => { pickFiles(sessionId) },
+              onClick: () => {
+                if (!pickFiles(sessionId)) {
+                  setUi(prev => ({ ...prev, feedback: '可直接把发票或回单拖入左侧输入框，或点输入框旁的 + 号上传。' }))
+                }
+              },
               style: { ...V11_GHOST_BUTTON, ...pillStyle },
               children: '上传对应发票 / 回单',
             }),
@@ -269,11 +300,23 @@ export function registerStatementClaimChat(
           style: { margin: 0, fontSize: 12, color: V11.muted, lineHeight: 1.5 },
           children: '点一下用途按钮，张姐直接替您预演记账或关联已有凭证，右侧工作台同步消警。',
         }),
+        ui.feedback ? jsx('div', {
+          role: 'status',
+          style: {
+            padding: '7px 10px',
+            borderRadius: 10,
+            background: '#FFF8F3',
+            border: `1px solid ${V11.coralBorder}`,
+            fontSize: 12,
+            color: V11.coralDeep,
+          },
+          children: ui.feedback,
+        }) : null,
         ...lines.map(line => {
           const isOutflow = line.amount.trim().startsWith('-')
-          const absNum = Math.abs(Number(line.amount.replace(/,/g, '')) || 0)
+          const absNum = Math.abs(Number(line.amount.replace(/,/g, '').trim()) || 0)
           const choices = isOutflow ? OUTFLOW_CHOICES : INFLOW_CHOICES
-          const picked = pickedByLine[line.lineId]
+          const picked = ui.pickedByLine[line.lineId]
           return jsx('div', {
             'data-qianlai-claim-line': String(line.lineId),
             style: {
@@ -299,13 +342,13 @@ export function registerStatementClaimChat(
                   jsx('strong', {
                     className: 'ql-num',
                     style: { fontSize: 13.5, fontWeight: 800, color: isOutflow ? V11.coralDeep : '#2D5E1E' },
-                    children: `${isOutflow ? '-' : '+'}¥${line.amount.replace(/^[-+]/, '').replace(/,/g, '').replace(/^(\d+)(\.\d+)?$/, (_, i: string, f = '') => `${i.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}${f}`)}`,
+                    children: formatCurrency(line.amount, { showPlus: !isOutflow }),
                   }),
                 ],
               }),
               isOutflow && absNum >= 1000 && !picked ? jsx('span', {
                 style: { fontSize: 11, color: V11.muted },
-                children: '提示：超 ¥1,000 支出须取得合规发票方可在企税前扣除（¥1,000 以下免票仅限依法无需税务登记的按次纳税个人）。',
+                children: '提示：达 ¥1,000 及以上支出须取得合规发票方可在企税前扣除（¥1,000 以下免票仅限依法无需税务登记的按次纳税个人）。',
               }) : null,
               jsx('div', {
                 style: { display: 'flex', flexWrap: 'wrap', gap: 6 },
@@ -316,10 +359,7 @@ export function registerStatementClaimChat(
                     type: 'button',
                     'data-qianlai-claim-choice': `${line.lineId}:${choice.id}`,
                     disabled: locked,
-                    onClick: () => {
-                      setPickedByLine(prev => ({ ...prev, [line.lineId]: choice.id }))
-                      void sendReply(sessionId, choice.buildPrompt(line))
-                    },
+                    onClick: () => { void handleChoice(line, choice) },
                     style: locked
                       ? (isPicked
                           ? { ...V11_PRIMARY_BUTTON, ...pillStyle, background: '#EEF7E9', borderColor: V11.greenBorder, color: '#2D5E1E', cursor: 'default' }
@@ -338,5 +378,26 @@ export function registerStatementClaimChat(
         }) : null,
       ],
     })
+  }
+
+  function StatementClaimCard({
+    node,
+    sessionId,
+    useSessions,
+  }: {
+    node: { readonly id?: string; readonly data?: { readonly accountRef?: string; readonly totalCount?: number; readonly lines?: readonly StatementClaimLine[] } }
+    sessionId: string
+    useSessions: unknown
+  }) {
+    const active = usePreset(sessionId, useSessions) === 'moneycome-zhangjie'
+    const data = node?.data
+    const lines = data?.lines ?? []
+    if (!active || lines.length === 0) return null
+    return jsx(StatementClaimCardBody, {
+      sessionId,
+      ...(data?.accountRef ? { accountRef: data.accountRef } : {}),
+      totalCount: data?.totalCount ?? lines.length,
+      lines,
+    }, `${sessionId}:${node.id ?? '0'}`)
   }
 }

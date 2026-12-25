@@ -21,6 +21,10 @@ import type {
 } from './rpc-contracts.js'
 
 const noopEffect = (): void => {}
+const fallbackState = <S>(initial: S | (() => S)): [S, (next: S | ((prev: S) => S)) => void] => [
+  typeof initial === 'function' ? (initial as () => S)() : initial,
+  () => {},
+]
 
 export interface PracticeLaunchTask {
   readonly id: DailyPracticeTaskId
@@ -38,7 +42,7 @@ export const DAILY_PRACTICE_LAUNCH_TASKS: readonly PracticeLaunchTask[] = [
     title: '上传发票 · 自动识别',
     sub: '票面核验、归类与自动归档',
     demoPrompt: '【新手演练·示范（不写入正式账本）】请用一张虚构的「¥8,900 办公电脑数电普通发票」在对话里向我演示：你如何核对发票金额税额、归类费用并提示一次性税前扣除。严禁写入正式账本，最后告诉我拖入真票即可正式记账。',
-    realLabel: '传真发票',
+    realLabel: '传真实发票',
     realIntent: 'pick-files',
   },
   {
@@ -79,9 +83,11 @@ export const DAILY_PRACTICE_LAUNCH_TASKS: readonly PracticeLaunchTask[] = [
 export function createOnboardingPracticeLauncher({
   jsx,
   useEffect = noopEffect,
+  useState = fallbackState,
 }: {
   jsx: JsxFn
   useEffect?: (effect: () => void | (() => void), deps?: readonly unknown[]) => void
+  useState?: <S>(initial: S | (() => S)) => [S, (next: S | ((prev: S) => S)) => void]
 }) {
   return function OnboardingPracticeLauncher({
     open,
@@ -96,12 +102,18 @@ export function createOnboardingPracticeLauncher({
     onClose: () => void
     onCompleteTask: (taskId: PracticeTaskId) => void
     onOpenSankeySample: () => void
-    onFeedChatAction: (action: { readonly intent: 'pick-files' | 'send-prompt'; readonly label: string; readonly prompt?: string }) => void
+    onFeedChatAction: (action: { readonly intent: 'pick-files' | 'send-prompt'; readonly label: string; readonly prompt?: string }) => boolean | void
   }) {
+    const [notice, setNotice] = useState('')
     useEffect(() => {
       if (!open || typeof window === 'undefined') return undefined
       const onKey = (ev: KeyboardEvent) => {
-        if (ev.key === 'Escape') onClose()
+        if (ev.key !== 'Escape') return
+        // 顶层存在老板简报 / 报税底稿 / 原生 dialog 弹层时让位，不连坐关闭底层抽屉
+        if (typeof document !== 'undefined' && document.querySelector('[data-qianlai-briefing-modal="true"], [data-qianlai-tax-modal="true"], dialog[open]')) {
+          return
+        }
+        onClose()
       }
       window.addEventListener('keydown', onKey)
       return () => window.removeEventListener('keydown', onKey)
@@ -161,6 +173,18 @@ export function createOnboardingPracticeLauncher({
           style: { margin: 0, fontSize: 12, color: V11.muted, lineHeight: 1.5 },
           children: '选任意一项直接发进左侧对话体验（示范数据绝不写入正式账本），或在对话里办完对应的真账业务自动点亮；右侧工作台实时同步变化。',
         }),
+        notice ? jsx('div', {
+          role: 'status',
+          style: {
+            padding: '7px 10px',
+            borderRadius: 10,
+            background: '#FFF8F3',
+            border: `1px solid ${V11.coralBorder}`,
+            fontSize: 12,
+            color: V11.coralDeep,
+          },
+          children: notice,
+        }) : null,
         jsx('div', {
           style: { display: 'grid', gap: 7 },
           children: [
@@ -275,13 +299,18 @@ export function createOnboardingPracticeLauncher({
                         type: 'button',
                         'data-qianlai-practice-feed-demo': task.id,
                         onClick: () => {
-                          onCompleteTask(task.id)
-                          onClose()
-                          onFeedChatAction({
+                          setNotice('')
+                          const ok = onFeedChatAction({
                             intent: 'send-prompt',
                             label: `演练：${task.title}`,
                             prompt: task.demoPrompt,
                           })
+                          if (ok === false) {
+                            setNotice('左侧对话当前正忙或暂不可发送，请等本轮完成后再试。')
+                            return
+                          }
+                          onCompleteTask(task.id)
+                          onClose()
                         },
                         style: done
                           ? { ...V11_GHOST_BUTTON, ...pillBtn }
@@ -292,12 +321,20 @@ export function createOnboardingPracticeLauncher({
                         type: 'button',
                         'data-qianlai-practice-feed-real': task.id,
                         onClick: () => {
-                          onClose()
-                          onFeedChatAction({
+                          setNotice('')
+                          const ok = onFeedChatAction({
                             intent: task.realIntent,
                             label: task.realLabel,
                             ...(task.realPrompt ? { prompt: task.realPrompt } : {}),
                           })
+                          if (ok === false) {
+                            setNotice('当前无法直接打开文件选择器，您可直接把文件拖入左侧对话框或点输入框旁的 + 号上传。')
+                            return
+                          }
+                          if (task.id === 'vat' && task.realIntent === 'send-prompt') {
+                            onCompleteTask('vat')
+                          }
+                          onClose()
                         },
                         style: { ...V11_GHOST_BUTTON, ...pillBtn, borderColor: V11.greenBorder, color: '#2D5E1E', background: '#F6FAF3' },
                         children: task.realLabel,

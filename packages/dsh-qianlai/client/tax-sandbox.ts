@@ -822,6 +822,8 @@ function TaxSandboxViewport({
   })
 }
 
+const snapLoadSeqByFlow = new Map<string, number>()
+
 export function TaxSandboxPanel({ state }: { state: TaxSandboxHostState }) {
   const [expanded, setExpanded] = useState(false)
   const [drawerOpen, setDrawerOpen] = useState(false)
@@ -857,15 +859,22 @@ export function TaxSandboxPanel({ state }: { state: TaxSandboxHostState }) {
     }
   }
 
+  const flowKey = state.flowId || 'default'
+
   const loadSnapshotTab = async (tabKey: string) => {
+    const seq = (snapLoadSeqByFlow.get(flowKey) ?? 0) + 1
+    snapLoadSeqByFlow.set(flowKey, seq)
     setActiveSnapKey(tabKey)
-    if (snapCache[tabKey] || !state.onLoadSnapshot) return
+    if (snapCache[tabKey] || !state.onLoadSnapshot) {
+      setSnapLoading(false)
+      return
+    }
     setSnapLoading(true)
     try {
       const loaded = await state.onLoadSnapshot(tabKey)
       if (loaded) setSnapCache(prev => ({ ...prev, [tabKey]: loaded }))
     } finally {
-      setSnapLoading(false)
+      if (snapLoadSeqByFlow.get(flowKey) === seq) setSnapLoading(false)
     }
   }
 

@@ -8,20 +8,30 @@
  * 4. 全年法定节奏按企业建账月、系统当年年份、已登记税种周期与已归档报税回执动态生成，严禁硬编码年份或省市；
  * 5. 守住 3 态底线：「待处理」「处理中 · 等税局结果」「已办结（有回执）」。
  */
-import { formatCents, parseAmountToCents } from '@moneycome/fintax-core'
-
-import { effectiveCompanyFacts } from './company-onboarding.js'
 import { recordedFilingReceipts, registeredVatCadence, type RecordedFilingReceipt } from './deadlines.js'
+import {
+  readMonthVatSalesCents,
+  readProfitMetricsCents,
+  readQuarterVatSalesCents,
+  resolveTaxpayerIdentity,
+  resolveYtdFromPeriod,
+} from './finance-metrics.js'
+import {
+  formatGroupedYuanFromCents,
+  formatPctFromCents,
+  parseDecimalToCentsSafe,
+} from './format-money.js'
 import { payrollAndSocialEventKinds } from './pack-meta.js'
 import type { LoadedPack } from './pack.js'
-import { monthRange, todayInChina } from './period.js'
-import { balanceTransferItems, readProfit } from './reports.js'
+import { addMonths, monthRange, todayInChina } from './period.js'
+import { balanceTransferItems } from './reports.js'
 import type { BookStore } from './store.js'
 import {
   buildTaxFilingBrief,
   NON_INVOICE_PERSONAL_LIMIT_NOTE,
   type TaxFilingBrief,
 } from './tax-filing-guide.js'
+import { missingEvidenceRoles } from './entries.js'
 import type { WorkbenchSnapshot } from './workbench.js'
 
 export type DataCompleteness = 'full' | 'partial' | 'empty'
@@ -216,16 +226,11 @@ const ROLLING_500W_WARN_CENTS = 4_000_000_00n
 const SMALL_MICRO_PROFIT_LIMIT_CENTS = 3_000_000_00n
 
 function formatGroupedYuan(cents: bigint): string {
-  const negative = cents < 0n
-  const abs = negative ? -cents : cents
-  const raw = formatCents(abs)
-  const [intPart = '0', decPart = '00'] = raw.split('.')
-  const grouped = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ',')
-  return `${negative ? '-' : ''}${grouped}.${decPart}`
+  return formatGroupedYuanFromCents(cents)
 }
 
 function parseDecimalToCents(raw: string): bigint {
-  return parseAmountToCents(raw.replace(/[¥￥,\s]/g, '')) ?? 0n
+  return parseDecimalToCentsSafe(raw)
 }
 
 function pctNum(part: bigint, total: bigint): number {
@@ -235,60 +240,7 @@ function pctNum(part: bigint, total: bigint): number {
 
 function pctText(part: bigint, total: bigint): string {
   if (total <= 0n || part <= 0n) return '0.0%'
-  const tenths = (part * 1000n + total / 2n) / total
-  return `${(Number(tenths) / 10).toFixed(1)}%`
-}
-
-function addMonths(month: string, delta: number): string {
-  const [y, m] = month.split('-').map(Number) as [number, number]
-  const total = y * 12 + (m - 1) + delta
-  return `${Math.floor(total / 12)}-${String((total % 12) + 1).padStart(2, '0')}`
-}
-
-function quarterInfo(month: string): { key: string; months: [string, string, string] } {
-  const [y, m] = month.split('-').map(Number) as [number, number]
-  const q = Math.floor((m - 1) / 3) + 1
-  const start = (q - 1) * 3 + 1
-  return {
-    key: `${y}-Q${q}`,
-    months: [
-      `${y}-${String(start).padStart(2, '0')}`,
-      `${y}-${String(start + 1).padStart(2, '0')}`,
-      `${y}-${String(start + 2).padStart(2, '0')}`,
-    ],
-  }
-}
-
-function isSpecialInvoice(facts: Readonly<Record<string, unknown>>): boolean {
-  const rawType = typeof facts.invoiceType === 'string'
-    ? facts.invoiceType
-    : typeof facts.invoiceKind === 'string'
-      ? facts.invoiceKind
-      : ''
-  if (/专票|专用发票|special/i.test(rawType)) return true
-  const lineItems = Array.isArray(facts.lineItems) ? facts.lineItems.join(' ') : ''
-  return /增值税专用发票/.test(lineItems)
-}
-
-function invoiceExclTaxCents(inv: { readonly totalCents: bigint | null; readonly facts: Readonly<Record<string, unknown>> }): bigint {
-  const rawExcl = typeof inv.facts.amountExclTax === 'string' ? inv.facts.amountExclTax : undefined
-  if (rawExcl) {
-    const parsed = parseAmountToCents(rawExcl.replace(/[¥￥,\s]/g, ''))
-    if (parsed !== undefined && parsed >= 0n) return parsed
-  }
-  const rawTax = typeof inv.facts.taxAmount === 'string' ? inv.facts.taxAmount : undefined
-  if (inv.totalCents !== null && rawTax) {
-    const tax = parseAmountToCents(rawTax.replace(/[¥￥,\s]/g, ''))
-    if (tax !== undefined && inv.totalCents >= tax) return inv.totalCents - tax
-  }
-  return inv.totalCents !== null && inv.totalCents > 0n ? inv.totalCents : 0n
-}
-
-function readMonthRevenueCents(store: BookStore, pack: LoadedPack, periodKey: string): bigint {
-  const profit = readProfit(store, pack, periodKey)
-  if (!profit.accepted || !profit.month.totals) return 0n
-  const c = parseDecimalToCents(profit.month.totals.revenue)
-  return c > 0n ? c : 0n
+  return formatPctFromCents(part, total)
 }
 
 function readPeriodLineSum(
@@ -375,8 +327,8 @@ function buildAnnualRhythm(
       const targetLastMonth = vatCadence === 'monthly'
         ? targetPeriod
         : `${targetPeriod.slice(0, 4)}-${String(Number(targetPeriod.slice(-1)) * 3).padStart(2, '0')}`
-      if (targetLastMonth < startMonth && m < currentMonth) {
-        return { month: m, state: 'before-start', symbol: '', label: '起账前', detail: `所属期 ${targetPeriod} 早于本机起账月 ${startMonth}。` }
+      if (targetLastMonth < startMonth) {
+        return { month: m, state: 'before-start', symbol: '', label: '起账前', detail: `所属期 ${targetPeriod} 早于本机起账月 ${startMonth}，历史属期请以旧账为准。` }
       }
       const receipt = hasReceiptFor(receipts, 'vat', targetPeriod)
       if (receipt) {
@@ -430,8 +382,8 @@ function buildAnnualRhythm(
       }
       const targetPeriod = m === 1 ? `${year - 1}-Q4` : `${year}-Q${Math.floor((m - 1) / 3)}`
       const targetLastMonth = `${targetPeriod.slice(0, 4)}-${String(Number(targetPeriod.slice(-1)) * 3).padStart(2, '0')}`
-      if (targetLastMonth < startMonth && m < currentMonth) {
-        return { month: m, state: 'before-start', symbol: '', label: '起账前', detail: `所属期 ${targetPeriod} 早于本机起账月 ${startMonth}。` }
+      if (targetLastMonth < startMonth) {
+        return { month: m, state: 'before-start', symbol: '', label: '起账前', detail: `所属期 ${targetPeriod} 早于本机起账月 ${startMonth}，历史属期请以旧账为准。` }
       }
       const receipt = hasReceiptFor(receipts, 'income-prepayment', targetPeriod)
       if (receipt) {
@@ -463,8 +415,8 @@ function buildAnnualRhythm(
         cells: Array.from({ length: 12 }, (_, idx) => {
           const m = idx + 1
           const targetPeriod = prevMonthKeyOf(m)
-          if (targetPeriod < startMonth && m < currentMonth) {
-            return { month: m, state: 'before-start', symbol: '', label: '起账前', detail: `${targetPeriod} 早于起账月 ${startMonth}。` }
+          if (targetPeriod < startMonth) {
+            return { month: m, state: 'before-start', symbol: '', label: '起账前', detail: `${targetPeriod} 早于起账月 ${startMonth}，历史属期请以旧账为准。` }
           }
           const receipt = hasReceiptFor(receipts, 'payroll-withholding', targetPeriod)
           if (receipt) {
@@ -503,14 +455,16 @@ function buildAnnualRhythm(
       if (receipt) {
         return { month: m, state: 'done-receipt', symbol: '✓', label: '已办结（有回执）', detail: `${targetYear} 年度汇算清缴已归档回执「${receipt.name}」。` }
       }
-      if (monthKeyOf(m) < startMonth) {
-        return { month: m, state: 'before-start', symbol: '', label: '起账前', detail: `${monthKeyOf(m)} 早于本机起账月 ${startMonth}，历史年度汇算请以原账记录为准。` }
+      if (`${targetYear}-12` < startMonth) {
+        return { month: m, state: 'before-start', symbol: '', label: '起账前', detail: `${targetYear} 年度早于本机起账月 ${startMonth}，历史年度汇算请以原账记录为准。` }
       }
       if (m === currentMonth) {
         return { month: m, state: 'due-now', symbol: '●', label: '可办窗口', detail: `${targetYear} 年度企业所得税汇算清缴，法定截止 ${year}-05-31。` }
       }
-      if (m === 5 && currentMonth > 5) {
-        return { month: m, state: 'overdue', symbol: '!', label: '未见回执', detail: `${targetYear} 年度汇算清缴截止日已过，本机未见回执记录。` }
+      if (currentMonth > 5) {
+        return m === 5
+          ? { month: m, state: 'overdue', symbol: '!', label: '未见回执', detail: `${targetYear} 年度汇算清缴截止日已过，本机未见回执记录。` }
+          : { month: m, state: 'na', symbol: '—', label: '窗口已过', detail: `${targetYear} 年度汇算清缴窗口已于 ${year}-05-31 结束。` }
       }
       return { month: m, state: 'planned', symbol: m === 5 ? '★' : '○', label: m === 5 ? '截止月' : '可办窗口', detail: `${year}-05-31 前完成 ${targetYear} 年度企业所得税汇算清缴。` }
     }),
@@ -523,14 +477,20 @@ function buildAnnualRhythm(
     needMe: true,
     cells: Array.from({ length: 12 }, (_, idx) => {
       const m = idx + 1
+      const targetYear = String(year - 1)
       if (m > 6) {
         return { month: m, state: 'na', symbol: '—', label: '非年报窗口', detail: '工商企业年报窗口为每年 1 月 1 日至 6 月 30 日。' }
       }
-      if (monthKeyOf(m) < startMonth) {
-        return { month: m, state: 'before-start', symbol: '', label: '起账前', detail: `${monthKeyOf(m)} 早于本机起账月 ${startMonth}，历史工商年报请以公示系统为准。` }
+      if (`${targetYear}-12` < startMonth) {
+        return { month: m, state: 'before-start', symbol: '', label: '起账前', detail: `${targetYear} 年度早于本机起账月 ${startMonth}，历史工商年报请以公示系统为准。` }
       }
       if (m === currentMonth) {
         return { month: m, state: 'due-now', symbol: '●', label: '可办窗口', detail: `国家企业信用信息公示系统年度报告，法定截止 ${year}-06-30。` }
+      }
+      if (currentMonth > 6) {
+        return m === 6
+          ? { month: m, state: 'overdue', symbol: '!', label: '待核确认', detail: `${targetYear} 年度工商年报截止日（${year}-06-30）已过，请确认已在公示系统完成报送。` }
+          : { month: m, state: 'na', symbol: '—', label: '窗口已过', detail: `${targetYear} 年度工商年报窗口已于 ${year}-06-30 结束。` }
       }
       return { month: m, state: 'planned', symbol: m === 6 ? '★' : '○', label: m === 6 ? '截止月' : '可办窗口', detail: `${year}-06-30 前完成 ${year - 1} 年度工商年报。` }
     }),
@@ -673,7 +633,6 @@ export function buildWorkBriefingDiagnosticsAndRhythm(params: {
   readonly annualRhythm: WorkBriefingAnnualRhythm
 } {
   const { store, pack, wb, activePeriod, revCents, expCents, netCents, directCostCents, receivableCents, now } = params
-  const facts = effectiveCompanyFacts(store)
   const businessDate = todayInChina(now)
   const range = monthRange(activePeriod)
   const exclude = balanceTransferItems(pack.payload).map(i => i.itemId)
@@ -824,46 +783,34 @@ export function buildWorkBriefingDiagnosticsAndRhythm(params: {
       tone: 'neutral',
     },
   ]
-  // 铁律：仅在真实导入过银行流水时才展示公私安全/股东往来快报，绝不在未导流水时伪造「¥0 安全」
-  if (hasAnyStatements) {
+  // 铁律：仅在真实导入过当期对公银行流水时才展示公私往来巡检，绝不在未导当期流水时伪造「暂未发现异常」
+  if (hasPeriodStatements) {
     const shareholderUnexplained = periodStatements.filter(
       l => !l.voucherNo && l.signedCents < 0n && /(?:个人|股东|借款|私户|微信|支付宝)/.test(`${l.counterparty ?? ''} ${l.description ?? ''}`),
     )
     cashCards.push({
       id: 'shareholder_loan',
       label: '公私往来巡检',
-      value: shareholderUnexplained.length > 0 ? `${shareholderUnexplained.length} 笔待核` : '已传流水暂未发现异常',
-      note: hasPeriodStatements ? '基于已导入对公流水扫描' : `仅覆盖至 ${latestCoverage?.to ?? '历史期'}，本月待补流水`,
+      value: shareholderUnexplained.length > 0 ? `${shareholderUnexplained.length} 笔待核` : '本期流水暂未发现异常',
+      note: '基于本期已导入对公流水扫描',
       tone: shareholderUnexplained.length > 0 ? 'warn' : 'ok',
     })
   }
 
-  // 02 两条税务红线（季度 30 万 + 近 12 月 500 万）
-  const taxpayerIdentity = wb.company?.taxpayerIdentity || (facts['entity.taxpayer_type'] === 'general' ? '一般纳税人' : '小规模纳税人')
-  const isSmallScale = !/一般纳税人/.test(taxpayerIdentity)
-  const qInfo = quarterInfo(activePeriod)
-  let quarterTotalCents = 0n
-  let quarterOrdinaryCents = 0n
-  let quarterSpecialCents = 0n
-  const qMonthValues: { month: string; label: string; cents: bigint }[] = []
-
-  for (const m of qInfo.months) {
-    const r = monthRange(m)
-    const rev = readMonthRevenueCents(store, pack, m)
-    const outInvs = store.invoices({ from: r.from, to: r.to, direction: 'output' })
-    let invTotal = 0n
-    let invSpec = 0n
-    for (const inv of outInvs) {
-      const excl = invoiceExclTaxCents(inv)
-      invTotal += excl
-      if (isSpecialInvoice(inv.facts)) invSpec += excl
-    }
-    const effectiveMonthSales = invTotal > rev ? invTotal : rev
-    quarterTotalCents += effectiveMonthSales
-    quarterSpecialCents += invSpec
-    quarterOrdinaryCents += effectiveMonthSales > invSpec ? effectiveMonthSales - invSpec : 0n
-    qMonthValues.push({ month: m, label: `${Number(m.slice(-2))}月`, cents: effectiveMonthSales })
-  }
+  // 02 两条税务红线（季度 30 万 + 近 12 月 500 万，统一走 finance-metrics SSOT：不含营业外收入，允许红票冲减）
+  const taxpayer = resolveTaxpayerIdentity(store)
+  const taxpayerIdentity = taxpayer.label
+  const isSmallScale = !taxpayer.isGeneral
+  const quarterVat = readQuarterVatSalesCents(store, pack.payload, activePeriod)
+  const quarterTotalCents = quarterVat.totalCents
+  const quarterOrdinaryCents = quarterVat.ordinaryCents
+  const quarterSpecialCents = quarterVat.specialCents
+  const qMonthValues = quarterVat.months.map(m => ({
+    month: m.month,
+    label: `${Number(m.month.slice(-2))}月`,
+    cents: m.effectiveTotalCents,
+  }))
+  const qInfo = { key: quarterVat.quarterKey }
   const maxQMonth = qMonthValues.reduce((mx, x) => (x.cents > mx ? x.cents : mx), 0n)
   const qMonths: BriefingQuarterMonthPoint[] = qMonthValues.map(x => ({
     month: x.month,
@@ -894,16 +841,12 @@ export function buildWorkBriefingDiagnosticsAndRhythm(params: {
         ? '法定季度销售额 ≤ 30 万（含本数）普票免征、专票不免；当前正好触及 30 万临界点，再增任何收入即超线全额计税。'
         : '法定季度销售额 ≤ 30 万（含本数）普票免征增值税（专票不免，计税基数含普票+专票+未开票收入），接近或达到 30 万触发高风险预警。'
 
-  // 近 12 个月 500 万红线
+  // 近 12 个月 500 万红线（不含营业外收入，允许红票冲减）
   let rolling12mCents = 0n
   const start12m = addMonths(activePeriod, -11)
   for (let i = 0; i < 12; i++) {
     const m = addMonths(start12m, i)
-    const r = monthRange(m)
-    const rev = readMonthRevenueCents(store, pack, m)
-    const outInvs = store.invoices({ from: r.from, to: r.to, direction: 'output' })
-    const invSum = outInvs.reduce((acc, inv) => acc + invoiceExclTaxCents(inv), 0n)
-    rolling12mCents += invSum > rev ? invSum : rev
+    rolling12mCents += readMonthVatSalesCents(store, pack.payload, m).effectiveTotalCents
   }
   const r500Pct = pctNum(rolling12mCents, ROLLING_500W_LIMIT_CENTS)
   const r500Remaining = rolling12mCents < ROLLING_500W_LIMIT_CENTS ? ROLLING_500W_LIMIT_CENTS - rolling12mCents : 0n
@@ -949,24 +892,37 @@ export function buildWorkBriefingDiagnosticsAndRhythm(params: {
     }
   }
 
+  // 小微企业所得税 5% 优惠：严格按本年累计（YTD）税前利润总额 ≤ 300 万判定资格，避免单月口径误判
+  const ytdFrom = resolveYtdFromPeriod(store, activePeriod)
+  const ytdProfitMetrics = readProfitMetricsCents(store, pack.payload, ytdFrom, activePeriod)
+  const ytdPbtCents = ytdProfitMetrics.profitBeforeTaxCents
   if (hasAnyVouchers && (revCents > 0n || expCents > 0n)) {
-    if (netCents > 0n && netCents <= SMALL_MICRO_PROFIT_LIMIT_CENTS) {
-      // 小微企业 5% 对比法定 25% 基准税率减负估算 = 利润 × 20%
-      const citSaved = (netCents * 20n + 50n) / 100n
+    if (ytdPbtCents > 0n && ytdPbtCents <= SMALL_MICRO_PROFIT_LIMIT_CENTS) {
+      // 小微企业 5% 对比法定 25% 基准税率减负估算 = 本年累计税前利润总额 × 20%
+      const citSaved = (ytdPbtCents * 20n + 50n) / 100n
       totalSavedCents += citSaved
       savingItems.push({
         id: 'cit_5pct',
         title: '小微企业所得税优惠（5% 档）',
         savedYuan: formatGroupedYuan(citSaved),
-        basis: `本期账面利润 ¥${formatGroupedYuan(netCents)} 按 5% 较 25% 基准税率测算（以年度汇算为准）`,
+        basis: `本年累计税前利润总额 ¥${formatGroupedYuan(ytdPbtCents)}（${ytdFrom} 至 ${activePeriod}）按 5% 较 25% 基准税率测算（以年度汇算为准）`,
         status: 'estimated',
       })
-    } else if (netCents <= 0n) {
+    } else if (ytdPbtCents > SMALL_MICRO_PROFIT_LIMIT_CENTS) {
       savingItems.push({
         id: 'cit_5pct',
         title: '小微企业所得税优惠（5% 档）',
         savedYuan: '0.00',
-        basis: '本期账面亏损或持平，暂无需预缴企业所得税',
+        basis: `本年累计税前利润总额 ¥${formatGroupedYuan(ytdPbtCents)} 已超过 300 万小微上限，不适用 5% 优惠税率`,
+        status: 'zero',
+        muted: true,
+      })
+    } else {
+      savingItems.push({
+        id: 'cit_5pct',
+        title: '小微企业所得税优惠（5% 档）',
+        savedYuan: '0.00',
+        basis: '本年累计税前利润总额为 0 或亏损，暂无需预缴企业所得税',
         status: 'zero',
         muted: true,
       })
@@ -985,15 +941,23 @@ export function buildWorkBriefingDiagnosticsAndRhythm(params: {
     }
   }
 
-  // 五维财税健康参考分（绝不造假分：缺流水/缺工资标 pending=true）
+  // 五维财税健康参考分（使用未截断的原始计数 + 当期流水覆盖判断，严禁拿截断列表或历史月流水造满分）
   const filingBrief = wb.subpages.reports.filingBrief ?? (() => {
     const b = buildTaxFilingBrief(store, pack, now)
     return b.accepted ? b : undefined
   })()
   const receipts = recordedFilingReceipts(store)
   const overdueTaxItems = wb.subpages.reports.taxItems.filter(t => t.status === 'overdue')
-  const missingEvidenceEx = wb.subpages.progress.exceptions.filter(e => e.kind === 'evidence_missing')
-  const unexplainedEx = wb.subpages.progress.exceptions.filter(e => e.kind === 'unexplained_transaction')
+  const reqMap = new Map(pack.payload.evidenceRequirements.map(r => [r.eventKind, r.requiredRoles]))
+  let rawMissingEvidenceCount = 0
+  for (const v of periodVouchers) {
+    const req = reqMap.get(v.eventKind) ?? []
+    if (req.length === 0) continue
+    if (missingEvidenceRoles(req, v.evidenceRoles, v.facts, v.eventKind).length > 0) {
+      rawMissingEvidenceCount++
+    }
+  }
+  const rawUnexplainedLineCount = periodStatements.filter(l => !l.voucherNo).length
 
   const complianceDeduct = Math.min(40, overdueTaxItems.length * 15)
   const complianceDim: BriefingRadarDimension = {
@@ -1022,25 +986,25 @@ export function buildWorkBriefingDiagnosticsAndRhythm(params: {
       : '一般纳税人进销项结构持续追踪，请确保采购专票按期取得。',
   }
 
-  const invoiceDim: BriefingRadarDimension = !hasAnyStatements && periodVouchers.length === 0
+  const invoiceDim: BriefingRadarDimension = !hasPeriodStatements && periodVouchers.length === 0
     ? {
         id: 'invoice',
         label: '票据规范',
         score: null,
         pending: true,
         deduct: 0,
-        summary: `尚未导入银行对账单与业务凭证，无法交叉核验是否存在缺票（零假分，上传资料后立即重评）。${NON_INVOICE_PERSONAL_LIMIT_NOTE}`,
+        summary: `尚未导入 ${activePeriod} 银行对账单与业务凭证，无法交叉核验是否存在缺票（零假分，上传资料后立即重评）。${NON_INVOICE_PERSONAL_LIMIT_NOTE}`,
       }
     : (() => {
-        const deduct = Math.min(35, missingEvidenceEx.length * 10 + (hasPeriodStatements ? 0 : 5))
+        const deduct = Math.min(35, rawMissingEvidenceCount * 10 + (hasPeriodStatements ? 0 : 5))
         return {
           id: 'invoice' as const,
           label: '票据规范',
           score: 100 - deduct,
           pending: false,
           deduct,
-          summary: missingEvidenceEx.length > 0
-            ? `有 ${missingEvidenceEx.length} 笔凭证待补齐发票/合同原件（${NON_INVOICE_PERSONAL_LIMIT_NOTE}）。`
+          summary: rawMissingEvidenceCount > 0
+            ? `有 ${rawMissingEvidenceCount} 笔凭证待补齐发票/合同原件（${NON_INVOICE_PERSONAL_LIMIT_NOTE}）。`
             : hasPeriodStatements
               ? '本期已入账凭证与流水核对未发现明显缺票项。'
               : `已核对本期凭证，补传 ${activePeriod} 银行对账单后可进一步交叉排查公户缺票。`,
@@ -1074,26 +1038,26 @@ export function buildWorkBriefingDiagnosticsAndRhythm(params: {
           summary: `${activePeriod} 薪酬/社保已入账${payrollRowCount > 0 ? `（已核 ${payrollRowCount} 人明细）` : ''}，请于次月 15 日前完成个税扣缴申报。`,
         }
 
-  const privacyDim: BriefingRadarDimension = !hasAnyStatements
+  const privacyDim: BriefingRadarDimension = !hasPeriodStatements
     ? {
         id: 'privacy',
         label: '公私安全',
         score: null,
         pending: true,
         deduct: 0,
-        summary: '尚未导入对公银行流水，无法扫描公转私与股东往来风险（绝不伪造满分，导入流水后自动核验）。',
+        summary: `尚未导入 ${activePeriod} 对公银行流水，无法扫描本期公转私与股东往来风险（绝不伪造满分，导入本期流水后自动核验）。`,
       }
     : (() => {
-        const deduct = Math.min(30, unexplainedEx.length * 10)
+        const deduct = Math.min(30, rawUnexplainedLineCount * 10)
         return {
           id: 'privacy' as const,
           label: '公私安全',
           score: 100 - deduct,
           pending: false,
           deduct,
-          summary: unexplainedEx.length > 0
-            ? `有 ${unexplainedEx.length} 笔银行流水待确认用途，请尽快说明以防范公私混同风险。`
-            : `已导入对公流水暂未发现异常公私混同；个人垫付余额 ¥${formatGroupedYuan(personalAdvanceCents)} 已独立挂账管理。`,
+          summary: rawUnexplainedLineCount > 0
+            ? `本期有 ${rawUnexplainedLineCount} 笔银行流水待确认用途，请尽快说明以防范公私混同风险。`
+            : `本期已导入对公流水暂未发现异常公私混同；个人垫付余额 ¥${formatGroupedYuan(personalAdvanceCents)} 已独立挂账管理。`,
         }
       })()
 
@@ -1107,7 +1071,7 @@ export function buildWorkBriefingDiagnosticsAndRhythm(params: {
     ? (overallScore >= 95 ? `5 维全核 · ${overallScore} 分（较健康）` : `5 维全核 · ${overallScore} 分（有待补强项）`)
     : `已核 ${evaluatedCount}/5 维`
   const pendingHint = overallScore === null
-    ? '补齐银行流水与工资资料后解锁全 5 维参考分'
+    ? '补齐本期银行流水与工资资料后解锁全 5 维参考分'
     : undefined
 
   // 03 税务情况预警（严格 3 条只读防线）
@@ -1123,19 +1087,19 @@ export function buildWorkBriefingDiagnosticsAndRhythm(params: {
     {
       id: 'public_private',
       title: '公私往来与股东借款防线',
-      tone: !hasAnyStatements ? 'neutral' : unexplainedEx.length > 0 ? 'warn' : 'ok',
-      statusLabel: !hasAnyStatements ? '待导流水核验' : unexplainedEx.length > 0 ? `${unexplainedEx.length} 笔待核用途` : '已传流水暂未发现异常',
-      detail: !hasAnyStatements
-        ? '当前未导入对公银行流水，系统暂未扫描公转私或股东跨年借款风险，导入流水后自动核验。'
-        : `已核对银行对账单；个人合法垫付余额 ¥${formatGroupedYuan(personalAdvanceCents)} 独立核算，不混淆对公资金。`,
+      tone: !hasPeriodStatements ? 'neutral' : rawUnexplainedLineCount > 0 ? 'warn' : 'ok',
+      statusLabel: !hasPeriodStatements ? '待导本期流水核验' : rawUnexplainedLineCount > 0 ? `${rawUnexplainedLineCount} 笔待核用途` : '本期流水暂未发现异常',
+      detail: !hasPeriodStatements
+        ? `当前尚未导入 ${activePeriod} 对公银行流水，系统暂未扫描本期公转私或股东跨年借款风险，导入流水后自动核验。`
+        : `已核对 ${activePeriod} 银行对账单；个人合法垫付余额 ¥${formatGroupedYuan(personalAdvanceCents)} 独立核算，不混淆对公资金。`,
     },
     {
       id: 'invoice_payroll',
       title: '缺票成本与个税社保防线',
-      tone: missingEvidenceEx.length > 0 ? 'warn' : 'ok',
-      statusLabel: missingEvidenceEx.length > 0 ? `缺凭据 ${missingEvidenceEx.length} 笔` : '当前正常',
-      detail: missingEvidenceEx.length > 0
-        ? `本期有 ${missingEvidenceEx.length} 笔支出缺合规发票/合同。${NON_INVOICE_PERSONAL_LIMIT_NOTE}`
+      tone: rawMissingEvidenceCount > 0 ? 'warn' : 'ok',
+      statusLabel: rawMissingEvidenceCount > 0 ? `缺凭据 ${rawMissingEvidenceCount} 笔` : '当前正常',
+      detail: rawMissingEvidenceCount > 0
+        ? `本期有 ${rawMissingEvidenceCount} 笔支出缺合规发票/合同。${NON_INVOICE_PERSONAL_LIMIT_NOTE}`
         : `当前未见未补齐的缺票凭证。提示：${NON_INVOICE_PERSONAL_LIMIT_NOTE}`,
     },
   ]
@@ -1144,14 +1108,17 @@ export function buildWorkBriefingDiagnosticsAndRhythm(params: {
   const checklistItems: BriefingChecklistItem[] = []
   if (filingBrief) {
     for (const act of filingBrief.actionItems) {
-      const inProgress = act.officialCheck?.status === 'unknown'
+      // 官方沙箱抓取状态为 unknown 仅代表抓拍不明待核对，不应误标为「已提交等待税局结果」
+      const inProgress = act.officialCheck?.status === 'filed'
       checklistItems.push({
         id: `tax-${act.taxKind}-${act.periodKey}`,
         title: `${act.title}（${act.periodKey}）`,
         period: act.dueDate,
         status: inProgress ? 'in-progress' : 'pending',
         statusLabel: inProgress ? '处理中 · 等税局结果' : '待处理',
-        detail: `${act.readinessLabel} · ${act.urgencyLabel}，请在${act.portalName}核对申报后上传回执。`,
+        detail: inProgress
+          ? '官方沙箱显示已申报，请上传申报回执 PDF 正式归档结案。'
+          : `${act.readinessLabel} · ${act.urgencyLabel}，请在${act.portalName}核对申报后上传回执。`,
         urgent: act.urgency === 'overdue-unconfirmed' || act.urgency === 'due-soon',
       })
     }

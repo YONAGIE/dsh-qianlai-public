@@ -1,6 +1,6 @@
 import { formatCents, type AccountingPackPayload } from '@moneycome/fintax-core'
 
-import { packParameter } from './entries.js'
+import { readPackParameter } from './pack-meta.js'
 import type { LoadedPack } from './pack.js'
 import { balanceTransferItems } from './reports.js'
 import {
@@ -259,7 +259,7 @@ function attachDrillItems(
 
   return nodes.map(node => {
     if (node.dashed || node.drillItems?.length) return node
-    const slice = sliceMap.get(node.id)
+    const slice = sliceMap.get(node.id) ?? sliceMap.get(node.id.replace(/_leaf$/, ''))
     if (slice) {
       const codes = new Set<string>()
       if (slice.subjectCode) codes.add(slice.subjectCode)
@@ -328,8 +328,8 @@ export function buildWorkbenchSankey(
   const net = new Map(store.movements(activePeriod, activePeriod, exclude).map(m => [m.subjectCode, m.netDebitCents]))
   const periodLabel = formatPeriodLabel(activePeriod)
 
-  const revenueIds = packParameter(payload, 'headline.revenue.lines')?.split('|') ?? ['line.revenue', 'line.non_operating_income']
-  const expenseIds = packParameter(payload, 'headline.expense.lines')?.split('|') ?? [
+  const revenueIds = readPackParameter(payload, 'headline.revenue.lines')?.split('|') ?? ['line.revenue', 'line.non_operating_income']
+  const expenseIds = readPackParameter(payload, 'headline.expense.lines')?.split('|') ?? [
     'line.cost',
     'line.tax_surcharge',
     'line.admin',
@@ -806,6 +806,7 @@ export function buildWorkbenchSankey(
   }))
 
   let colTitles: string[]
+  const extraDrillSlices: SubjectSlice[] = []
 
   if (useFiveCols) {
     // 完整 5 列真实利润表流向：收入来源 → 总营收 → 毛利与成本 → 利润与费用 → 最终去向（零交叉）
@@ -813,6 +814,7 @@ export function buildWorkbenchSankey(
     const directLeafs = capSlices(directCostsAll, 2, 'cost_other', '其他直接成本', 'line.cost')
     const taxLeafs = capSlices(taxExpensesAll, 2, 'tax_other', '其他税费（不含增值税）', 'line.tax_surcharge')
     const periodLeafs = capSlices(periodExpensesAll, 4, 'opex_other', '其他期间费用', 'line.admin')
+    extraDrillSlices.push(...directLeafs, ...taxLeafs, ...periodLeafs)
 
     nodes.push(
       {
@@ -898,6 +900,7 @@ export function buildWorkbenchSankey(
         formattedAmount: formatCny(s.cents),
         pctText: formatPct(s.cents, base),
         tone: 'amber',
+        category: 'tax',
         insight: `本期税费（不含增值税，含税金及附加与企业所得税）占总营收 ${formatPct(s.cents, base)}。`,
         askPrompt: `帮我核对 ${activePeriod}「${s.label}（${formatCny(s.cents)}）」的计提依据和申报时间`,
       })
@@ -914,6 +917,7 @@ export function buildWorkbenchSankey(
         formattedAmount: formatCny(s.cents),
         pctText: formatPct(s.cents, base),
         tone,
+        category: 'opex',
         insight: `期间费用明细，占总营收 ${formatPct(s.cents, base)}。`,
         askPrompt: `帮我拆解 ${activePeriod}「${s.label}（${formatCny(s.cents)}）」的明细凭证和优化建议`,
       })
@@ -929,6 +933,7 @@ export function buildWorkbenchSankey(
         formattedAmount: formatCny(s.cents),
         pctText: formatPct(s.cents, base),
         tone: 'costWarm',
+        category: 'direct_cost',
         insight: `直接业务成本明细，占总营收 ${formatPct(s.cents, base)}。`,
         askPrompt: `帮我核对 ${activePeriod}「${s.label}（${formatCny(s.cents)}）」对应的合同与发票`,
       })
@@ -939,6 +944,7 @@ export function buildWorkbenchSankey(
     colTitles = ['收入来源', '总营收', '毛利与成本', '费用与净利']
     const directLeafs = capSlices(directCostsAll, 3, 'cost_other', '其他直接成本', 'line.cost')
     const otherLeafs = capSlices([...taxExpensesAll, ...periodExpensesAll], 4, 'opex_other', '其他费用', 'line.admin')
+    extraDrillSlices.push(...directLeafs, ...otherLeafs)
 
     nodes.push(
       {
@@ -1010,6 +1016,7 @@ export function buildWorkbenchSankey(
         formattedAmount: formatCny(s.cents),
         pctText: formatPct(s.cents, base),
         tone: 'costWarm',
+        category: 'direct_cost',
         insight: `直接成本明细，占总营收 ${formatPct(s.cents, base)}。`,
         askPrompt: `帮我核对 ${activePeriod}「${s.label}（${formatCny(s.cents)}）」对应的合同与发票`,
       })
@@ -1020,6 +1027,7 @@ export function buildWorkbenchSankey(
     colTitles = ['收入来源', '总营收', '利润与费用', '最终去向']
     const taxLeafs = capSlices(taxExpensesAll, 2, 'tax_other', '其他税费（不含增值税）', 'line.tax_surcharge')
     const periodLeafs = capSlices(periodExpensesAll, 5, 'opex_other', '其他期间费用', 'line.admin')
+    extraDrillSlices.push(...taxLeafs, ...periodLeafs)
 
     nodes.push(
       {
@@ -1115,8 +1123,14 @@ export function buildWorkbenchSankey(
       links.push({ source: 'rev_total', target: 'net_profit', valueCents: toSafeNumber(netProfit), formattedAmount: formatCny(netProfit), pctText: formatPct(netProfit, base), tone: 'net' })
     }
     const flat = capSlices(expenseSlices, 5, 'exp_other', '其他支出', 'line.admin')
+    extraDrillSlices.push(...flat)
     for (const [idx, s] of flat.entries()) {
       const tone = expenseTone(s.lineId, idx)
+      const cat = s.lineId === 'line.cost'
+        ? 'direct_cost'
+        : (s.lineId === 'line.tax_surcharge' || s.lineId === 'line.income_tax')
+          ? 'tax'
+          : 'opex'
       nodes.push({
         id: s.id,
         col: 2,
@@ -1125,6 +1139,7 @@ export function buildWorkbenchSankey(
         formattedAmount: formatCny(s.cents),
         pctText: formatPct(s.cents, base),
         tone,
+        category: cat,
         insight: `占总营收 ${formatPct(s.cents, base)}。`,
         askPrompt: `帮我拆解 ${activePeriod}「${s.label}（${formatCny(s.cents)}）」的明细凭证和优化建议`,
       })
@@ -1132,16 +1147,12 @@ export function buildWorkbenchSankey(
     }
   }
 
-  const invoiceOnlyHint = totalExpense === 0n && totalRevenue > 0n
-    ? `${periodLabel}目前仅有已入账收入 ${formatCny(totalRevenue)}、尚未录成本与费用（暂不代表最终净利），补传银行流水、费用发票或工资表后将自动核平。`
-    : undefined
-
   return {
     mode: 'profit',
-    badge: totalExpense === 0n ? `${periodLabel} · 仅收入（待补成本费用）` : `${periodLabel} · 本机账本实时驱动`,
-    badgeTone: totalExpense === 0n ? 'amber' : 'green',
+    badge: `${periodLabel} · 本机账本实时驱动`,
+    badgeTone: 'green',
     title: '钱从哪来，又流去了哪？',
-    commentary: invoiceOnlyHint ?? buildExecutiveCommentary({
+    commentary: buildExecutiveCommentary({
       periodLabel,
       totalRevenueCents: toSafeNumber(totalRevenue),
       directCostCents: toSafeNumber(directTotal),
@@ -1152,19 +1163,17 @@ export function buildWorkbenchSankey(
     }),
     kpis: [
       { label: '本月总营收', value: formatCny(totalRevenue), sub: `${revenueSlices.length} 项收入`, tone: '' },
-      { label: '成本与费用', value: formatCny(totalExpense), sub: totalExpense === 0n ? '待补录成本/费用' : `占比 ${formatPct(totalExpense, base)}`, tone: '' },
+      { label: '成本与费用', value: formatCny(totalExpense), sub: `占比 ${formatPct(totalExpense, base)}`, tone: '' },
       {
-        label: totalExpense === 0n ? '暂估结余（待核费用）' : '本月净利润',
+        label: '本月净利润',
         value: formatCny(netProfit),
-        sub: totalExpense === 0n
-          ? '尚未扣除成本、工资与税费'
-          : directTotal > 0n ? `净利率 ${formatPct(netProfit, base)} · 毛利率 ${formatPct(grossProfit, base)}` : `净利率 ${formatPct(netProfit, base)}`,
+        sub: directTotal > 0n ? `净利率 ${formatPct(netProfit, base)} · 毛利率 ${formatPct(grossProfit, base)}` : `净利率 ${formatPct(netProfit, base)}`,
         tone: 'profit',
       },
     ],
     colTitles,
     baseTotalCents: toSafeNumber(base),
-    nodes: attachDrillItems(nodes, activeVouchers, payload, allKnownSlices, revenueIds, expenseIds),
+    nodes: attachDrillItems(nodes, activeVouchers, payload, [...allKnownSlices, ...extraDrillSlices], revenueIds, expenseIds),
     links,
   }
 }

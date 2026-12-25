@@ -55,6 +55,7 @@ export interface SankeyNodeData {
   readonly labelPos?: 'top' | 'bottom'
   readonly uncertain?: boolean
   readonly uncertainReason?: string
+  readonly category?: 'revenue' | 'direct_cost' | 'opex' | 'tax'
   readonly drillItems?: readonly SankeyDrillItem[]
 }
 
@@ -1013,11 +1014,13 @@ export function buildTrialSeedFromFormalModel(model: WorkbenchSankeyModel): Sank
     if (n.col === 0 && n.valueCents > 0) {
       items.push({ id: `real_r_${seq++}`, label: n.label, amountCents: n.valueCents, category: 'revenue' })
     } else if (n.col === maxCol && n.valueCents > 0) {
-      const cat: SankeyTrialCategory = n.id.includes('tax') || n.label.includes('税')
-        ? 'tax'
-        : n.id.includes('dc') || n.id.includes('direct') || n.insight.includes('直接成本')
-          ? 'direct_cost'
-          : 'opex'
+      const cat: SankeyTrialCategory = n.category && n.category !== 'revenue'
+        ? n.category
+        : n.id.includes('tax') || n.label.includes('税')
+          ? 'tax'
+          : n.id.includes('dc') || n.id.includes('direct') || n.id.startsWith('line.cost') || n.insight.includes('直接成本') || n.insight.includes('直接业务成本')
+            ? 'direct_cost'
+            : 'opex'
       items.push({ id: `real_e_${seq++}`, label: n.label, amountCents: n.valueCents, category: cat })
     }
   }

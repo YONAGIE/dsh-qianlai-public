@@ -10,7 +10,10 @@
  * 2. 只要老板在左对话完成了对应的真实业务（发过票、核过税、出过报表、算过工资或暂不发薪、关联过流水/补过凭据），
  *    对应演练项自动点亮，绝不强迫真账用户重复做假练习。
  */
+import { effectiveCompanyFacts } from './company-onboarding.js'
 import { TAX_WORK_EVENT } from './deadlines.js'
+import { payrollAndSocialEventKinds } from './pack-meta.js'
+import type { LoadedPack } from './pack.js'
 import type { BookStore } from './store.js'
 import { TAX_FILING_CHECK_EVENT } from './tax-filing-guide.js'
 
@@ -47,6 +50,7 @@ export function readOnboardingPractice(
     readonly hasRealVouchers?: boolean
     readonly activePeriod?: string
     readonly hasPayroll?: boolean
+    readonly pack?: LoadedPack
   } = {},
 ): OnboardingPracticeState {
   const done = new Set<PracticeTaskId>()
@@ -66,15 +70,16 @@ export function readOnboardingPractice(
   }
 
   if (!done.has('invoice')) {
-    const hasInvoices = store.pendingInvoices().length > 0
-      || store.invoices({ from: '2000-01-01', to: '2099-12-31' }).length > 0
-    if (hasInvoices) done.add('invoice')
+    if (store.hasInvoices()) done.add('invoice')
   }
 
   if (!done.has('vat')) {
-    const hasTaxActivity = store.workEventsByOperation(TAX_WORK_EVENT, { limit: 1 }).length > 0
-      || store.workEventsByOperation(TAX_FILING_CHECK_EVENT, { limit: 1 }).length > 0
-    if (hasTaxActivity) done.add('vat')
+    const hasVatWork = store.workEventsByOperation(TAX_WORK_EVENT).some(ev => {
+      const kind = ev.request.kind
+      return kind === 'vat' || kind === undefined
+    })
+    const hasTaxCheck = store.workEventsByOperation(TAX_FILING_CHECK_EVENT, { limit: 1 }).length > 0
+    if (hasVatWork || hasTaxCheck) done.add('vat')
   }
 
   if (!done.has('report')) {
@@ -93,13 +98,21 @@ export function readOnboardingPractice(
       done.add('payroll')
     } else if (store.workEventsByOperation('local-work:payroll-draft', { limit: 1 }).length > 0) {
       done.add('payroll')
+    } else if (options.pack && postedPeriods.length > 0) {
+      const kinds = payrollAndSocialEventKinds(options.pack.payload)
+      const payrollKinds = new Set([...kinds.payrollPaid, ...kinds.payrollAccrual])
+      for (const p of postedPeriods) {
+        if (store.vouchers({ periodKey: p }).some(v => payrollKinds.has(v.eventKind))) {
+          done.add('payroll')
+          break
+        }
+      }
     }
   }
 
   if (!done.has('missing')) {
-    const hasLinkedLine = store.hasStatementLines()
-      && store.statementLines({}).some(l => l.voucherNo !== null)
-    const hasEvidenceEvent = store.workEventsByOperation('local-work:add-evidence', { limit: 1 }).length > 0
+    const hasLinkedLine = store.hasLinkedStatementLines()
+    const hasEvidenceEvent = store.workEventsByOperation('moneycome_add_evidence', { limit: 1 }).length > 0
     if (hasLinkedLine || hasEvidenceEvent) done.add('missing')
   }
 
@@ -119,9 +132,17 @@ export function completeOnboardingPracticeTask(
   store: BookStore,
   taskId: PracticeTaskId,
   now: Date = new Date(),
+  options: { readonly activePeriod?: string; readonly pack?: LoadedPack } = {},
 ): { readonly accepted: true; readonly taskId: PracticeTaskId; readonly practice: OnboardingPracticeState } {
   const practice = store.transaction(() => {
-    const existing = readOnboardingPractice(store)
+    const facts = effectiveCompanyFacts(store)
+    const readOpts = {
+      hasRealVouchers: store.postedPeriods().length > 0,
+      hasPayroll: facts['entity.has_payroll'] !== 'no',
+      ...(options.activePeriod ? { activePeriod: options.activePeriod } : {}),
+      ...(options.pack ? { pack: options.pack } : {}),
+    }
+    const existing = readOnboardingPractice(store, readOpts)
     if (!existing.completedIds.includes(taskId)) {
       store.recordWork(
         PRACTICE_WORK_EVENT,
@@ -130,11 +151,7 @@ export function completeOnboardingPracticeTask(
         now,
       )
     }
-    const facts = store.companyFacts()
-    return readOnboardingPractice(store, {
-      hasRealVouchers: store.postedPeriods().length > 0,
-      hasPayroll: facts['entity.has_payroll'] !== 'no',
-    })
+    return readOnboardingPractice(store, readOpts)
   })
   return { accepted: true, taskId, practice }
 }
