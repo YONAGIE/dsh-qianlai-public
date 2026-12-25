@@ -261,10 +261,24 @@ describe('C-6 conversation.input.dock 行动条与顶栏进度丸', () => {
     expect(workbenchClient.getState('sess-auto-home').subpage).toBe('home')
   })
 
-  it('顶部待办为核对流水（secondarySubpage=funds）时仍展示左对话「待确认 (N)」，空账期同步展示左对话「新手任务」抽屉', async () => {
+  it('顶部待办为核对流水（secondarySubpage=funds）时仍展示左对话「待确认 (N)」，建档空账期呈现专门的分步新手引导卡且每步与整卡均可跳过', async () => {
     const openSidebar = vi.fn()
     const sendReply = vi.fn(async () => {})
     const pickFiles = vi.fn(() => true)
+    const rpcCall = vi.fn(async (_path, _method, payload) => {
+      if (payload.action === 'snapshot') return { ok: true, value: snapFundsAndEmpty }
+      if (payload.action === 'practice-skip-sankey') {
+        return { ok: true, value: { accepted: true, practice: { ...snapFundsAndEmpty.practice, sankeySkipped: true } } }
+      }
+      if (payload.action === 'practice-dismiss-guide') {
+        return { ok: true, value: { accepted: true, practice: { ...snapFundsAndEmpty.practice, guideDismissed: true } } }
+      }
+      if (payload.action === 'practice-complete') {
+        const nextIds = [...new Set([...snapFundsAndEmpty.practice.completedIds, payload.taskId])]
+        return { ok: true, value: { accepted: true, taskId: payload.taskId, practice: { ...snapFundsAndEmpty.practice, completedIds: nextIds, completedCount: nextIds.length } } }
+      }
+      return { ok: true, value: { accepted: true } }
+    })
     const snapFundsAndEmpty = {
       accepted: true,
       ready: true,
@@ -280,12 +294,14 @@ describe('C-6 conversation.input.dock 行动条与顶栏进度丸', () => {
       },
       sankey: { mode: 'empty' },
       practice: {
-        completedIds: ['sankey'],
-        completedCount: 1,
+        completedIds: [],
+        completedCount: 0,
         totalCount: 6,
         dailyCompletedCount: 0,
         dailyTotalCount: 5,
         allDone: false,
+        sankeySkipped: false,
+        guideDismissed: false,
       },
       subpages: {
         progress: {
@@ -304,7 +320,7 @@ describe('C-6 conversation.input.dock 行动条与顶栏进度丸', () => {
       },
     }
     const workbenchClient = createWorkbenchClient({
-      getConnection: () => ({ rpc: { call: async () => ({ ok: true, value: snapFundsAndEmpty }) } }),
+      getConnection: () => ({ rpc: { call: rpcCall } }),
       openSidebar,
       toggleSidebar: vi.fn(),
       sendReply,
@@ -335,32 +351,53 @@ describe('C-6 conversation.input.dock 行动条与顶栏进度丸', () => {
       workbenchClient,
     })
 
+    const renderTree = (node) => {
+      if (Array.isArray(node)) return node.map(renderTree)
+      if (!node || typeof node !== 'object') return node
+      if (typeof node.type === 'function') return renderTree(node.type(node))
+      return { ...node, children: renderTree(node.children) }
+    }
     const render = () => {
       cursor = 0
-      return DockComponent({ sessionId: 'sess-funds-dock', useSessions: () => {} })
+      return renderTree(DockComponent({ sessionId: 'sess-funds-dock', useSessions: () => {} }))
     }
 
-    const closedTree = render()
-    const pendingBtn = collectButtons(closedTree).find(b => b['data-qianlai-dock-pending-toggle'] === 'true')
-    expect(pendingBtn).toBeDefined()
-    expect(pendingBtn.children).toBe('待确认 (1) ▾')
-    expect(collectText(closedTree)).not.toContain('看资金对账')
+    // 1. 初始建档空账期：上方展示专门的「1 / 2」资金流向图引导卡；日常行动条恢复纯净，不再塞「新手任务」按钮，且次按钮仍是「待确认 (1) ▾」
+    const treeStep1 = render()
+    expect(collectText(treeStep1)).toContain('1 / 2')
+    expect(collectText(treeStep1)).toContain('先看公司资金流向图')
+    expect(collectText(treeStep1)).not.toContain('看资金对账')
+    expect(collectButtons(treeStep1).find(b => b['data-qianlai-dock-practice-toggle'])).toBeUndefined()
+    const pendingBtn = collectButtons(treeStep1).find(b => b['data-qianlai-dock-pending-toggle'] === 'true')
+    expect(pendingBtn?.children).toBe('待确认 (1) ▾')
 
-    // 点「待确认 (1) ▾」在左对话弹出清单，不踢去右侧工作台
-    pendingBtn.onClick()
-    expect(openSidebar).not.toHaveBeenCalled()
-    expect(collectText(render())).toContain('尚有 3 笔银行流水待核对用途')
+    // 2. 在步骤 1 点「跳过 ›」后自动进入步骤 2
+    const skipStep1Btn = collectButtons(treeStep1).find(b => b['data-qianlai-guide-skip-sankey'] === 'true')
+    expect(skipStep1Btn).toBeDefined()
+    skipStep1Btn.onClick()
+    await Promise.resolve()
 
-    // 空账期左对话直接提供「新手任务 (1/6) ▾」抽屉入口，点选任一项直接喂进左对话
-    const practiceBtn = collectButtons(render()).find(b => b['data-qianlai-dock-practice-toggle'] === 'true')
-    expect(practiceBtn).toBeDefined()
-    expect(practiceBtn.children).toBe('新手任务 (1/6) ▾')
-    practiceBtn.onClick()
-    const practiceOpenTree = render()
-    expect(collectText(practiceOpenTree)).toContain('点一下直接体验')
-    const invoiceItem = collectButtons(practiceOpenTree).find(b => b['data-qianlai-dock-practice-item'] === 'invoice')
+    const treeStep2 = render()
+    expect(collectText(treeStep2)).toContain('2 / 2')
+    expect(collectText(treeStep2)).toContain('体验 5 项日常财税')
+    const invoiceItem = collectButtons(treeStep2).find(b => b['data-qianlai-guide-daily-item'] === 'invoice')
     expect(invoiceItem).toBeDefined()
     invoiceItem.onClick()
     expect(sendReply).toHaveBeenCalledWith('sess-funds-dock', expect.stringContaining('新手演练'))
+
+    // 3. 点「跳过引导 / 完成并记账」永久收起引导卡，只留纯业务行动条
+    const dismissBtn = collectButtons(render()).find(b => b['data-qianlai-guide-dismiss'] === 'true')
+    expect(dismissBtn).toBeDefined()
+    dismissBtn.onClick()
+    await Promise.resolve()
+
+    const treeDismissed = render()
+    expect(collectText(treeDismissed)).not.toContain('先看公司资金流向图')
+    expect(collectText(treeDismissed)).not.toContain('体验 5 项日常财税')
+    // 纯业务行动条上的「待确认 (1) ▾」仍留在左对话弹出，不踢去右侧工作台
+    const pendingAfter = collectButtons(treeDismissed).find(b => b['data-qianlai-dock-pending-toggle'] === 'true')
+    pendingAfter.onClick()
+    expect(openSidebar).not.toHaveBeenCalled()
+    expect(collectText(render())).toContain('尚有 3 笔银行流水待核对用途')
   })
 })

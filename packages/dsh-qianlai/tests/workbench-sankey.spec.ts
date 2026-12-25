@@ -322,7 +322,7 @@ describe('一体工作台 · 100% 真账驱动浅白流光桑基图（零模拟�
     expect(col0Sum).toBe(pool.valueCents)
   })
 
-  it('WorkbenchSankeyCard 空态提供建档甜枣「桑基图玩一玩」双轨入口，真账态支持点击节点展开下钻并向张姐测算', () => {
+  it('WorkbenchSankeyCard 空态保持只读展示、通过左对话 trialLaunch 启动独立沙盘（示例与草稿直出），真账态支持节点下钻', () => {
     const jsx = (type: unknown, props: Record<string, unknown>, key?: string | number) => ({ type, props, key })
     const makeStatefulCard = () => {
       const states: unknown[] = []
@@ -335,14 +335,15 @@ describe('一体工作台 · 100% 真账驱动浅白流光桑基图（零模拟�
         }
         return [states[slot] as S, setState]
       }
-      const Card = createWorkbenchSankeyComponent({ jsx, useState })
+      const useEffect = (effect: () => void | (() => void)) => { effect() }
+      const Card = createWorkbenchSankeyComponent({ jsx, useState, useEffect })
       return (props: Parameters<typeof Card>[0]) => {
         idx = 0
         return Card(props)
       }
     }
 
-    // 1. 空账态：呈现甜枣双轨入口（「用示例 3 秒体验」+「发我的截图 / 口述试试」+ 正式上传链接）
+    // 1. 空账态：右侧只做干净只读展示，不在右侧抢占试用主按钮
     const renderEmpty = makeStatefulCard()
     const emptyStore = onboarded()
     const emptyModel = buildWorkbenchSankey(emptyStore, pack, '2026-11')
@@ -350,18 +351,16 @@ describe('一体工作台 · 100% 真账驱动浅白流光桑基图（零模拟�
     const onAskEmpty = vi.fn()
     const emptyTree = renderEmpty({ model: emptyModel, onAskNode: onAskEmpty, onPickFiles })
     const emptyTxt = collectText(emptyTree)
-    expect(emptyTxt).toContain('建档完成 · 先体验公司资金流向图')
+    expect(emptyTxt).toContain('建档完成 · 实时看板就绪')
     expect(emptyTxt).not.toMatch(/玩一玩|试玩|闯关|通关/)
-    expect(emptyTxt).toContain('用示例 3 秒体验')
-    expect(emptyTxt).toContain('发我的截图 / 口述试试')
-    const uploadBtns = collectNodes(emptyTree, n => Boolean((n.props as Record<string, unknown> | undefined)?.['data-qianlai-sankey-upload-formal']))
-    expect(uploadBtns).toHaveLength(1)
-    ;(uploadBtns[0]!.props as { onClick?: () => void }).onClick?.()
-    expect(onPickFiles).toHaveBeenCalledTimes(1)
+    expect(collectNodes(emptyTree, n => Boolean((n.props as Record<string, unknown> | undefined)?.['data-qianlai-sankey-try-sample']))).toHaveLength(0)
 
-    // 点击「用示例 3 秒体验」：进入严格隔离的试玩沙盘，含推演筹码与示例存疑标黄节点
-    const sampleBtn = collectNodes(emptyTree, n => Boolean((n.props as Record<string, unknown> | undefined)?.['data-qianlai-sankey-try-sample']))[0]!
-    ;(sampleBtn.props as { onClick?: () => void }).onClick?.()
+    // 左对话发起 trialLaunch(mode='sample')：右侧立即进入严格隔离的独立演示沙盘
+    const onConsume = vi.fn()
+    const onSampleStarted = vi.fn()
+    renderEmpty({ model: emptyModel, onAskNode: onAskEmpty, onPickFiles, trialLaunch: { mode: 'sample', seq: 1 }, onConsumeTrialLaunch: onConsume, onSampleStarted })
+    expect(onConsume).toHaveBeenCalledTimes(1)
+    expect(onSampleStarted).toHaveBeenCalledTimes(1)
     const trialTree = renderEmpty({ model: emptyModel, onAskNode: onAskEmpty, onPickFiles })
     const trialTxt = collectText(trialTree)
     expect(trialTxt).toContain('独立演示沙盘')
@@ -370,6 +369,23 @@ describe('一体工作台 · 100% 真账驱动浅白流光桑基图（零模拟�
     expect(trialTxt).toContain('+ 多招 2 人')
     // 绝不把示例误标成正规原件出现「存入公司正式账本」按钮
     expect(collectNodes(trialTree, n => Boolean((n.props as Record<string, unknown> | undefined)?.['data-qianlai-sankey-formal-bridge']))).toHaveLength(0)
+
+    // 左对话口述生成草稿后通过 trialLaunch(mode='draft') 直推右侧实时渲染
+    const quick = parseQuickProseTrial('收入 18 万，房租 1.2 万，工资 6 万')
+    expect(quick.status).toBe('ok')
+    renderEmpty({
+      model: emptyModel,
+      onAskNode: onAskEmpty,
+      trialLaunch: {
+        mode: 'draft',
+        seq: 2,
+        draft: { title: '口述 / 草稿 · 经营试算流向', sourceLabel: '口述试算', documentClass: 'informal_draft', items: quick.items },
+      },
+      onConsumeTrialLaunch: onConsume,
+    })
+    const draftTree = renderEmpty({ model: emptyModel, onAskNode: onAskEmpty })
+    expect(collectText(draftTree)).toContain('¥180,000')
+    expect(collectText(draftTree)).toContain('¥108,000')
 
     // 2. 真实 5 列盈利态：点击「净利润」节点先展开下钻抽屉，再点「让张姐深度测算 →」直连张姐测算
     const renderReal = makeStatefulCard()
@@ -470,17 +486,16 @@ describe('一体工作台 · 100% 真账驱动浅白流光桑基图（零模拟�
         (next) => { states[idx] = typeof next === 'function' ? (next as (p: S) => S)(states[idx] as S) : next },
       ]
     }
+    const useEffect = (effect: () => void | (() => void)) => { effect() }
     const jsx = (type: unknown, props: Record<string, unknown>, key?: string | number) => ({ type, props, key })
-    const WorkbenchSankeyCard = createWorkbenchSankeyComponent({ jsx, useState })
-    const render = () => {
+    const WorkbenchSankeyCard = createWorkbenchSankeyComponent({ jsx, useState, useEffect })
+    const render = (trialLaunch: { readonly mode: 'sample' | 'input'; readonly seq: number } | null = null) => {
       cursor = 0
-      return WorkbenchSankeyCard({ model: emptyModel, onAskNode: vi.fn() })
+      return WorkbenchSankeyCard({ model: emptyModel, onAskNode: vi.fn(), trialLaunch })
     }
 
-    // 打开口述输入框
-    const tree0 = render()
-    const openBtn = collectNodes(tree0, n => (n.props as Record<string, unknown> | undefined)?.['data-qianlai-sankey-try-input'] === true)[0]!
-    ;(openBtn.props as { onClick: () => void }).onClick()
+    // 通过 trialLaunch(mode='input') 打开口述输入框
+    render({ mode: 'input', seq: 1 })
 
     const findInput = (tree: unknown) =>
       collectNodes(tree, n => (n.props as Record<string, unknown> | undefined)?.['data-qianlai-sankey-prose-input'] === true)[0]!

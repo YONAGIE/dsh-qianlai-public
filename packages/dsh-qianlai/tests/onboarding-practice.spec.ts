@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { createOnboardingGuideCard, GUIDE_PROSE_PRESETS } from '../client/onboarding-guide-card.js'
 import {
   createOnboardingPracticeLauncher,
   DAILY_PRACTICE_LAUNCH_TASKS,
@@ -187,6 +188,8 @@ describe('新手演练 X/6（左对话直驱投喂 + 真活自动点亮 + 零正
         dailyCompletedCount: 0,
         dailyTotalCount: 5,
         allDone: false,
+        sankeySkipped: false,
+        guideDismissed: false,
       },
       onClose,
       onCompleteTask,
@@ -220,5 +223,123 @@ describe('新手演练 X/6（左对话直驱投喂 + 真活自动点亮 + 零正
     const sankeyBtn = btns.find(b => b.props['data-qianlai-practice-open-sankey'])!
     ;(sankeyBtn.props.onClick as () => void)()
     expect(onOpenSankeySample).toHaveBeenCalled()
+  })
+
+  it('建档后左对话分步引导卡：支持在左对话内口述 + Tab 填示例直推右侧桑基图，且单步跳过与整卡跳过均持久化落盘', async () => {
+    const store = onboarded('scheduled')
+    let handler!: Parameters<RpcConnection['fetch']['register']>[0]['fetch']
+    const connection: RpcConnection = { fetch: { register(route) { handler = route.fetch; return async () => {} } } }
+    const sessions = {
+      async inspect(id: string) {
+        return { meta: { agentPreset: id === 'zhangjie-desktop' ? 'moneycome-zhangjie' : 'default' }, events: [] }
+      },
+    }
+    registerWorkbench(connection, store, pack, sessions, () => NOW)
+
+    // 1. RPC 跳过步骤 1 与永久跳过引导均持久化落盘且零污染凭证
+    const skipResp = await handler(new Request('http://local/api/qianlai/workbench', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        type: 'client-request',
+        rpcId: 'p-skip',
+        method: 'qianlai/workbench',
+        payload: { action: 'practice-skip-sankey', sessionId: 'zhangjie-desktop' },
+      }),
+    }))
+    const skipBody = await skipResp.json() as { result: { value: { accepted: boolean; practice: { sankeySkipped: boolean; guideDismissed: boolean } } } }
+    expect(skipBody.result.value).toMatchObject({ accepted: true, practice: { sankeySkipped: true, guideDismissed: false } })
+
+    const dismissResp = await handler(new Request('http://local/api/qianlai/workbench', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        type: 'client-request',
+        rpcId: 'p-dismiss',
+        method: 'qianlai/workbench',
+        payload: { action: 'practice-dismiss-guide', sessionId: 'zhangjie-desktop' },
+      }),
+    }))
+    const dismissBody = await dismissResp.json() as { result: { value: { accepted: boolean; practice: { guideDismissed: boolean } } } }
+    expect(dismissBody.result.value).toMatchObject({ accepted: true, practice: { guideDismissed: true } })
+    expect(readOnboardingPractice(store)).toMatchObject({ sankeySkipped: true, guideDismissed: true })
+    expect(store.vouchers({ periodKey: '2026-11' })).toHaveLength(0)
+
+    // 2. OnboardingGuideCard 步骤 1 内嵌口述输入框：按 Tab 自动填入示例，按 Enter 直推右侧草稿
+    const states: unknown[] = []
+    let cursor = 0
+    const useState = <S,>(initial: S | (() => S)): [S, (next: S | ((prev: S) => S)) => void] => {
+      const idx = cursor++
+      if (!(idx in states)) states[idx] = typeof initial === 'function' ? (initial as () => S)() : initial
+      return [
+        states[idx] as S,
+        (next) => { states[idx] = typeof next === 'function' ? (next as (p: S) => S)(states[idx] as S) : next },
+      ]
+    }
+    const jsx = (type: unknown, props: Record<string, unknown>, key?: string | number) => ({ type, props, key })
+    const GuideCard = createOnboardingGuideCard({ jsx, useState })
+    const onLaunchSankeyDraft = vi.fn()
+    const basePractice = {
+      completedIds: [] as const,
+      completedCount: 0,
+      totalCount: 6 as const,
+      dailyCompletedCount: 0,
+      dailyTotalCount: 5 as const,
+      allDone: false,
+      sankeySkipped: false,
+      guideDismissed: false,
+    }
+    const render = () => {
+      cursor = 0
+      return renderTree(GuideCard({
+        practice: basePractice,
+        onTrySankeySample: vi.fn(),
+        onLaunchSankeyDraft,
+        onSkipSankey: vi.fn(),
+        onPickDailyTask: vi.fn(),
+        onDismissGuide: vi.fn(),
+      }))
+    }
+
+    const tree1 = render()
+    const proseToggle = collectButtons(tree1).find(b => b.props['data-qianlai-guide-sankey-prose-toggle'] === 'true')!
+    ;(proseToggle.props.onClick as () => void)()
+
+    const findInput = (node: unknown): { props: Record<string, unknown> } | undefined => {
+      if (Array.isArray(node)) {
+        for (const item of node) {
+          const hit = findInput(item)
+          if (hit) return hit
+        }
+        return undefined
+      }
+      if (node && typeof node === 'object') {
+        const el = node as { props?: Record<string, unknown> }
+        if (el.props?.['data-qianlai-guide-prose-input'] === 'true') return el as { props: Record<string, unknown> }
+        return findInput(el.props?.children)
+      }
+      return undefined
+    }
+
+    const input1 = findInput(render())!
+    const preventTab = vi.fn()
+    ;(input1.props.onKeyDown as (ev: Partial<KeyboardEvent>) => void)({
+      key: 'Tab', shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, preventDefault: preventTab,
+    })
+    expect(preventTab).toHaveBeenCalledTimes(1)
+    const input2 = findInput(render())!
+    expect(input2.props.value).toBe(GUIDE_PROSE_PRESETS[0])
+
+    const preventEnter = vi.fn()
+    ;(input2.props.onKeyDown as (ev: Partial<KeyboardEvent>) => void)({
+      key: 'Enter', preventDefault: preventEnter,
+    })
+    expect(preventEnter).toHaveBeenCalledTimes(1)
+    expect(onLaunchSankeyDraft).toHaveBeenCalledWith(expect.objectContaining({
+      documentClass: 'informal_draft',
+      items: expect.arrayContaining([
+        expect.objectContaining({ category: 'revenue', amountCents: 18_000_000 }),
+      ]),
+    }))
   })
 })

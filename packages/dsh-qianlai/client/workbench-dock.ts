@@ -4,12 +4,12 @@ import {
   V11_INK_BUTTON,
   V11_INSET_PANEL,
   V11_PRIMARY_BUTTON,
-  V11_SOFT_GREEN_BUTTON,
   V11_SURFACE_CARD,
   v11BadgeStyle,
   v11DotColor,
 } from './brand-v11.js'
-import { DAILY_PRACTICE_LAUNCH_TASKS } from './onboarding-practice-launcher.js'
+import { createOnboardingGuideCard } from './onboarding-guide-card.js'
+import type { SankeyTrialDraft, SankeyTrialLaunchRequest } from './rpc-contracts.js'
 import {
   computeWorkbenchDelta,
   type WorkbenchDeltaKey,
@@ -57,7 +57,7 @@ export function createWorkbenchClient({ getConnection, openSidebar, toggleSideba
         briefOpen: false,
         briefMode: 'steps',
         briefAutoShown: false,
-        trialLaunch: null as null | { readonly mode: 'sample' | 'input'; readonly seq: number },
+        trialLaunch: null as SankeyTrialLaunchRequest | null,
         workingStatus: null as WorkbenchWorkingStatus | null,
         liveDelta: null as WorkbenchLiveDelta | null,
         liveDeltaTimer: null as ReturnType<typeof setTimeout> | null,
@@ -266,6 +266,68 @@ export function createWorkbenchClient({ getConnection, openSidebar, toggleSideba
     notify(sessionId)
   }
 
+  function launchSankeyTrialDraft(sessionId: string, draft: SankeyTrialDraft) {
+    const entry = ensure(sessionId)
+    entry.subpage = 'home'
+    entry.trialLaunch = { mode: 'draft', draft, seq: (entry.trialLaunch?.seq ?? 0) + 1 }
+    openSidebar(sessionId)
+    notify(sessionId)
+  }
+
+  async function skipSankeyPracticeStep(sessionId: string) {
+    const entry = ensure(sessionId)
+    const prevPractice = entry.snapshot?.practice ?? null
+    if (prevPractice?.sankeySkipped) return { accepted: true, practice: prevPractice }
+    if (prevPractice && entry.snapshot) {
+      entry.snapshot = { ...entry.snapshot, practice: { ...prevPractice, sankeySkipped: true } }
+      notify(sessionId)
+    }
+    const conn = getConnection()
+    if (!sessionId || !conn?.rpc?.call) return { accepted: true, practice: entry.snapshot?.practice }
+    try {
+      const response = await conn.rpc.call('/api', 'qianlai/workbench', {
+        action: 'practice-skip-sankey',
+        sessionId,
+        ...(entry.periodKey ? { periodKey: entry.periodKey } : {}),
+      }, typeof AbortSignal?.timeout === 'function' ? AbortSignal.timeout(8_000) : undefined)
+      if (response?.ok && response.value?.accepted && response.value.practice && entry.snapshot) {
+        entry.snapshot = { ...entry.snapshot, practice: response.value.practice }
+        notify(sessionId)
+        return response.value
+      }
+    } catch {
+      // 跳过步骤保持乐观生效，不打断用户体验
+    }
+    return { accepted: true, practice: entry.snapshot?.practice }
+  }
+
+  async function dismissPracticeGuide(sessionId: string) {
+    const entry = ensure(sessionId)
+    const prevPractice = entry.snapshot?.practice ?? null
+    if (prevPractice?.guideDismissed) return { accepted: true, practice: prevPractice }
+    if (prevPractice && entry.snapshot) {
+      entry.snapshot = { ...entry.snapshot, practice: { ...prevPractice, guideDismissed: true } }
+      notify(sessionId)
+    }
+    const conn = getConnection()
+    if (!sessionId || !conn?.rpc?.call) return { accepted: true, practice: entry.snapshot?.practice }
+    try {
+      const response = await conn.rpc.call('/api', 'qianlai/workbench', {
+        action: 'practice-dismiss-guide',
+        sessionId,
+        ...(entry.periodKey ? { periodKey: entry.periodKey } : {}),
+      }, typeof AbortSignal?.timeout === 'function' ? AbortSignal.timeout(8_000) : undefined)
+      if (response?.ok && response.value?.accepted && response.value.practice && entry.snapshot) {
+        entry.snapshot = { ...entry.snapshot, practice: response.value.practice }
+        notify(sessionId)
+        return response.value
+      }
+    } catch {
+      // 跳过引导保持乐观生效，不打断用户体验
+    }
+    return { accepted: true, practice: entry.snapshot?.practice }
+  }
+
   async function completePracticeTask(sessionId: string, taskId: string) {
     const entry = ensure(sessionId)
     const flightKey = `${sessionId}:${taskId}`
@@ -424,7 +486,10 @@ export function createWorkbenchClient({ getConnection, openSidebar, toggleSideba
     fetchBriefing,
     runSankeyTrial,
     openSankeyTrial,
+    launchSankeyTrialDraft,
     completePracticeTask,
+    skipSankeyPracticeStep,
+    dismissPracticeGuide,
     setWorkingStatus,
     clearLiveDelta,
     clearTrialLaunch,
@@ -433,7 +498,18 @@ export function createWorkbenchClient({ getConnection, openSidebar, toggleSideba
   }
 }
 
-export function registerWorkbenchDock(ctx, { jsx, useEffect, useState, usePreset, workbenchClient }) {
+export function registerWorkbenchDock(
+  ctx,
+  {
+    jsx,
+    useEffect,
+    useState,
+    useRef = undefined as (<T>(initial: T) => { current: T }) | undefined,
+    usePreset,
+    workbenchClient,
+  },
+) {
+  const OnboardingGuideCard = createOnboardingGuideCard({ jsx, useState, useEffect, ...(useRef ? { useRef } : {}) })
   function useWorkbenchState(sessionId, active) {
     const [tick, setTick] = useState(0)
     useEffect(() => {
@@ -499,7 +575,7 @@ export function registerWorkbenchDock(ctx, { jsx, useEffect, useState, usePreset
   function WorkbenchInputDock({ sessionId, useSessions }) {
     const active = usePreset(sessionId, useSessions) === 'moneycome-zhangjie'
     const state = useWorkbenchState(sessionId, active)
-    const [openDrawer, setOpenDrawer] = useState('')
+    const [pendingOpenForSession, setPendingOpenForSession] = useState('')
     const snapshot = state?.snapshot
     if (!active || !snapshot?.ready || !snapshot.dock) return null
     const dock = snapshot.dock
@@ -509,11 +585,15 @@ export function registerWorkbenchDock(ctx, { jsx, useEffect, useState, usePreset
     const attentionCount = progressExceptions.length > 0 ? progressExceptions.length : progressAttentionItems.length
     // 只要存在待确认事项，左侧行动条次按钮一律留在对话内展开「待确认 (N)」，不再把老板踢去右侧子页
     const showPendingSecondary = attentionCount > 0
-    const pendingDrawerOpen = showPendingSecondary && openDrawer === `pending:${sessionId}`
+    const pendingDrawerOpen = showPendingSecondary && pendingOpenForSession === sessionId
     const practice = snapshot.practice
-    const showPracticeTrigger = Boolean(snapshot.sankey?.mode === 'empty' && practice && !practice.allDone)
-    const practiceDrawerOpen = showPracticeTrigger && openDrawer === `practice:${sessionId}`
-    const practiceCompletedSet = new Set(practice?.completedIds ?? [])
+    const showOnboardingGuide = Boolean(
+      snapshot.sankey?.mode === 'empty' &&
+      practice &&
+      !practice.allDone &&
+      !practice.guideDismissed &&
+      !pendingDrawerOpen,
+    )
 
     const pendingRows = progressExceptions.length > 0
       ? progressExceptions.slice(0, 5).map(ex => ({
@@ -538,16 +618,8 @@ export function registerWorkbenchDock(ctx, { jsx, useEffect, useState, usePreset
         }))
 
     const runPendingAction = (action) => {
-      setOpenDrawer('')
+      setPendingOpenForSession('')
       workbenchClient.runAction(sessionId, action)
-    }
-
-    const practiceShortLabels: Record<string, string> = {
-      invoice: '发票识别',
-      vat: '30万免税线',
-      report: '月度报表',
-      payroll: '工资个税',
-      missing: '缺票入账',
     }
 
     const barStyle = {
@@ -614,19 +686,6 @@ export function registerWorkbenchDock(ctx, { jsx, useEffect, useState, usePreset
         jsx('div', {
           style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'flex-end', gap: 8, marginLeft: 'auto', maxWidth: '100%' },
           children: [
-            showPracticeTrigger ? jsx('button', {
-              type: 'button',
-              className: practiceDrawerOpen ? 'ql-btn-ink' : 'ql-btn-soft',
-              'data-qianlai-dock-practice-toggle': 'true',
-              'aria-expanded': practiceDrawerOpen,
-              onClick: () => setOpenDrawer(prev => prev === `practice:${sessionId}` ? '' : `practice:${sessionId}`),
-              style: practiceDrawerOpen
-                ? { ...V11_INK_BUTTON, padding: '6px 12px', fontSize: 13, maxWidth: '100%' }
-                : { ...V11_SOFT_GREEN_BUTTON, padding: '6px 12px', fontSize: 13, maxWidth: '100%' },
-              children: practiceDrawerOpen
-                ? `收起新手任务`
-                : `新手任务 (${practice?.completedCount ?? 0}/${practice?.totalCount ?? 6}) ▾`,
-            }) : null,
             (showPendingSecondary || (dock.secondarySubpage && dock.secondaryLabel)) ? jsx('button', {
               type: 'button',
               className: pendingDrawerOpen ? 'ql-btn-ink' : 'ql-btn-ghost',
@@ -634,7 +693,7 @@ export function registerWorkbenchDock(ctx, { jsx, useEffect, useState, usePreset
               'aria-expanded': showPendingSecondary ? pendingDrawerOpen : undefined,
               onClick: () => {
                 if (showPendingSecondary) {
-                  setOpenDrawer(prev => prev === `pending:${sessionId}` ? '' : `pending:${sessionId}`)
+                  setPendingOpenForSession(prev => prev === sessionId ? '' : sessionId)
                 } else {
                   workbenchClient.openSubpage(sessionId, dock.secondarySubpage)
                 }
@@ -673,10 +732,9 @@ export function registerWorkbenchDock(ctx, { jsx, useEffect, useState, usePreset
       ],
     })
 
-    if (!pendingDrawerOpen && !practiceDrawerOpen) return renderDockBar(false)
+    if (!pendingDrawerOpen && !showOnboardingGuide) return renderDockBar(false)
 
-    if (practiceDrawerOpen) {
-      const sankeyDone = practiceCompletedSet.has('sankey')
+    if (showOnboardingGuide && practice) {
       return jsx('div', {
         style: {
           boxSizing: 'border-box',
@@ -691,70 +749,33 @@ export function registerWorkbenchDock(ctx, { jsx, useEffect, useState, usePreset
           overflow: 'hidden',
         },
         children: [
-          jsx('section', {
-            role: 'region',
-            'aria-label': '对话内新手任务快捷体验',
-            'data-qianlai-dock-practice-drawer': 'true',
-            style: {
-              ...V11_SURFACE_CARD,
-              width: '100%',
-              maxWidth: '100%',
-              padding: '14px 16px',
-              boxShadow: '0 8px 24px rgba(26, 28, 26, 0.08)',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 10,
+          jsx(OnboardingGuideCard, {
+            practice,
+            onTrySankeySample: () => {
+              void workbenchClient.completePracticeTask?.(sessionId, 'sankey')
+              workbenchClient.openSankeyTrial?.(sessionId, 'sample')
             },
-            children: [
-              jsx('div', {
-                style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' },
-                children: [
-                  jsx('strong', { style: { fontSize: 14.5, fontWeight: 700, color: V11.ink }, children: '点一下直接体验（示范数据不入正式账）' }),
-                  jsx('span', { className: 'ql-num', style: { ...v11BadgeStyle('done'), fontSize: 12 }, children: `${practice?.completedCount ?? 0}/${practice?.totalCount ?? 6}` }),
-                ],
-              }),
-              jsx('div', {
-                style: { display: 'flex', flexWrap: 'wrap', gap: 8 },
-                children: [
-                  jsx('button', {
-                    type: 'button',
-                    className: sankeyDone ? 'ql-btn-ghost' : 'ql-btn-soft',
-                    'data-qianlai-dock-practice-item': 'sankey',
-                    onClick: () => {
-                      setOpenDrawer('')
-                      void workbenchClient.completePracticeTask?.(sessionId, 'sankey')
-                      workbenchClient.openSankeyTrial?.(sessionId, 'sample')
-                    },
-                    style: sankeyDone
-                      ? { ...V11_GHOST_BUTTON, padding: '7px 12px', fontSize: 13 }
-                      : { ...V11_SOFT_GREEN_BUTTON, padding: '7px 12px', fontSize: 13 },
-                    children: sankeyDone ? '✓ 资金流向图' : '1. 资金流向图',
-                  }, 'sankey'),
-                  ...DAILY_PRACTICE_LAUNCH_TASKS.map((task, idx) => {
-                    const done = practiceCompletedSet.has(task.id)
-                    const shortName = practiceShortLabels[task.id] || task.title
-                    return jsx('button', {
-                      type: 'button',
-                      className: done ? 'ql-btn-ghost' : 'ql-btn-soft',
-                      'data-qianlai-dock-practice-item': task.id,
-                      onClick: () => {
-                        setOpenDrawer('')
-                        const ok = workbenchClient.runAction(sessionId, {
-                          intent: 'send-prompt',
-                          label: `演练：${shortName}`,
-                          prompt: task.demoPrompt,
-                        })
-                        if (ok !== false) void workbenchClient.completePracticeTask?.(sessionId, task.id)
-                      },
-                      style: done
-                        ? { ...V11_GHOST_BUTTON, padding: '7px 12px', fontSize: 13 }
-                        : { ...V11_SOFT_GREEN_BUTTON, padding: '7px 12px', fontSize: 13 },
-                      children: done ? `✓ ${shortName}` : `${idx + 2}. ${shortName}`,
-                    }, task.id)
-                  }),
-                ],
-              }),
-            ],
+            onLaunchSankeyDraft: (draft) => {
+              void workbenchClient.completePracticeTask?.(sessionId, 'sankey')
+              workbenchClient.launchSankeyTrialDraft?.(sessionId, draft)
+            },
+            onRunSankeyTrial: typeof workbenchClient.runSankeyTrial === 'function'
+              ? payload => workbenchClient.runSankeyTrial(sessionId, payload)
+              : undefined,
+            onSkipSankey: () => {
+              void workbenchClient.skipSankeyPracticeStep?.(sessionId)
+            },
+            onPickDailyTask: (task) => {
+              const ok = workbenchClient.runAction(sessionId, {
+                intent: 'send-prompt',
+                label: `演练：${task.title}`,
+                prompt: task.demoPrompt,
+              })
+              if (ok !== false) void workbenchClient.completePracticeTask?.(sessionId, task.id)
+            },
+            onDismissGuide: () => {
+              void workbenchClient.dismissPracticeGuide?.(sessionId)
+            },
           }),
           renderDockBar(true),
         ],

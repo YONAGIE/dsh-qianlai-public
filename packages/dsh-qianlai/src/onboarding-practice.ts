@@ -38,6 +38,8 @@ export interface OnboardingPracticeState {
   readonly dailyCompletedCount: number
   readonly dailyTotalCount: 5
   readonly allDone: boolean
+  readonly sankeySkipped: boolean
+  readonly guideDismissed: boolean
 }
 
 export function isPracticeTaskId(value: unknown): value is PracticeTaskId {
@@ -54,12 +56,19 @@ export function readOnboardingPractice(
   } = {},
 ): OnboardingPracticeState {
   const done = new Set<PracticeTaskId>()
+  let sankeySkipped = false
+  let guideDismissed = false
 
-  // 1. 显式点选演练或演示沙盘落盘的完成记录
+  // 1. 显式点选演练、跳过步骤或永久跳过新手引导的落盘记录
   for (const event of store.workEventsByOperation(PRACTICE_WORK_EVENT)) {
-    if (event.request.action !== 'complete') continue
-    const taskId = event.request.taskId
-    if (isPracticeTaskId(taskId)) done.add(taskId)
+    if (event.request.action === 'complete') {
+      const taskId = event.request.taskId
+      if (isPracticeTaskId(taskId)) done.add(taskId)
+    } else if (event.request.action === 'skip-sankey') {
+      sankeySkipped = true
+    } else if (event.request.action === 'dismiss-guide') {
+      guideDismissed = true
+    }
   }
 
   // 2. 真活自动点亮：在左侧真实对话做过对应业务即自动达标
@@ -118,13 +127,16 @@ export function readOnboardingPractice(
 
   const completedIds = PRACTICE_TASK_IDS.filter(id => done.has(id))
   const dailyCompletedCount = DAILY_PRACTICE_TASK_IDS.filter(id => done.has(id)).length
+  const allDone = completedIds.length === PRACTICE_TASK_IDS.length
   return {
     completedIds,
     completedCount: completedIds.length,
     totalCount: 6,
     dailyCompletedCount,
     dailyTotalCount: 5,
-    allDone: completedIds.length === PRACTICE_TASK_IDS.length,
+    allDone,
+    sankeySkipped,
+    guideDismissed: guideDismissed || allDone,
   }
 }
 
@@ -154,4 +166,58 @@ export function completeOnboardingPracticeTask(
     return readOnboardingPractice(store, readOpts)
   })
   return { accepted: true, taskId, practice }
+}
+
+export function skipOnboardingSankeyStep(
+  store: BookStore,
+  now: Date = new Date(),
+  options: { readonly activePeriod?: string; readonly pack?: LoadedPack } = {},
+): { readonly accepted: true; readonly practice: OnboardingPracticeState } {
+  const practice = store.transaction(() => {
+    const facts = effectiveCompanyFacts(store)
+    const readOpts = {
+      hasRealVouchers: store.postedPeriods().length > 0,
+      hasPayroll: facts['entity.has_payroll'] !== 'no',
+      ...(options.activePeriod ? { activePeriod: options.activePeriod } : {}),
+      ...(options.pack ? { pack: options.pack } : {}),
+    }
+    const existing = readOnboardingPractice(store, readOpts)
+    if (!existing.sankeySkipped) {
+      store.recordWork(
+        PRACTICE_WORK_EVENT,
+        { action: 'skip-sankey' },
+        { skippedAt: now.toISOString() },
+        now,
+      )
+    }
+    return readOnboardingPractice(store, readOpts)
+  })
+  return { accepted: true, practice }
+}
+
+export function dismissOnboardingPracticeGuide(
+  store: BookStore,
+  now: Date = new Date(),
+  options: { readonly activePeriod?: string; readonly pack?: LoadedPack } = {},
+): { readonly accepted: true; readonly practice: OnboardingPracticeState } {
+  const practice = store.transaction(() => {
+    const facts = effectiveCompanyFacts(store)
+    const readOpts = {
+      hasRealVouchers: store.postedPeriods().length > 0,
+      hasPayroll: facts['entity.has_payroll'] !== 'no',
+      ...(options.activePeriod ? { activePeriod: options.activePeriod } : {}),
+      ...(options.pack ? { pack: options.pack } : {}),
+    }
+    const existing = readOnboardingPractice(store, readOpts)
+    if (!existing.guideDismissed) {
+      store.recordWork(
+        PRACTICE_WORK_EVENT,
+        { action: 'dismiss-guide' },
+        { dismissedAt: now.toISOString() },
+        now,
+      )
+    }
+    return readOnboardingPractice(store, readOpts)
+  })
+  return { accepted: true, practice }
 }

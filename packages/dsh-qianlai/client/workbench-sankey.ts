@@ -21,6 +21,7 @@ import type {
   SankeyLinkData,
   SankeyNodeData,
   SankeyTone,
+  SankeyTrialLaunchRequest,
   WorkbenchSankeyModel,
 } from './rpc-contracts.js'
 
@@ -367,7 +368,7 @@ export function createWorkbenchSankeyComponent({
     onAskNode: (prompt: string, label: string) => void
     onPickFiles?: () => void
     onRunTrial?: SankeyTrialRpcFn
-    trialLaunch?: { readonly mode: 'sample' | 'input'; readonly seq: number } | null
+    trialLaunch?: SankeyTrialLaunchRequest | null
     onConsumeTrialLaunch?: () => void
     onSampleStarted?: () => void
   }) {
@@ -413,15 +414,26 @@ export function createWorkbenchSankeyComponent({
       }
     }, [model.mode, trialDraft])
 
-    // 响应从「报表页」等外部入口发起的一键玩一玩跳转
+    // 响应从左对话新手引导卡或外部入口发起的一键沙盘体验（示例 / 草稿直出 / 口述输入）
     useEffect(() => {
       if (!trialLaunch) return
       if (trialLaunch.mode === 'sample') {
         setTrialDraft(SAMPLE_SANKEY_TRIAL)
         setLevers(DEFAULT_TRIAL_LEVERS)
         setInputOpen(false)
+        setShowRawPreview(false)
         setGentleNotice('')
         setSelectedNodeId(null)
+        setEditItemId(null)
+        onSampleStarted?.()
+      } else if (trialLaunch.mode === 'draft') {
+        setTrialDraft(trialLaunch.draft)
+        setLevers(DEFAULT_TRIAL_LEVERS)
+        setInputOpen(false)
+        setShowRawPreview(false)
+        setGentleNotice('')
+        setSelectedNodeId(null)
+        setEditItemId(null)
         onSampleStarted?.()
       } else {
         setInputOpen(true)
@@ -1389,90 +1401,43 @@ export function createWorkbenchSankeyComponent({
                   jsx('rect', { x: 898, y: 356, width: 8, height: 40, rx: 4, fill: '#FDBA74', opacity: 0.55 }, 'n12'),
                 ],
               }, 'blueprint'),
-              // 居中磨砂白浮卡：建档后「桑基图玩一玩」甜枣双轨入口 + 正式上传退路
+              // 居中干净只读空态卡（严格遵守「左对话操作、右侧工作台纯展示」原则，不在右侧抢占主操作按钮）
               jsx('div', {
+                'data-qianlai-sankey-empty-status': 'true',
                 style: {
                   position: 'relative',
                   zIndex: 2,
-                  maxWidth: 468,
-                  width: 'min(468px, 94%)',
-                  background: 'rgba(255, 255, 255, 0.93)',
+                  maxWidth: 440,
+                  width: 'min(440px, 92%)',
+                  background: 'rgba(255, 255, 255, 0.94)',
                   backdropFilter: 'blur(10px)',
                   WebkitBackdropFilter: 'blur(10px)',
                   border: `1px solid ${V11.line}`,
-                  borderRadius: 16,
+                  borderRadius: 14,
                   padding: '22px 24px',
-                  boxShadow: '0 14px 40px rgba(24, 34, 24, 0.08)',
+                  boxShadow: '0 8px 24px rgba(26, 28, 26, 0.06)',
                   textAlign: 'center',
                   display: 'flex',
                   flexDirection: 'column',
                   alignItems: 'center',
-                  gap: 9,
+                  gap: 8,
                 },
                 children: [
                   jsx('span', {
-                    style: {
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: 6,
-                      padding: '3px 10px',
-                      borderRadius: 999,
-                      background: V11.greenTint,
-                      border: `1px solid ${V11.greenBorder}`,
-                      color: '#1E7311',
-                      fontSize: 11.5,
-                      fontWeight: 700,
-                    },
+                    style: { ...v11BadgeStyle('done'), fontSize: 12 },
                     children: [
-                      jsx('span', { 'aria-hidden': true, style: { width: 6, height: 6, borderRadius: '50%', background: '#36A820' } }),
-                      '建档完成 · 先体验公司资金流向图',
+                      jsx('span', { 'aria-hidden': true, style: { width: 6, height: 6, borderRadius: '50%', background: V11.greenDeep } }),
+                      '建档完成 · 实时看板就绪',
                     ],
                   }),
                   jsx('strong', {
-                    style: { fontSize: 16.5, fontWeight: 800, color: V11.ink, letterSpacing: '-0.02em', marginTop: 2 },
+                    style: { fontSize: 16.5, fontWeight: 700, color: V11.ink, letterSpacing: '-0.02em', marginTop: 2 },
                     children: displayModel.emptyHeadline || '本月还没有已入账的收入与支出',
                   }),
                   jsx('p', {
-                    style: { margin: '0 0 6px', fontSize: 12.5, color: V11.body, lineHeight: 1.65 },
-                    children: '先用 3 秒看看公司钱怎么流、多招人或降本后净利剩多少——体验全程在独立沙盘运行，绝不写入正式账本。',
+                    style: { margin: 0, fontSize: 13, color: V11.muted, lineHeight: 1.6 },
+                    children: '在左侧对话点新手引导体验，或直接把发票与银行流水拖进左侧对话，这里将实时亮起公司资金流向图。',
                   }),
-                  jsx('div', {
-                    style: { display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10, flexWrap: 'wrap', marginTop: 2 },
-                    children: [
-                      jsx('button', {
-                        type: 'button',
-                        className: 'ql-btn-primary',
-                        'data-qianlai-sankey-try-sample': true,
-                        onClick: startSampleTrial,
-                        style: { ...V11_PRIMARY_BUTTON, padding: '8px 18px', fontSize: 13 },
-                        children: '用示例 3 秒体验',
-                      }),
-                      jsx('button', {
-                        type: 'button',
-                        className: 'ql-btn-soft',
-                        'data-qianlai-sankey-try-input': true,
-                        onClick: () => setInputOpen(true),
-                        style: { ...V11_SOFT_GREEN_BUTTON, padding: '8px 15px', fontSize: 13 },
-                        children: '发我的截图 / 口述试试',
-                      }),
-                    ],
-                  }),
-                  onPickFiles ? jsx('button', {
-                    type: 'button',
-                    'data-qianlai-sankey-upload-formal': true,
-                    onClick: onPickFiles,
-                    style: {
-                      marginTop: 4,
-                      border: 'none',
-                      background: 'transparent',
-                      color: V11.muted,
-                      fontSize: 12,
-                      cursor: 'pointer',
-                      textDecoration: 'underline',
-                      textUnderlineOffset: 3,
-                    },
-                    children: '已有本月正规发票 / 流水？直接上传本月材料入账 ›',
-                  }) : null,
                 ],
               }, 'empty-card'),
             ],

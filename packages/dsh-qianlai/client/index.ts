@@ -1916,7 +1916,7 @@ export function apply(ctx: ClientContext) {
   registerMaterialArchiveChat(ctx, { jsx, useState, useRef, usePreset, toolResultText, buttonStyle, panelSectionStyle })
   registerPayrollForm(ctx, { jsx, useId, usePreset, useState, toolResultText, panelSectionStyle, buttonStyle,
     OnboardingDateInput, QianlaiSelect, sendOnboardingReply })
-  const dockApi = registerWorkbenchDock(ctx, { jsx, useEffect, useState, usePreset, workbenchClient })
+  const dockApi = registerWorkbenchDock(ctx, { jsx, useEffect, useState, useRef, usePreset, workbenchClient })
   WorkbenchHeaderPill = dockApi.WorkbenchHeaderPill
   useWorkbenchState = dockApi.useWorkbenchState
   const startTaxFilingCheck = async (

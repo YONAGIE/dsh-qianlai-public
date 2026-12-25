@@ -1,5 +1,10 @@
 import { dismissOnboardingBrief } from './onboarding-brief.js'
-import { completeOnboardingPracticeTask, isPracticeTaskId } from './onboarding-practice.js'
+import {
+  completeOnboardingPracticeTask,
+  dismissOnboardingPracticeGuide,
+  isPracticeTaskId,
+  skipOnboardingSankeyStep,
+} from './onboarding-practice.js'
 import { inspectZhangjie, type OnboardingHostServices, type OnboardingSessions } from './onboarding-rpc.js'
 import type { LoadedPack } from './pack.js'
 import { PERIOD_KEY, refuse } from './period.js'
@@ -72,6 +77,20 @@ export function registerWorkbench(
         }
         const reqPeriod = typeof payload.periodKey === 'string' && PERIOD_KEY.test(payload.periodKey) ? payload.periodKey : undefined
         return reply(completeOnboardingPracticeTask(store, payload.taskId, now(), {
+          ...(reqPeriod ? { activePeriod: reqPeriod } : {}),
+          pack,
+        }))
+      }
+      if (action === 'practice-skip-sankey') {
+        const reqPeriod = typeof payload.periodKey === 'string' && PERIOD_KEY.test(payload.periodKey) ? payload.periodKey : undefined
+        return reply(skipOnboardingSankeyStep(store, now(), {
+          ...(reqPeriod ? { activePeriod: reqPeriod } : {}),
+          pack,
+        }))
+      }
+      if (action === 'practice-dismiss-guide') {
+        const reqPeriod = typeof payload.periodKey === 'string' && PERIOD_KEY.test(payload.periodKey) ? payload.periodKey : undefined
+        return reply(dismissOnboardingPracticeGuide(store, now(), {
           ...(reqPeriod ? { activePeriod: reqPeriod } : {}),
           pack,
         }))

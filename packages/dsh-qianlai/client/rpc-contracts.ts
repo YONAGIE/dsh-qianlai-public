@@ -145,6 +145,19 @@ export interface WorkbenchRpcPracticeCompleteRequest {
   readonly sessionId: string
   readonly action: 'practice-complete'
   readonly taskId: PracticeTaskId
+  readonly periodKey?: string
+}
+
+export interface WorkbenchRpcPracticeSkipSankeyRequest {
+  readonly sessionId: string
+  readonly action: 'practice-skip-sankey'
+  readonly periodKey?: string
+}
+
+export interface WorkbenchRpcPracticeDismissGuideRequest {
+  readonly sessionId: string
+  readonly action: 'practice-dismiss-guide'
+  readonly periodKey?: string
 }
 
 export interface WorkbenchRpcBriefingRequest {
@@ -179,6 +192,8 @@ export interface RpcMethodMap {
       | WorkbenchRpcDownloadRequest
       | WorkbenchRpcDismissBriefRequest
       | WorkbenchRpcPracticeCompleteRequest
+      | WorkbenchRpcPracticeSkipSankeyRequest
+      | WorkbenchRpcPracticeDismissGuideRequest
       | WorkbenchRpcBriefingRequest
       | WorkbenchRpcSankeyTrialRequest
     response:
@@ -188,6 +203,7 @@ export interface RpcMethodMap {
       | ({ readonly accepted: true } & SankeyTrialParseResult)
       | { readonly accepted: true; readonly dismissedAt: string }
       | { readonly accepted: true; readonly taskId: PracticeTaskId; readonly practice: OnboardingPracticeState }
+      | { readonly accepted: true; readonly practice: OnboardingPracticeState }
       | RpcRefusal
   }
   'qianlai/company-onboarding': {
@@ -295,6 +311,10 @@ export interface ClientContext {
 
 export type JsxFn = (type: unknown, props: Record<string, unknown>, key?: string | number) => unknown
 
+export type SankeyTrialLaunchRequest =
+  | { readonly mode: 'sample' | 'input'; readonly seq: number }
+  | { readonly mode: 'draft'; readonly draft: SankeyTrialDraft; readonly seq: number }
+
 export interface WorkbenchClientState {
   readonly loading: boolean
   readonly error: string
@@ -304,7 +324,7 @@ export interface WorkbenchClientState {
   readonly initialized: boolean
   readonly briefOpen: boolean
   readonly briefMode: 'steps' | 'onepage'
-  readonly trialLaunch: { readonly mode: 'sample' | 'input'; readonly seq: number } | null
+  readonly trialLaunch: SankeyTrialLaunchRequest | null
   readonly workingStatus: { readonly active: boolean; readonly label: string } | null
   readonly liveDelta: {
     readonly seq: number
@@ -334,7 +354,10 @@ export interface WorkbenchClientApi {
   ): Promise<WorkBriefingResult | RpcRefusal>
   runSankeyTrial(sessionId: string, payload: Record<string, unknown>): Promise<unknown>
   openSankeyTrial(sessionId: string, mode?: 'sample' | 'input'): void
+  launchSankeyTrialDraft(sessionId: string, draft: SankeyTrialDraft): void
   completePracticeTask(sessionId: string, taskId: PracticeTaskId): Promise<unknown>
+  skipSankeyPracticeStep(sessionId: string): Promise<unknown>
+  dismissPracticeGuide(sessionId: string): Promise<unknown>
   setWorkingStatus(sessionId: string, status: { readonly active: boolean; readonly label: string } | null): void
   clearLiveDelta(sessionId: string): void
   clearTrialLaunch(sessionId: string): void
