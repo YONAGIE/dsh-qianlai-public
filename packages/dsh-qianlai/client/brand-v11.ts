@@ -405,6 +405,31 @@ const GLOBAL_CSS = `
   transform: translateY(-2px);
   box-shadow: inset 0 1px 0 #FFFFFF, 0 3px 8px rgba(72, 87, 65, 0.06), 0 12px 24px -14px rgba(72, 87, 65, 0.22) !important;
 }
+.ql-brief-card-hover {
+  transition: transform 170ms ease, box-shadow 170ms ease, border-color 170ms ease;
+}
+.ql-brief-card-hover:hover {
+  transform: translateY(-1px);
+  border-color: #CFE2C1 !important;
+  box-shadow: inset 0 1px 0 #FFFFFF, 0 4px 12px rgba(72, 87, 65, 0.06), 0 12px 24px -14px rgba(72, 87, 65, 0.20) !important;
+}
+.ql-rhythm-cell-btn {
+  transition: transform 130ms ease, box-shadow 130ms ease, filter 130ms ease;
+  user-select: none;
+}
+.ql-rhythm-cell-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 3px 8px rgba(26, 28, 26, 0.10);
+}
+@keyframes ql-radar-beacon {
+  0%, 100% { opacity: 0.42; transform: scale(1); }
+  50% { opacity: 0.1; transform: scale(1.65); }
+}
+.ql-radar-beacon {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: ql-radar-beacon 2.1s ease-in-out infinite;
+}
 .ql-pill-tab:hover:not(:disabled):not([aria-selected="true"]) {
   background: rgba(255, 255, 255, 0.62) !important;
 }
@@ -467,9 +492,9 @@ const GLOBAL_CSS = `
 }
 .ql-live-changed { animation: ql-live-card-glow 1.9s ease-out 3; border-color: #5CBB3A !important; background: #EEF4E7 !important; }
 @media (prefers-reduced-motion: reduce) {
-  .ql-live-dot, .ql-live-changed, .ql-live-strip-working, .ql-live-strip-updated { animation: none !important; }
+  .ql-live-dot, .ql-live-changed, .ql-live-strip-working, .ql-live-strip-updated, .ql-radar-beacon { animation: none !important; }
   .ql-live-strip-working::after { animation: none !important; display: none !important; }
-  .ql-brief-entry:hover, .ql-sankey-kpi-card:hover, .ql-menu-card:hover { transform: none !important; }
+  .ql-brief-entry:hover, .ql-sankey-kpi-card:hover, .ql-menu-card:hover, .ql-brief-card-hover:hover, .ql-rhythm-cell-btn:hover { transform: none !important; }
 }
 /* 右侧所有二级子页：限制超宽留白、保护半屏不裁切，并随容器宽窄自动放大字号 */
 .ql-subpage {

@@ -458,6 +458,7 @@ describe('t11 确定性老板工作汇报（月报 / 周报 / 工具与 RPC / �
 
     const onChangeScope = vi.fn()
     const onClose = vi.fn()
+    const onActionPrompt = vi.fn()
     const renderModal = makeStatefulModal()
     const tree1 = renderModal({
       open: true,
@@ -467,6 +468,7 @@ describe('t11 确定性老板工作汇报（月报 / 周报 / 工具与 RPC / �
       briefing,
       onChangeScope,
       onClose,
+      onActionPrompt,
     })
     const text1 = collectText(tree1)
     expect(text1).toContain('本期财税诊断报告')
@@ -487,10 +489,10 @@ describe('t11 确定性老板工作汇报（月报 / 周报 / 工具与 RPC / �
     ;(weekTab!.props.onClick as () => void)()
     expect(onChangeScope).toHaveBeenCalledWith('week')
 
-    // 翻至第 2 页（02 红线与减免），验证五维参考分、非官方声明、法定减免与 30 万免税线月度柱状图
+    // 翻至第 2 页（02 红线与减免），验证大号五维互动雷达、非官方声明、法定减免与 30 万免税线月度柱状图
     const nextBtn1 = btns1.find(b => b.props['data-qianlai-briefing-next'])!
     ;(nextBtn1.props.onClick as () => void)()
-    const tree2 = renderModal({ open: true, scope: 'month', loading: false, error: '', briefing, onChangeScope, onClose })
+    const tree2 = renderModal({ open: true, scope: 'month', loading: false, error: '', briefing, onChangeScope, onClose, onActionPrompt })
     const text2 = collectText(tree2)
     expect(text2).toContain('五维财税健康参考分')
     expect(text2).toContain('非税务机关官方纳税信用评级')
@@ -498,22 +500,27 @@ describe('t11 确定性老板工作汇报（月报 / 周报 / 工具与 RPC / �
 
     const qToggle = collectButtons(tree2).find(b => b.props['data-qianlai-quarter-view-toggle'])!
     ;(qToggle.props.onClick as () => void)()
-    const treeBars = renderModal({ open: true, scope: 'month', loading: false, error: '', briefing, onChangeScope, onClose })
+    const treeBars = renderModal({ open: true, scope: 'month', loading: false, error: '', briefing, onChangeScope, onClose, onActionPrompt })
     expect(collectText(treeBars)).toContain('11月')
 
-    // 翻至第 3 页（03 税务预警）与第 4 页（04 工作清单）
+    // 翻至第 3 页（03 税务预警）与第 4 页（04 工作清单），验证待处理项一键回左对话办理
     ;(collectButtons(treeBars).find(b => b.props['data-qianlai-briefing-next'])!.props.onClick as () => void)()
-    const tree3 = renderModal({ open: true, scope: 'month', loading: false, error: '', briefing, onChangeScope, onClose })
+    const tree3 = renderModal({ open: true, scope: 'month', loading: false, error: '', briefing, onChangeScope, onClose, onActionPrompt })
     expect(collectText(tree3)).toContain('03 税务情况预警')
 
     ;(collectButtons(tree3).find(b => b.props['data-qianlai-briefing-next'])!.props.onClick as () => void)()
-    const tree4 = renderModal({ open: true, scope: 'month', loading: false, error: '', briefing, onChangeScope, onClose })
+    const tree4 = renderModal({ open: true, scope: 'month', loading: false, error: '', briefing, onChangeScope, onClose, onActionPrompt })
     expect(collectText(tree4)).toContain('04 张姐日常工作清单')
+    const checklistActionBtn = collectButtons(tree4).find(b => b.props['data-qianlai-checklist-action'])
+    if (checklistActionBtn) {
+      ;(checklistActionBtn.props.onClick as () => void)()
+      expect(onActionPrompt).toHaveBeenCalled()
+    }
 
-    // 切换到 Tab 2 全年法定节奏（直白中文标签 + 本月重点预告）并勾选「只看需我出面」
+    // 切换到 Tab 2 全年法定节奏（直白中文标签 + 本月重点预告），点击待办格弹出居中浮层并可直接去对话处理
     const rhythmTabBtn = collectButtons(tree4).find(b => b.props['data-qianlai-briefing-goto-rhythm'])!
     ;(rhythmTabBtn.props.onClick as () => void)()
-    const treeRhythm = renderModal({ open: true, scope: 'month', loading: false, error: '', briefing, onChangeScope, onClose })
+    const treeRhythm = renderModal({ open: true, scope: 'month', loading: false, error: '', briefing, onChangeScope, onClose, onActionPrompt })
     const rhythmTxt = collectText(treeRhythm)
     expect(rhythmTxt).toContain('本月（12 月）重点关注')
     expect(rhythmTxt).toContain('法定报税红线')
@@ -521,9 +528,20 @@ describe('t11 确定性老板工作汇报（月报 / 周报 / 工具与 RPC / �
     expect(rhythmTxt).toContain('2026 年 · 动态办税日历')
     expect(rhythmTxt).toContain('不报')
 
+    // 点 12 月「对公银行流水核对（待上传）」格弹出防截断浮层，并验证存在「去对话上传处理 ›」按钮
+    const bankCellBtn = collectButtons(treeRhythm).find(b => b.props['data-qianlai-rhythm-cell'] === 'bank_recon-12')
+    expect(bankCellBtn).toBeDefined()
+    ;(bankCellBtn!.props.onClick as () => void)()
+    const treeOverlay = renderModal({ open: true, scope: 'month', loading: false, error: '', briefing, onChangeScope, onClose, onActionPrompt })
+    const rhythmActBtn = collectButtons(treeOverlay).find(b => b.props['data-qianlai-rhythm-action'] === 'true')
+    expect(rhythmActBtn).toBeDefined()
+    const beforeCalls = onActionPrompt.mock.calls.length
+    ;(rhythmActBtn!.props.onClick as () => void)()
+    expect(onActionPrompt.mock.calls.length).toBe(beforeCalls + 1)
+
     const needMeBtn = collectButtons(treeRhythm).find(b => b.props['data-qianlai-rhythm-need-me'])!
     ;(needMeBtn.props.onClick as () => void)()
-    const treeNeedMe = renderModal({ open: true, scope: 'month', loading: false, error: '', briefing, onChangeScope, onClose })
+    const treeNeedMe = renderModal({ open: true, scope: 'month', loading: false, error: '', briefing, onChangeScope, onClose, onActionPrompt })
     expect(collectText(treeNeedMe)).not.toContain('03 张姐全托管')
 
     // 仅录收入、尚未录成本费用时：顶部结论不得误写「本月净利润（净利率 100.0%）」，应如实写「暂估结余」

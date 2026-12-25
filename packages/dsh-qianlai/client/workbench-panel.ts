@@ -1400,6 +1400,12 @@ export function createWorkbenchPanelComponents({
             setBriefingLoading(false)
             setBriefingOpen(false)
           },
+          onActionPrompt: (prompt: string, label: string) => {
+            briefingSeq.current += 1
+            setBriefingLoading(false)
+            setBriefingOpen(false)
+            workbenchClient.runAction(sessionId, { label, intent: 'send-prompt', prompt })
+          },
         }) : null,
         jsx(TaxFilingModal, {
           item: taxGuideItem,
