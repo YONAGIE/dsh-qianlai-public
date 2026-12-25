@@ -422,6 +422,8 @@ export function createWorkbenchSankeyComponent({
     const fileInputRef = useRef<HTMLInputElement | null>(null)
     const proseInputRef = useRef<HTMLInputElement | null>(null)
     const highlightRef = useRef<ReadonlySet<number> | null>(null)
+    const lastHoverRef = useRef<HoverState | null>(null)
+    if (hover) lastHoverRef.current = hover
     const trialDraftRef = useRef<SankeyTrialDraft | null>(null)
     trialDraftRef.current = trialDraft
     const prevFormalEmptyRef = useRef<boolean>(model.mode === 'empty')
@@ -958,6 +960,7 @@ export function createWorkbenchSankeyComponent({
 
     const trialInputBox = inputOpen ? jsx('div', {
       'data-qianlai-sankey-trial-input': true,
+      className: 'ql-drawer-down',
       style: {
         padding: '9px 14px',
         background: V11.paper,
@@ -1311,6 +1314,7 @@ export function createWorkbenchSankeyComponent({
         // 模拟原始手记对照区（点「查看模拟原稿」时展开，强化 3 秒看懂的反差感）
         isTrial && showRawPreview && trialDraft?.rawPreviewLines?.length ? jsx('div', {
           'data-qianlai-sankey-raw-preview': true,
+          className: 'ql-drawer-down',
           style: {
             padding: '10px 16px',
             background: '#FFFEF8',
@@ -1481,6 +1485,7 @@ export function createWorkbenchSankeyComponent({
             jsx('span', { style: { fontSize: 11.5, fontWeight: 700, color: V11.muted }, children: '动一动试试：' }),
             jsx('button', {
               type: 'button',
+              className: levers.extraHeadcount > 0 ? 'ql-btn-primary' : 'ql-btn-ghost',
               'data-qianlai-lever': 'hire',
               onClick: () => setLevers(prev => ({ ...prev, extraHeadcount: prev.extraHeadcount === 2 ? 0 : 2 })),
               style: {
@@ -1489,10 +1494,11 @@ export function createWorkbenchSankeyComponent({
                 fontSize: 11.5,
                 borderRadius: 999,
               },
-              children: levers.extraHeadcount > 0 ? '✓ 多招 2 人 (+¥3万/月)' : '+ 多招 2 人 (+¥3万)',
+              children: levers.extraHeadcount > 0 ? '✓ 多招 2 人 (+¥3万)' : '+ 多招 2 人 (+¥3万)',
             }),
             jsx('button', {
               type: 'button',
+              className: levers.extraDeals > 0 ? 'ql-btn-primary' : 'ql-btn-ghost',
               'data-qianlai-lever': 'deal',
               onClick: () => setLevers(prev => ({ ...prev, extraDeals: prev.extraDeals === 1 ? 0 : 1 })),
               style: {
@@ -1505,6 +1511,7 @@ export function createWorkbenchSankeyComponent({
             }),
             jsx('button', {
               type: 'button',
+              className: levers.opexCutPct > 0 ? 'ql-btn-primary' : 'ql-btn-ghost',
               'data-qianlai-lever': 'cut',
               onClick: () => setLevers(prev => ({ ...prev, opexCutPct: prev.opexCutPct === 15 ? 0 : 15 })),
               style: {
@@ -1763,7 +1770,7 @@ export function createWorkbenchSankeyComponent({
                         const srcNode = layout.nodeMap.get(lk.source)
                         const tgtNode = layout.nodeMap.get(lk.target)
                         return jsx('g', {
-                          style: { opacity: hit ? 1 : 0.13, transition: 'opacity 180ms ease', cursor: 'pointer' },
+                          style: { opacity: hit ? 1 : 0.13, transition: 'opacity 240ms cubic-bezier(0.22, 1, 0.36, 1)', cursor: 'pointer' },
                           onMouseEnter: (ev: MouseEvent) => {
                             const pos = calcTipCoords(ev)
                             setHover({
@@ -1786,6 +1793,7 @@ export function createWorkbenchSankeyComponent({
                               d: polyD,
                               fill: `url(#ql-skg-${lk.idx})`,
                               fillOpacity: activeLinks ? (hit ? 0.45 : 0.09) : lk.dashed ? 0.15 : 0.23,
+                              style: { transition: 'fill-opacity 240ms ease' },
                             }, 'body'),
                             ...fibers,
                             jsx('path', {
@@ -1875,7 +1883,7 @@ export function createWorkbenchSankeyComponent({
                         return jsx('g', {
                           'data-qianlai-sankey-node': n.id,
                           'data-qianlai-sankey-uncertain': n.uncertain ? 'true' : undefined,
-                          style: { opacity: hit ? 1 : 0.24, transition: 'opacity 180ms ease', cursor: 'pointer' },
+                          style: { opacity: hit ? 1 : 0.24, transition: 'opacity 240ms cubic-bezier(0.22, 1, 0.36, 1)', cursor: 'pointer' },
                           onMouseEnter: (ev: MouseEvent) => {
                             const pos = calcTipCoords(ev)
                             setHover({
@@ -1922,6 +1930,7 @@ export function createWorkbenchSankeyComponent({
                                     : n.tone === 'hub'
                                       ? { stroke: '#9AE36D', strokeWidth: 1.2 }
                                       : {}),
+                              style: { transition: 'stroke 200ms ease, stroke-width 200ms ease, fill-opacity 200ms ease' },
                             }, 'bar'),
                             ...labelEls,
                           ],
@@ -1944,44 +1953,51 @@ export function createWorkbenchSankeyComponent({
                 ],
               }),
 
-              hover ? jsx('div', {
-                role: 'tooltip',
-                style: {
-                  position: 'absolute',
-                  left: hover.tipX,
-                  top: hover.tipY,
-                  zIndex: 20,
-                  pointerEvents: 'none',
-                  background: 'rgba(18, 22, 18, 0.95)',
-                  color: '#F4F8F2',
-                  border: '1px solid rgba(154,227,109,0.55)',
-                  borderRadius: 12,
-                  padding: '9px 12px',
-                  minWidth: 210,
-                  maxWidth: 270,
-                  boxShadow: '0 14px 36px rgba(0,0,0,0.28)',
-                  fontSize: 12,
-                  lineHeight: 1.55,
-                },
-                children: [
-                  jsx('div', {
-                    style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, marginBottom: 4 },
-                    children: [
-                      jsx('strong', { style: { fontSize: 13, color: '#FFFFFF' }, children: hover.tipTitle }),
-                      jsx('span', { className: 'ql-num', style: { color: V11.green, fontWeight: 800 }, children: hover.tipAmount }),
-                    ],
-                  }),
-                  jsx('div', { style: { color: '#CFD9CC' }, children: hover.tipBody }),
-                  jsx('div', { style: { marginTop: 5, fontSize: 11, color: V11.green }, children: hover.tipHint }),
-                ],
-              }) : null,
+              lastHoverRef.current ? (() => {
+                const tip = hover ?? lastHoverRef.current!
+                return jsx('div', {
+                  role: hover ? 'tooltip' : undefined,
+                  'aria-hidden': !hover,
+                  className: 'ql-sankey-tooltip',
+                  style: {
+                    position: 'absolute',
+                    left: 0,
+                    top: 0,
+                    transform: `translate3d(${Math.round(tip.tipX)}px, ${Math.round(tip.tipY)}px, 0) scale(${hover ? 1 : 0.96})`,
+                    opacity: hover ? 1 : 0,
+                    zIndex: 20,
+                    pointerEvents: 'none',
+                    background: 'rgba(18, 22, 18, 0.95)',
+                    color: '#F4F8F2',
+                    border: '1px solid rgba(154,227,109,0.55)',
+                    borderRadius: 12,
+                    padding: '9px 12px',
+                    minWidth: 210,
+                    maxWidth: 270,
+                    boxShadow: '0 14px 36px rgba(0,0,0,0.28)',
+                    fontSize: 12,
+                    lineHeight: 1.55,
+                  },
+                  children: [
+                    jsx('div', {
+                      style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, marginBottom: 4 },
+                      children: [
+                        jsx('strong', { style: { fontSize: 13, color: '#FFFFFF' }, children: tip.tipTitle }),
+                        jsx('span', { className: 'ql-num', style: { color: V11.green, fontWeight: 800 }, children: tip.tipAmount }),
+                      ],
+                    }),
+                    jsx('div', { style: { color: '#CFD9CC' }, children: tip.tipBody }),
+                    jsx('div', { style: { marginTop: 5, fontSize: 11, color: V11.green }, children: tip.tipHint }),
+                  ],
+                })
+              })() : null,
             ],
           }),
 
         // 图内点击下钻抽屉（正式态看凭证构成 + 一键向张姐深度测算；沙盘态看组成 + 原地核对标黄金额）
         selectedNode ? jsx('div', {
           'data-qianlai-sankey-drill': selectedNode.id,
-          className: 'ql-sankey-drill',
+          className: 'ql-sankey-drill ql-drawer-up',
           style: {
             padding: '10px 16px',
             background: selectedNode.uncertain ? '#FFFBF0' : '#F8FAF7',

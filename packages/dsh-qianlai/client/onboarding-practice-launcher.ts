@@ -136,6 +136,7 @@ export function createOnboardingPracticeLauncher({
     return jsx('section', {
       'aria-label': '新手演练快捷清单',
       'data-qianlai-practice-launcher': 'true',
+      className: 'ql-drawer-down',
       style: {
         ...V11_SURFACE_CARD,
         padding: '16px 18px',
@@ -180,6 +181,7 @@ export function createOnboardingPracticeLauncher({
                 justifyContent: 'space-between',
                 gap: 10,
                 flexWrap: 'wrap',
+                transition: 'background-color 240ms ease, border-color 240ms ease',
               },
               children: [
                 jsx('div', {
@@ -241,6 +243,7 @@ export function createOnboardingPracticeLauncher({
                   justifyContent: 'space-between',
                   gap: 10,
                   flexWrap: 'wrap',
+                  transition: 'background-color 240ms ease, border-color 240ms ease',
                 },
                 children: [
                   jsx('div', {

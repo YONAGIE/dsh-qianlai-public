@@ -86,6 +86,7 @@ export function createTaxFilingModal({
       'aria-modal': true,
       'aria-label': `${item.title} 应填底稿与办理步骤`,
       'data-qianlai-tax-filing-modal': 'true',
+      className: 'ql-overlay-backdrop',
       onClick: (ev: { target: unknown; currentTarget: unknown }) => {
         if (ev.target === ev.currentTarget) onClose()
       },
@@ -102,6 +103,7 @@ export function createTaxFilingModal({
         boxSizing: 'border-box',
       },
       children: jsx('div', {
+        className: 'ql-overlay-card',
         style: {
           width: 'min(720px, 100%)',
           maxHeight: 'min(88vh, 800px)',

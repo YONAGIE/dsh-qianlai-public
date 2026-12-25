@@ -1417,6 +1417,7 @@ export function TaxSandboxPanel({ state }: { state: TaxSandboxHostState }) {
           role: 'dialog',
           'aria-modal': true,
           'aria-label': '官方页签保底截图',
+          className: 'ql-overlay-backdrop',
           onClick: (event: MouseEvent) => { if (event.target === event.currentTarget) setSnapshotOpen(false) },
           style: {
             position: 'fixed',
@@ -1531,6 +1532,7 @@ export function TaxSandboxPanel({ state }: { state: TaxSandboxHostState }) {
         role: 'dialog',
         'aria-modal': true,
         'aria-label': '税务沙箱高清互动视图',
+        className: 'ql-overlay-backdrop',
         onClick: (event: MouseEvent) => { if (event.target === event.currentTarget) setExpanded(false) },
         style: {
           position: 'fixed',

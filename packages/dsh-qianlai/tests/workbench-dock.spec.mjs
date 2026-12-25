@@ -201,7 +201,7 @@ describe('C-6 conversation.input.dock 行动条与顶栏进度丸', () => {
     const closedTree = render()
     const toggleBtn = collectButtons(closedTree).find(b => b['data-qianlai-dock-pending-toggle'] === 'true')
     expect(toggleBtn).toBeDefined()
-    expect(toggleBtn.children).toBe('待确认 (2) ▾')
+    expect(collectText(toggleBtn).trim()).toBe('待确认 (2)')
 
     // 点击「待确认 (2) ▾」在左对话弹出待确认抽屉，不拉起右侧边栏
     toggleBtn.onClick()
@@ -413,7 +413,7 @@ describe('C-6 conversation.input.dock 行动条与顶栏进度丸', () => {
     expect(collectText(treeDismissed)).not.toContain('先看公司资金流向图')
     expect(collectText(treeDismissed)).not.toContain('体验 5 项日常财税')
     const pendingAfter = collectButtons(treeDismissed).find(b => b['data-qianlai-dock-pending-toggle'] === 'true')
-    expect(pendingAfter?.children).toBe('待确认 (1) ▾')
+    expect(collectText(pendingAfter).trim()).toBe('待确认 (1)')
     pendingAfter.onClick()
     expect(openSidebar).not.toHaveBeenCalled()
     const singlePendingTree = render()

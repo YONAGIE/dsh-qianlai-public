@@ -1,4 +1,5 @@
 import {
+  qlIcon,
   V11,
   V11_GHOST_BUTTON,
   V11_INK_BUTTON,
@@ -729,15 +730,28 @@ export function registerWorkbenchDock(
                     padding: '6px 12px',
                     fontSize: 13,
                     maxWidth: '100%',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 5,
                   }
                 : {
                     ...V11_GHOST_BUTTON,
                     padding: '6px 12px',
                     fontSize: 13,
                     maxWidth: '100%',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 5,
                   },
               children: showPendingSecondary
-                ? (pendingDrawerOpen ? `收起待确认 (${attentionCount})` : `待确认 (${attentionCount}) ▾`)
+                ? [
+                    pendingDrawerOpen ? `收起待确认 (${attentionCount})` : `待确认 (${attentionCount})`,
+                    jsx('span', {
+                      'aria-hidden': true,
+                      className: pendingDrawerOpen ? 'ql-chevron is-open' : 'ql-chevron',
+                      children: qlIcon(jsx, 'down', 13),
+                    }),
+                  ]
                 : dock.secondaryLabel + ' ›',
             }) : null,
             jsx('button', {
@@ -824,6 +838,7 @@ export function registerWorkbenchDock(
           role: 'region',
           'aria-label': '对话内待确认事项清单',
           'data-qianlai-dock-pending-drawer': 'true',
+          className: 'ql-drawer-up',
           style: {
             ...V11_SURFACE_CARD,
             width: '100%',

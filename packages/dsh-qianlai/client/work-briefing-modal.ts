@@ -52,7 +52,8 @@ function renderRadarSvg(
   centerMain: string,
   centerSub: string,
   activeDimId: BriefingRadarDimension['id'] | null,
-  onSelectDim: (id: BriefingRadarDimension['id']) => void,
+  beamAngleDeg: number,
+  onSelectDim: (id: BriefingRadarDimension['id'], index: number) => void,
 ) {
   const cx = 195
   const cy = 152
@@ -72,23 +73,51 @@ function renderRadarSvg(
   })
   const dataPolygon = dataCoords.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ')
 
+  const activeIdx = Math.max(0, dimensions.findIndex(d => d.id === activeDimId))
+  const activeDim = dimensions[activeIdx]
+  const [activeX, activeY] = dataCoords[activeIdx] ?? [cx, cy - maxR]
+  const activeIsDeduct = Boolean(activeDim && !activeDim.pending && activeDim.deduct > 0)
+  const activeColor = activeDim?.pending ? V11.tagGray : (activeIsDeduct ? V11.coralDeep : V11.greenDeep)
+  const activeGlow = activeIsDeduct ? 'rgba(229, 96, 63, 0.18)' : 'rgba(92, 187, 58, 0.22)'
+
+  // 扇形光束路径（指向正上方 0°，再通过 GPU 旋转平滑扫向目标顶点，绝不硬跳）
+  const beamHalfRad = (24 * Math.PI) / 180
+  const bx1 = Math.sin(-beamHalfRad) * maxR
+  const by1 = -Math.cos(-beamHalfRad) * maxR
+  const bx2 = Math.sin(beamHalfRad) * maxR
+  const by2 = -Math.cos(beamHalfRad) * maxR
+  const beamWedgePath = `M 0 0 L ${bx1.toFixed(1)} ${by1.toFixed(1)} A ${maxR} ${maxR} 0 0 1 ${bx2.toFixed(1)} ${by2.toFixed(1)} Z`
+
   return jsx('svg', {
     viewBox: '0 0 390 306',
     role: 'img',
     'aria-label': `五维财税健康参考分雷达图：${centerMain}`,
-    style: { display: 'block', width: '100%', maxWidth: 400, height: 'auto', margin: '0 auto', userSelect: 'none' },
+    style: { display: 'block', width: '100%', maxWidth: 396, height: 'auto', margin: '0 auto', userSelect: 'none' },
     children: [
       jsx('defs', {
-        children: jsx('radialGradient', {
-          id: 'ql-radar-fill-grad',
-          cx: '50%',
-          cy: '45%',
-          r: '60%',
-          children: [
-            jsx('stop', { offset: '0%', stopColor: V11.green, stopOpacity: 0.42 }, 's0'),
-            jsx('stop', { offset: '100%', stopColor: V11.greenDeep, stopOpacity: 0.18 }, 's1'),
-          ],
-        }),
+        children: [
+          jsx('radialGradient', {
+            id: 'ql-radar-fill-grad',
+            cx: '50%',
+            cy: '45%',
+            r: '60%',
+            children: [
+              jsx('stop', { offset: '0%', stopColor: V11.green, stopOpacity: 0.4 }, 's0'),
+              jsx('stop', { offset: '100%', stopColor: V11.greenDeep, stopOpacity: 0.16 }, 's1'),
+            ],
+          }, 'fill-grad'),
+          jsx('linearGradient', {
+            id: 'ql-radar-beam-grad',
+            x1: '0%',
+            y1: '100%',
+            x2: '0%',
+            y2: '0%',
+            children: [
+              jsx('stop', { offset: '0%', stopOpacity: 0.04, style: { stopColor: activeColor, transition: 'stop-color 280ms ease' } }, 'b0'),
+              jsx('stop', { offset: '100%', stopOpacity: 0.24, style: { stopColor: activeColor, transition: 'stop-color 280ms ease' } }, 'b1'),
+            ],
+          }, 'beam-grad'),
+        ],
       }, 'defs'),
       ...rings.map((r, idx) => jsx('polygon', {
         points: polygonPoints(r),
@@ -96,50 +125,117 @@ function renderRadarSvg(
         stroke: idx === rings.length - 1 ? V11.line : V11.lineSoft,
         strokeWidth: idx === rings.length - 1 ? 1.3 : 1,
       }, `ring-${idx}`)),
+      // 连续旋转雷达扫光扇区 + 中心指针射线（沿最短弧平滑旋转）
+      jsx('g', {
+        transform: `translate(${cx}, ${cy})`,
+        style: { pointerEvents: 'none' },
+        children: jsx('g', {
+          className: 'ql-radar-beam',
+          style: { transform: `rotate(${beamAngleDeg}deg)` },
+          children: [
+            jsx('path', { d: beamWedgePath, fill: 'url(#ql-radar-beam-grad)' }, 'wedge'),
+            jsx('line', {
+              x1: 0,
+              y1: 0,
+              x2: 0,
+              y2: -maxR,
+              stroke: activeColor,
+              strokeWidth: 2,
+              strokeOpacity: 0.62,
+              strokeLinecap: 'round',
+              style: { transition: 'stroke 260ms ease' },
+            }, 'spoke'),
+          ],
+        }),
+      }, 'sweep-beam'),
       ...dimensions.map((d, i) => {
         const [ax, ay] = polarPoint(cx, cy, maxR, i, total)
-        const isActive = d.id === activeDimId
         return jsx('line', {
+          className: 'ql-radar-axis',
           x1: cx,
           y1: cy,
           x2: ax.toFixed(1),
           y2: ay.toFixed(1),
-          stroke: isActive ? (d.deduct > 0 ? V11.coralDeep : V11.greenDeep) : V11.lineSoft,
-          strokeWidth: isActive ? 2 : 1.1,
-          strokeOpacity: isActive ? 0.72 : 1,
+          stroke: V11.lineSoft,
+          strokeWidth: 1.1,
         }, `axis-${d.id}`)
       }),
       jsx('polygon', {
         points: dataPolygon,
         fill: 'url(#ql-radar-fill-grad)',
         stroke: V11.greenDeep,
-        strokeWidth: 2.4,
+        strokeWidth: 2.3,
         strokeLinejoin: 'round',
         strokeDasharray: dimensions.some(d => d.pending) ? '5 3' : undefined,
       }, 'data-poly'),
+      // 单个持久游标光环：通过 CSS transform 平滑滑行到当前激活顶点，彻底消灭硬跳闪烁
+      jsx('g', {
+        className: 'ql-radar-cursor',
+        'data-qianlai-radar-cursor': activeDim?.id ?? '',
+        style: {
+          transform: `translate(${activeX.toFixed(1)}px, ${activeY.toFixed(1)}px)`,
+          pointerEvents: 'none',
+        },
+        children: [
+          jsx('circle', {
+            cx: 0,
+            cy: 0,
+            r: 13.5,
+            fill: activeGlow,
+            stroke: activeColor,
+            strokeWidth: 1.5,
+            strokeOpacity: 0.85,
+            style: { transition: 'fill 260ms ease, stroke 260ms ease' },
+          }, 'halo-outer'),
+          jsx('circle', {
+            cx: 0,
+            cy: 0,
+            r: 7.5,
+            fill: 'none',
+            stroke: V11.white,
+            strokeWidth: 1.8,
+          }, 'halo-inner'),
+        ],
+      }, 'active-cursor'),
       ...dimensions.map((d, i) => {
         const [px, py] = dataCoords[i]!
-        const [lx, ly] = polarPoint(cx, cy, maxR + 27, i, total)
+        const [lx, ly] = polarPoint(cx, cy, maxR + 28, i, total)
         const anchor = Math.abs(lx - cx) < 16 ? 'middle' : lx > cx ? 'start' : 'end'
         const isActive = d.id === activeDimId
         const isDeduct = !d.pending && d.deduct > 0
         const dotColor = d.pending ? V11.tagGray : (isDeduct ? V11.coralDeep : V11.greenDeep)
+        // 无死区 72° 连续扇形感应热区（鼠标绕雷达滑行无缝连续追踪，绝不断档）
+        const sectorHalf = Math.PI / total
+        const baseAngle = -Math.PI / 2 + (i * 2 * Math.PI) / total
+        const a0 = baseAngle - sectorHalf
+        const a1 = baseAngle + sectorHalf
+        const rIn = 34
+        const rOut = 148
+        const sx0 = cx + Math.cos(a0) * rIn
+        const sy0 = cy + Math.sin(a0) * rIn
+        const sx1 = cx + Math.cos(a0) * rOut
+        const sy1 = cy + Math.sin(a0) * rOut
+        const sx2 = cx + Math.cos(a1) * rOut
+        const sy2 = cy + Math.sin(a1) * rOut
+        const sx3 = cx + Math.cos(a1) * rIn
+        const sy3 = cy + Math.sin(a1) * rIn
+        const sectorHitPath = `M ${sx0.toFixed(1)} ${sy0.toFixed(1)} L ${sx1.toFixed(1)} ${sy1.toFixed(1)} A ${rOut} ${rOut} 0 0 1 ${sx2.toFixed(1)} ${sy2.toFixed(1)} L ${sx3.toFixed(1)} ${sy3.toFixed(1)} A ${rIn} ${rIn} 0 0 0 ${sx0.toFixed(1)} ${sy0.toFixed(1)} Z`
         return jsx('g', {
           'data-qianlai-radar-vertex': d.id,
           role: 'button',
           tabIndex: 0,
           'aria-label': `查看${d.label}维度详情`,
-          onClick: () => onSelectDim(d.id),
-          onMouseEnter: () => onSelectDim(d.id),
+          onClick: () => onSelectDim(d.id, i),
+          onMouseEnter: () => onSelectDim(d.id, i),
           onKeyDown: (ev: KeyboardEvent) => {
             if (ev.key === 'Enter' || ev.key === ' ') {
               ev.preventDefault()
-              onSelectDim(d.id)
+              onSelectDim(d.id, i)
             }
           },
           style: { cursor: 'pointer', outline: 'none' },
           children: [
-            // 透明大点击热区，鼠标轻扫或点击顶点极易触发
+            jsx('path', { d: sectorHitPath, fill: 'transparent' }, `sector-${d.id}`),
             jsx('circle', { cx: px.toFixed(1), cy: py.toFixed(1), r: 22, fill: 'transparent' }, `hit-${d.id}`),
             isDeduct ? jsx('circle', {
               className: 'ql-radar-beacon',
@@ -148,39 +244,37 @@ function renderRadarSvg(
               r: 10,
               fill: V11.coral,
             }, `beacon-${d.id}`) : null,
-            isActive ? jsx('circle', {
-              cx: px.toFixed(1),
-              cy: py.toFixed(1),
-              r: 10.5,
-              fill: isDeduct ? 'rgba(229, 96, 63, 0.16)' : 'rgba(92, 187, 58, 0.2)',
-              stroke: dotColor,
-              strokeWidth: 1.4,
-            }, `ring-active-${d.id}`) : null,
             jsx('circle', {
+              className: 'ql-radar-dot',
               cx: px.toFixed(1),
               cy: py.toFixed(1),
-              r: isActive ? 6.2 : 5.2,
+              r: isActive ? 6 : 5,
               fill: d.pending ? V11.white : dotColor,
               stroke: d.pending ? V11.tagGray : V11.white,
               strokeWidth: 2,
               strokeDasharray: d.pending ? '2 1.5' : undefined,
             }, `dot-${d.id}`),
+            // 锁定固定字号 13.5px 避免悬停切换时文字尺寸抖动，只用颜色与透明度平滑过渡
             jsx('text', {
+              className: 'ql-radar-label',
               x: lx.toFixed(1),
               y: (ly + 4).toFixed(1),
               textAnchor: anchor,
-              fontSize: isActive ? 14 : 13,
-              fontWeight: isActive ? 800 : 700,
+              fontSize: 13.5,
+              fontWeight: 800,
               fill: d.pending ? V11.muted : (isActive && isDeduct ? V11.danger : V11.ink),
+              opacity: isActive ? 1 : 0.78,
               children: d.pending ? `${d.label}·待核` : d.label,
             }, `lbl-${d.id}`),
             !d.pending && d.score !== null ? jsx('text', {
+              className: 'ql-radar-label',
               x: lx.toFixed(1),
-              y: (ly + 19).toFixed(1),
+              y: (ly + 20).toFixed(1),
               textAnchor: anchor,
-              fontSize: 11.5,
+              fontSize: 12,
               fontWeight: 700,
               fill: isDeduct ? V11.danger : V11.muted,
+              opacity: isActive ? 1 : 0.72,
               style: { fontVariantNumeric: 'tabular-nums' },
               children: isDeduct ? `${d.score}分 (-${d.deduct})` : `${d.score}分`,
             }, `sc-${d.id}`) : null,
@@ -194,7 +288,7 @@ function renderRadarSvg(
         fontSize: 25,
         fontWeight: 800,
         fill: V11.ink,
-        style: { fontVariantNumeric: 'tabular-nums' },
+        style: { fontVariantNumeric: 'tabular-nums', pointerEvents: 'none' },
         children: centerMain,
       }, 'center-main'),
       jsx('text', {
@@ -204,6 +298,7 @@ function renderRadarSvg(
         fontSize: 12.5,
         fontWeight: 600,
         fill: V11.muted,
+        style: { pointerEvents: 'none' },
         children: centerSub,
       }, 'center-sub'),
     ],
@@ -226,6 +321,7 @@ function renderGaugeRingSvg(jsx: JsxFn, pct: number, status: 'safe' | 'warn' | '
     children: [
       jsx('circle', { cx: 50, cy: 50, r, fill: 'none', stroke: track, strokeWidth: 9 }, 'bg'),
       jsx('circle', {
+        className: 'ql-gauge-arc',
         cx: 50,
         cy: 50,
         r,
@@ -381,13 +477,16 @@ export function createWorkBriefingModal({
   }) {
     const [activeTab, setActiveTab] = useState('diagnostics' as BriefingTab)
     const [diagPage, setDiagPage] = useState(0)
+    const [slideDir, setSlideDir] = useState('next' as 'next' | 'prev')
     const [demoPreview, setDemoPreview] = useState(false)
     const [quarterView, setQuarterView] = useState('ring' as 'ring' | 'bars')
     const [radarDetailOpen, setRadarDetailOpen] = useState(false)
     const [selectedRadarDimId, setSelectedRadarDimId] = useState(null as BriefingRadarDimension['id'] | null)
+    const [radarBeamAngle, setRadarBeamAngle] = useState(null as number | null)
     const [selectedBreakdownId, setSelectedBreakdownId] = useState(null as string | null)
     const [selectedBarMonth, setSelectedBarMonth] = useState(null as string | null)
     const [onlyNeedMe, setOnlyNeedMe] = useState(false)
+    const [hoveredRhythm, setHoveredRhythm] = useState(null as { rowId: string; month: number } | null)
     const [selectedCell, setSelectedCell] = useState(null as { rowName: string; rowId: string; cell: RhythmCell } | null)
 
     const effectiveBriefing: WorkBriefingResult | null = demoPreview
@@ -401,17 +500,26 @@ export function createWorkBriefingModal({
 
     const pageCount = diag ? 4 : 2
 
+    const goToDiagPage = (nextPage: number) => {
+      const clamped = Math.max(0, Math.min(pageCount - 1, nextPage))
+      setSlideDir(clamped >= diagPage ? 'next' : 'prev')
+      setDiagPage(clamped)
+    }
+
     useEffect(() => {
       if (!open) {
         setActiveTab('diagnostics')
         setDiagPage(0)
+        setSlideDir('next')
         setDemoPreview(false)
         setQuarterView('ring')
         setRadarDetailOpen(false)
         setSelectedRadarDimId(null)
+        setRadarBeamAngle(null)
         setSelectedBreakdownId(null)
         setSelectedBarMonth(null)
         setOnlyNeedMe(false)
+        setHoveredRhythm(null)
         setSelectedCell(null)
       }
     }, [open])
@@ -429,8 +537,10 @@ export function createWorkBriefingModal({
         }
         if (activeTab !== 'diagnostics' || isRealEmpty || selectedCell) return
         if (ev.key === 'ArrowRight') {
+          setSlideDir('next')
           setDiagPage(prev => Math.min(pageCount - 1, prev + 1))
         } else if (ev.key === 'ArrowLeft') {
+          setSlideDir('prev')
           setDiagPage(prev => Math.max(0, prev - 1))
         }
       }
@@ -845,8 +955,9 @@ export function createWorkBriefingModal({
                               borderRadius: 999,
                               background: toneBarColor(b.tone),
                               opacity: focused ? 1 : 0.35,
+                              transform: selectedBreakdownId === b.id ? 'scaleY(1.18)' : 'scaleY(1)',
                               cursor: 'pointer',
-                              transition: 'opacity 140ms ease',
+                              transition: 'opacity 200ms ease, transform 200ms cubic-bezier(0.22, 1, 0.36, 1)',
                             },
                           }, `seg-${b.id}`)
                         }),
@@ -855,6 +966,7 @@ export function createWorkBriefingModal({
                         style: { display: 'flex', flexWrap: 'wrap', gap: '8px 12px', fontSize: 13.5, color: V11.body },
                         children: overview.breakdown.map(b => {
                           const isSelected = selectedBreakdownId === b.id
+                          const isDimmed = Boolean(selectedBreakdownId && !isSelected)
                           return jsx('button', {
                             type: 'button',
                             className: 'ql-num',
@@ -865,15 +977,17 @@ export function createWorkBriefingModal({
                               display: 'inline-flex',
                               alignItems: 'center',
                               gap: 6,
-                              fontWeight: isSelected ? 750 : 600,
+                              fontWeight: 650,
                               padding: '4px 10px',
                               borderRadius: 999,
                               border: `1px solid ${isSelected ? V11.greenBorder : V11.hairline}`,
                               background: isSelected ? V11.greenTint : V11.paper,
                               color: V11.ink,
+                              opacity: isDimmed ? 0.55 : 1,
                               font: 'inherit',
                               fontSize: 13,
                               cursor: 'pointer',
+                              transition: 'background-color 200ms ease, border-color 200ms ease, opacity 200ms ease',
                             },
                             children: [
                               jsx('span', { style: { width: 9, height: 9, borderRadius: 999, background: toneBarColor(b.tone) } }),
@@ -928,6 +1042,7 @@ export function createWorkBriefingModal({
                               jsx('div', {
                                 style: { height: 7, borderRadius: 999, background: V11.lineSoft, overflow: 'hidden' },
                                 children: jsx('div', {
+                                  className: 'ql-progress-fill',
                                   style: {
                                     width: `${pctW}%`,
                                     height: '100%',
@@ -950,10 +1065,25 @@ export function createWorkBriefingModal({
       ]
 
       if (diag) {
-        // ==================== 第 2 页：02 红线与减免（全高撑满 + 大号可点击五维雷达 + 交互刻度环/柱状图） ====================
+        // ==================== 第 2 页：02 红线与减免（全高撑满 + 连续扫光五维雷达 + 3D 翻转刻度环/柱状图） ====================
         const dims = diag.healthRadar.dimensions
         const defaultDim = dims.find(d => !d.pending && d.deduct > 0) ?? dims.find(d => d.pending) ?? dims[0] ?? null
         const activeDim = (selectedRadarDimId ? dims.find(d => d.id === selectedRadarDimId) : null) ?? defaultDim
+        const activeDimIndex = Math.max(0, dims.findIndex(d => d.id === activeDim?.id))
+        const defaultBeamDeg = activeDimIndex * (360 / Math.max(1, dims.length))
+        const currentBeamDeg = radarBeamAngle ?? defaultBeamDeg
+        const handleSelectRadarDim = (id: BriefingRadarDimension['id'], idx: number) => {
+          setSelectedRadarDimId(id)
+          const targetDeg = idx * (360 / Math.max(1, dims.length))
+          setRadarBeamAngle(prev => {
+            const base = prev ?? defaultBeamDeg
+            const currMod = ((base % 360) + 360) % 360
+            let delta = targetDeg - currMod
+            if (delta > 180) delta -= 360
+            if (delta < -180) delta += 360
+            return base + delta
+          })
+        }
         const activeDimAction = activeDim ? resolveRadarAction(activeDim, effectiveBriefing.periodKey) : null
         const vatMonths = diag.taxThresholds.quarterVat.months
         const activeBar = (selectedBarMonth ? vatMonths.find(m => m.month === selectedBarMonth) : null) ?? vatMonths[vatMonths.length - 1] ?? null
@@ -1043,6 +1173,7 @@ export function createWorkBriefingModal({
                       }),
                       radarDetailOpen
                         ? jsx('div', {
+                            className: 'ql-soft-fade',
                             'data-qianlai-radar-detail-panel': 'true',
                             style: { display: 'grid', gap: 8, flex: '1 1 auto', alignContent: 'start' },
                             children: dims.map(dim => {
@@ -1085,63 +1216,94 @@ export function createWorkBriefingModal({
                             }),
                           })
                         : jsx('div', {
-                            style: { display: 'flex', flexDirection: 'column', gap: 12, flex: '1 1 auto', justifyContent: 'center' },
+                            className: 'ql-soft-fade',
+                            style: { display: 'flex', flexDirection: 'column', gap: 12, flex: '1 1 auto', justifyContent: 'space-between' },
                             children: [
-                              renderRadarSvg(
-                                jsx,
-                                dims,
-                                diag.healthRadar.overallScore !== null ? `${diag.healthRadar.overallScore} 分` : `已核 ${diag.healthRadar.evaluatedCount}/5 维`,
-                                diag.healthRadar.overallScore !== null ? '5 维综合参考' : '缺项不造假分',
-                                activeDim?.id ?? null,
-                                id => setSelectedRadarDimId(id),
-                              ),
-                              // 选中维度实时诊断卡（带一键去对话修复）
+                              jsx('div', {
+                                style: { flex: '1 1 auto', display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 280 },
+                                children: renderRadarSvg(
+                                  jsx,
+                                  dims,
+                                  diag.healthRadar.overallScore !== null ? `${diag.healthRadar.overallScore} 分` : `已核 ${diag.healthRadar.evaluatedCount}/5 维`,
+                                  diag.healthRadar.overallScore !== null ? '5 维综合参考' : '缺项不造假分',
+                                  activeDim?.id ?? null,
+                                  currentBeamDeg,
+                                  handleSelectRadarDim,
+                                ),
+                              }),
+                              // 选中维度实时诊断卡：严格锁定固定高度 98px，切换任意顶点雷达图 0.0px 位移、零跳动！
                               activeDim ? jsx('div', {
                                 'data-qianlai-radar-active-card': activeDim.id,
                                 style: {
+                                  height: 98,
+                                  boxSizing: 'border-box',
                                   padding: '12px 14px',
-                                  borderRadius: 12,
+                                  borderRadius: 13,
                                   background: activeDim.deduct > 0 ? V11.coralTint : V11.paper,
                                   border: `1px solid ${activeDim.deduct > 0 ? V11.coralBorder : V11.hairline}`,
-                                  display: 'grid',
+                                  display: 'flex',
+                                  flexDirection: 'column',
+                                  justifyContent: 'center',
                                   gap: 6,
+                                  flexShrink: 0,
+                                  overflow: 'hidden',
+                                  transition: 'background-color 260ms cubic-bezier(0.22, 1, 0.36, 1), border-color 260ms cubic-bezier(0.22, 1, 0.36, 1)',
                                 },
-                                children: [
-                                  jsx('div', {
-                                    style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' },
-                                    children: [
-                                      jsx('div', {
-                                        style: { display: 'inline-flex', alignItems: 'center', gap: 7 },
-                                        children: [
-                                          jsx('span', {
-                                            'aria-hidden': true,
-                                            style: {
-                                              width: 8,
-                                              height: 8,
-                                              borderRadius: '50%',
-                                              background: activeDim.pending ? V11.tagGray : (activeDim.deduct > 0 ? V11.coralDeep : V11.greenDeep),
-                                            },
-                                          }),
-                                          jsx('strong', { style: { fontSize: 14, color: V11.ink }, children: activeDim.label }),
-                                          jsx('span', {
-                                            className: 'ql-num',
-                                            style: { fontSize: 12.5, fontWeight: 750, color: activeDim.deduct > 0 ? V11.danger : V11.body },
-                                            children: activeDim.pending ? '待核验' : (activeDim.deduct > 0 ? `${activeDim.score} 分（扣 ${activeDim.deduct} 分）` : `${activeDim.score} 分 · 良好`),
-                                          }),
-                                        ],
-                                      }),
-                                      canActInChat && activeDimAction ? jsx('button', {
-                                        type: 'button',
-                                        className: 'ql-btn-primary',
-                                        'data-qianlai-radar-fix-btn': activeDim.id,
-                                        onClick: () => triggerChatAction(activeDimAction.prompt, activeDimAction.label),
-                                        style: { ...V11_PRIMARY_BUTTON, padding: '4px 11px', fontSize: 12 },
-                                        children: activeDimAction.label,
-                                      }) : null,
-                                    ],
-                                  }),
-                                  jsx('span', { style: { fontSize: 13, color: V11.body, lineHeight: 1.5 }, children: activeDim.summary }),
-                                ],
+                                children: jsx('div', {
+                                  className: 'ql-soft-fade',
+                                  style: { display: 'grid', gap: 5 },
+                                  children: [
+                                    jsx('div', {
+                                      style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, minHeight: 26 },
+                                      children: [
+                                        jsx('div', {
+                                          style: { display: 'inline-flex', alignItems: 'center', gap: 7, minWidth: 0 },
+                                          children: [
+                                            jsx('span', {
+                                              'aria-hidden': true,
+                                              style: {
+                                                width: 8,
+                                                height: 8,
+                                                borderRadius: '50%',
+                                                background: activeDim.pending ? V11.tagGray : (activeDim.deduct > 0 ? V11.coralDeep : V11.greenDeep),
+                                                flexShrink: 0,
+                                              },
+                                            }),
+                                            jsx('strong', { style: { fontSize: 14, color: V11.ink, whiteSpace: 'nowrap' }, children: activeDim.label }),
+                                            jsx('span', {
+                                              className: 'ql-num',
+                                              style: { fontSize: 12.5, fontWeight: 750, color: activeDim.deduct > 0 ? V11.danger : V11.body, whiteSpace: 'nowrap' },
+                                              children: activeDim.pending ? '待核验' : (activeDim.deduct > 0 ? `${activeDim.score} 分（扣 ${activeDim.deduct} 分）` : `${activeDim.score} 分 · 良好`),
+                                            }),
+                                          ],
+                                        }),
+                                        canActInChat && activeDimAction ? jsx('button', {
+                                          type: 'button',
+                                          className: 'ql-btn-primary',
+                                          'data-qianlai-radar-fix-btn': activeDim.id,
+                                          onClick: () => triggerChatAction(activeDimAction.prompt, activeDimAction.label),
+                                          style: { ...V11_PRIMARY_BUTTON, padding: '4px 11px', fontSize: 12, whiteSpace: 'nowrap', flexShrink: 0 },
+                                          children: activeDimAction.label,
+                                        }) : jsx('span', {
+                                          style: { fontSize: 11.5, color: V11.muted, whiteSpace: 'nowrap', flexShrink: 0 },
+                                          children: '状态正常',
+                                        }),
+                                      ],
+                                    }),
+                                    jsx('span', {
+                                      style: {
+                                        fontSize: 13,
+                                        color: V11.body,
+                                        lineHeight: 1.45,
+                                        display: '-webkit-box',
+                                        WebkitLineClamp: 2,
+                                        WebkitBoxOrient: 'vertical',
+                                        overflow: 'hidden',
+                                      },
+                                      children: activeDim.summary,
+                                    }),
+                                  ],
+                                }, `active-body-${activeDim.id}`),
                               }) : null,
                             ],
                           }),
@@ -1199,77 +1361,119 @@ export function createWorkBriefingModal({
                               }),
                             ],
                           }),
-                          quarterView === 'ring'
-                            ? jsx('div', {
-                                onClick: () => setQuarterView('bars'),
-                                title: '点击切换月度柱状图',
-                                style: { display: 'flex', alignItems: 'center', gap: 18, cursor: 'pointer' },
-                                children: [
-                                  renderGaugeRingSvg(jsx, diag.taxThresholds.quarterVat.usedPct, diag.taxThresholds.quarterVat.status, `${diag.taxThresholds.quarterVat.usedPct}%`, 100),
-                                  jsx('div', {
-                                    style: { display: 'grid', gap: 6, flex: 1, minWidth: 0 },
-                                    children: [
-                                      jsx('strong', { className: 'ql-num', style: { fontSize: 18, fontWeight: 800, color: V11.ink }, children: `已用 ¥${diag.taxThresholds.quarterVat.usedYuan} / ¥300,000.00` }),
-                                      jsx('div', {
-                                        style: { height: 8, borderRadius: 999, background: V11.paper, border: `1px solid ${V11.hairline}`, overflow: 'hidden', position: 'relative' },
-                                        children: jsx('div', {
-                                          style: {
-                                            width: `${Math.max(diag.taxThresholds.quarterVat.usedPct > 0 ? 4 : 0, Math.min(100, diag.taxThresholds.quarterVat.usedPct))}%`,
-                                            height: '100%',
-                                            borderRadius: 999,
-                                            background: diag.taxThresholds.quarterVat.status === 'danger' ? V11.coralDeep : V11.greenGrad,
-                                          },
-                                        }),
-                                      }),
-                                      jsx('span', { className: 'ql-num', style: { fontSize: 14, color: V11.body, fontWeight: 650 }, children: `剩余免征空间 ¥${diag.taxThresholds.quarterVat.remainingYuan}` }),
-                                      jsx('span', { style: { fontSize: 12.5, color: V11.muted }, children: `普票/未开票 ¥${diag.taxThresholds.quarterVat.ordinarySalesYuan} · 专票 ¥${diag.taxThresholds.quarterVat.specialSalesYuan}` }),
-                                    ],
-                                  }),
-                                ],
-                              })
-                            : jsx('div', {
-                                'data-qianlai-quarter-bars': 'true',
-                                style: { display: 'grid', gap: 8 },
-                                children: [
-                                  jsx('div', {
-                                    style: { display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 12, alignItems: 'end', height: 108, paddingTop: 6 },
-                                    children: vatMonths.map(pt => {
-                                      const isSel = activeBar?.month === pt.month
-                                      return jsx('button', {
-                                        type: 'button',
-                                        onMouseEnter: () => setSelectedBarMonth(pt.month),
-                                        onClick: () => setSelectedBarMonth(pt.month),
-                                        style: {
-                                          border: `1px solid ${isSel ? V11.greenBorder : 'transparent'}`,
-                                          borderRadius: 10,
-                                          background: isSel ? V11.greenTint : 'transparent',
-                                          padding: '6px 4px',
-                                          display: 'grid',
-                                          justifyItems: 'center',
-                                          gap: 5,
-                                          cursor: 'pointer',
-                                          font: 'inherit',
-                                        },
-                                        children: [
-                                          jsx('span', { className: 'ql-num', style: { fontSize: 13, color: V11.ink, fontWeight: 750 }, children: `¥${pt.amountYuan.replace(/\.00$/, '')}` }),
-                                          jsx('div', {
-                                            style: { width: 40, height: 52, borderRadius: 8, background: V11.lineSoft, display: 'flex', alignItems: 'flex-end', overflow: 'hidden' },
-                                            children: jsx('div', {
-                                              style: { width: '100%', height: `${Math.max(pt.pctOfMax > 0 ? 12 : 0, pt.pctOfMax)}%`, background: isSel ? V11.greenDeep : V11.green, borderRadius: 8 },
-                                            }),
+                          // 真实 3D 透视翻转舞台（正反面固定等高，翻转过程连续丝滑、零布局跳动）
+                          jsx('div', {
+                            style: { perspective: '960px', minHeight: 126, position: 'relative' },
+                            children: jsx('div', {
+                              className: 'ql-flip-inner',
+                              'data-qianlai-quarter-flipped': quarterView === 'bars' ? 'true' : 'false',
+                              style: {
+                                minHeight: 126,
+                                transform: quarterView === 'bars' ? 'rotateY(180deg)' : 'rotateY(0deg)',
+                              },
+                              children: [
+                                // 正面：刻度进度环 + 水平进度滑轨
+                                jsx('div', {
+                                  className: 'ql-flip-face',
+                                  onClick: () => setQuarterView('bars'),
+                                  title: '点击 3D 翻转查看月度柱状图',
+                                  style: {
+                                    position: 'absolute',
+                                    inset: 0,
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: 18,
+                                    cursor: 'pointer',
+                                    pointerEvents: quarterView === 'ring' ? 'auto' : 'none',
+                                  },
+                                  children: [
+                                    renderGaugeRingSvg(jsx, diag.taxThresholds.quarterVat.usedPct, diag.taxThresholds.quarterVat.status, `${diag.taxThresholds.quarterVat.usedPct}%`, 100),
+                                    jsx('div', {
+                                      style: { display: 'grid', gap: 6, flex: 1, minWidth: 0 },
+                                      children: [
+                                        jsx('strong', { className: 'ql-num', style: { fontSize: 18, fontWeight: 800, color: V11.ink }, children: `已用 ¥${diag.taxThresholds.quarterVat.usedYuan} / ¥300,000.00` }),
+                                        jsx('div', {
+                                          style: { height: 8, borderRadius: 999, background: V11.paper, border: `1px solid ${V11.hairline}`, overflow: 'hidden', position: 'relative' },
+                                          children: jsx('div', {
+                                            className: 'ql-progress-fill',
+                                            style: {
+                                              width: `${Math.max(diag.taxThresholds.quarterVat.usedPct > 0 ? 4 : 0, Math.min(100, diag.taxThresholds.quarterVat.usedPct))}%`,
+                                              height: '100%',
+                                              borderRadius: 999,
+                                              background: diag.taxThresholds.quarterVat.status === 'danger' ? V11.coralDeep : V11.greenGrad,
+                                            },
                                           }),
-                                          jsx('span', { style: { fontSize: 13, fontWeight: 700, color: isSel ? V11.ink : V11.muted }, children: pt.label }),
-                                        ],
-                                      }, pt.month)
+                                        }),
+                                        jsx('span', { className: 'ql-num', style: { fontSize: 14, color: V11.body, fontWeight: 650 }, children: `剩余免征空间 ¥${diag.taxThresholds.quarterVat.remainingYuan}` }),
+                                        jsx('span', { style: { fontSize: 12.5, color: V11.muted }, children: `普票/未开票 ¥${diag.taxThresholds.quarterVat.ordinarySalesYuan} · 专票 ¥${diag.taxThresholds.quarterVat.specialSalesYuan}` }),
+                                      ],
                                     }),
-                                  }),
-                                  activeBar ? jsx('span', {
-                                    className: 'ql-num',
-                                    style: { fontSize: 12.5, color: V11.body, fontWeight: 600 },
-                                    children: `${activeBar.label}计税销售额 ¥${activeBar.amountYuan}（点击柱子切换月份查看）`,
-                                  }) : null,
-                                ],
-                              }),
+                                  ],
+                                }, 'face-front'),
+                                // 背面：月度柱状图（平滑悬停高亮）
+                                jsx('div', {
+                                  className: 'ql-flip-face',
+                                  'data-qianlai-quarter-bars': 'true',
+                                  style: {
+                                    position: 'absolute',
+                                    inset: 0,
+                                    transform: 'rotateY(180deg)',
+                                    display: 'flex',
+                                    flexDirection: 'column',
+                                    justifyContent: 'space-between',
+                                    gap: 4,
+                                    pointerEvents: quarterView === 'bars' ? 'auto' : 'none',
+                                  },
+                                  children: [
+                                    jsx('div', {
+                                      style: { display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 12, alignItems: 'end', height: 102 },
+                                      children: vatMonths.map(pt => {
+                                        const isSel = activeBar?.month === pt.month
+                                        return jsx('button', {
+                                          type: 'button',
+                                          onMouseEnter: () => setSelectedBarMonth(pt.month),
+                                          onClick: () => setSelectedBarMonth(pt.month),
+                                          style: {
+                                            border: `1px solid ${isSel ? V11.greenBorder : 'transparent'}`,
+                                            borderRadius: 10,
+                                            background: isSel ? V11.greenTint : 'transparent',
+                                            padding: '5px 4px',
+                                            display: 'grid',
+                                            justifyItems: 'center',
+                                            gap: 4,
+                                            cursor: 'pointer',
+                                            font: 'inherit',
+                                            transition: 'background-color 200ms ease, border-color 200ms ease',
+                                          },
+                                          children: [
+                                            jsx('span', { className: 'ql-num', style: { fontSize: 12.5, color: V11.ink, fontWeight: 750 }, children: `¥${pt.amountYuan.replace(/\.00$/, '')}` }),
+                                            jsx('div', {
+                                              style: { width: 38, height: 48, borderRadius: 8, background: V11.lineSoft, display: 'flex', alignItems: 'flex-end', overflow: 'hidden' },
+                                              children: jsx('div', {
+                                                style: {
+                                                  width: '100%',
+                                                  height: `${Math.max(pt.pctOfMax > 0 ? 12 : 0, pt.pctOfMax)}%`,
+                                                  background: isSel ? V11.greenDeep : V11.green,
+                                                  borderRadius: 8,
+                                                  transition: 'height 360ms cubic-bezier(0.22, 1, 0.36, 1), background-color 200ms ease',
+                                                },
+                                              }),
+                                            }),
+                                            jsx('span', { style: { fontSize: 12.5, fontWeight: 700, color: isSel ? V11.ink : V11.muted }, children: pt.label }),
+                                          ],
+                                        }, pt.month)
+                                      }),
+                                    }),
+                                    activeBar ? jsx('span', {
+                                      className: 'ql-num',
+                                      style: { fontSize: 12.5, color: V11.body, fontWeight: 600 },
+                                      children: `${activeBar.label}计税销售额 ¥${activeBar.amountYuan}（点击或悬停柱子切换月份）`,
+                                    }) : null,
+                                  ],
+                                }, 'face-back'),
+                              ],
+                            }),
+                          }),
                           jsx('p', { style: { margin: 0, fontSize: 12, color: V11.muted, lineHeight: 1.5 }, children: diag.taxThresholds.quarterVat.ruleNote }),
                         ],
                       }),
@@ -1299,6 +1503,7 @@ export function createWorkBriefingModal({
                               jsx('div', {
                                 style: { height: 7, borderRadius: 999, background: V11.paper, border: `1px solid ${V11.hairline}`, overflow: 'hidden' },
                                 children: jsx('div', {
+                                  className: 'ql-progress-fill',
                                   style: {
                                     width: `${Math.max(diag.taxThresholds.rolling12m500w.usedPct > 0 ? 4 : 0, Math.min(100, diag.taxThresholds.rolling12m500w.usedPct))}%`,
                                     height: '100%',
@@ -1782,6 +1987,7 @@ export function createWorkBriefingModal({
 
       return jsx('div', {
         'data-qianlai-rhythm-tab': 'true',
+        className: selectedCell ? 'ql-rhythm-stage is-receded' : 'ql-rhythm-stage',
         style: { display: 'flex', flexDirection: 'column', gap: 11, flex: '1 1 auto', minHeight: 0 },
         children: [
           // 顶部直白大字摘要：本月重点（可点芯片直达处理）+ 下月预告
@@ -1917,16 +2123,18 @@ export function createWorkBriefingModal({
                       ...Array.from({ length: 12 }, (_, idx) => {
                         const m = idx + 1
                         const isCurr = m === rhythm.currentMonth
+                        const isColHot = hoveredRhythm?.month === m
                         return jsx('th', {
                           className: 'ql-num',
                           style: {
                             padding: '10px 4px',
                             textAlign: 'center',
                             fontSize: isCurr ? 13.5 : 12.5,
-                            fontWeight: isCurr ? 800 : 600,
-                            color: isCurr ? V11.ink : V11.muted,
-                            background: isCurr ? V11.greenTint : V11.paper,
+                            fontWeight: isCurr ? 800 : 650,
+                            color: isCurr || isColHot ? V11.ink : V11.muted,
+                            background: isCurr ? V11.greenTint : (isColHot ? V11.greenTint : V11.paper),
                             minWidth: isCurr ? 76 : 48,
+                            transition: 'background-color 160ms ease, color 160ms ease',
                           },
                           children: isCurr ? `${m}月·今` : `${m}月`,
                         }, `mh-${m}`)
@@ -1944,45 +2152,60 @@ export function createWorkBriefingModal({
                         children: `${String(tierIdx + 1).padStart(2, '0')} ${tier.title} · ${tier.subtitle}`,
                       }),
                     }, `tier-${tier.key}`),
-                    ...tier.rows.map(row => jsx('tr', {
-                      style: { borderTop: `1px solid ${V11.lineSoft}` },
-                      children: [
-                        jsx('td', {
-                          style: { padding: '7px 14px', color: V11.ink },
-                          children: jsx('div', {
-                            style: { display: 'flex', alignItems: 'center', gap: 8 },
-                            children: [
-                              jsx('span', { style: { ...v11BadgeStyle('neutral'), fontSize: 11.5, padding: '2px 8px' }, children: row.freq }),
-                              jsx('span', { style: { fontSize: 13.5, fontWeight: 700 }, children: row.name }),
-                            ],
-                          }),
-                        }),
-                        ...row.cells.map(cell => {
-                          const isCurr = cell.month === rhythm.currentMonth
-                          const isSelected = selectedCell?.rowId === row.id && selectedCell.cell.month === cell.month
-                          return jsx('td', {
-                            style: {
-                              padding: '5px 3px',
-                              textAlign: 'center',
-                              background: isCurr ? 'rgba(238, 244, 231, 0.72)' : 'transparent',
-                            },
-                            children: jsx('button', {
-                              type: 'button',
-                              className: 'ql-rhythm-cell-btn',
-                              'data-qianlai-rhythm-cell': `${row.id}-${cell.month}`,
-                              disabled: cell.state === 'before-start',
-                              title: `${row.name} · ${rhythm.year}年${cell.month}月：${cell.label}`,
-                              onClick: () => setSelectedCell({ rowName: row.name, rowId: row.id, cell }),
-                              style: {
-                                ...cellStyle(cell, isCurr),
-                                ...(isSelected ? { outline: `2px solid ${V11.ink}`, outlineOffset: 1 } : {}),
-                              },
-                              children: rhythmCellShortTag(cell),
+                    ...tier.rows.map(row => {
+                      const isRowHot = hoveredRhythm?.rowId === row.id
+                      return jsx('tr', {
+                        onMouseLeave: () => setHoveredRhythm(prev => (prev?.rowId === row.id ? null : prev)),
+                        style: {
+                          borderTop: `1px solid ${V11.lineSoft}`,
+                          background: isRowHot ? 'rgba(238, 244, 231, 0.45)' : 'transparent',
+                          transition: 'background-color 160ms ease',
+                        },
+                        children: [
+                          jsx('td', {
+                            style: { padding: '7px 14px', color: V11.ink },
+                            children: jsx('div', {
+                              style: { display: 'flex', alignItems: 'center', gap: 8 },
+                              children: [
+                                jsx('span', { style: { ...v11BadgeStyle('neutral'), fontSize: 11.5, padding: '2px 8px' }, children: row.freq }),
+                                jsx('span', { style: { fontSize: 13.5, fontWeight: 700 }, children: row.name }),
+                              ],
                             }),
-                          }, `${row.id}-${cell.month}`)
-                        }),
-                      ],
-                    }, row.id)),
+                          }),
+                          ...row.cells.map(cell => {
+                            const isCurr = cell.month === rhythm.currentMonth
+                            const isColHot = hoveredRhythm?.month === cell.month
+                            const isSelected = selectedCell?.rowId === row.id && selectedCell.cell.month === cell.month
+                            return jsx('td', {
+                              style: {
+                                padding: '5px 3px',
+                                textAlign: 'center',
+                                background: isCurr
+                                  ? 'rgba(238, 244, 231, 0.72)'
+                                  : isColHot
+                                    ? 'rgba(238, 244, 231, 0.48)'
+                                    : 'transparent',
+                                transition: 'background-color 160ms ease',
+                              },
+                              children: jsx('button', {
+                                type: 'button',
+                                className: 'ql-rhythm-cell-btn',
+                                'data-qianlai-rhythm-cell': `${row.id}-${cell.month}`,
+                                disabled: cell.state === 'before-start',
+                                title: `${row.name} · ${rhythm.year}年${cell.month}月：${cell.label}`,
+                                onMouseEnter: () => setHoveredRhythm({ rowId: row.id, month: cell.month }),
+                                onClick: () => setSelectedCell({ rowName: row.name, rowId: row.id, cell }),
+                                style: {
+                                  ...cellStyle(cell, isCurr),
+                                  ...(isSelected ? { outline: `2px solid ${V11.ink}`, outlineOffset: 1 } : {}),
+                                },
+                                children: rhythmCellShortTag(cell),
+                              }),
+                            }, `${row.id}-${cell.month}`)
+                          }),
+                        ],
+                      }, row.id)
+                    }),
                   ]),
                 }),
               ],
@@ -2005,6 +2228,7 @@ export function createWorkBriefingModal({
       'aria-modal': true,
       'aria-label': '张姐工作汇报',
       'data-qianlai-briefing-modal': 'true',
+      className: 'ql-overlay-backdrop',
       onClick: (ev: { target: unknown; currentTarget: unknown }) => {
         if (ev.target === ev.currentTarget) onClose()
       },
@@ -2021,6 +2245,7 @@ export function createWorkBriefingModal({
         boxSizing: 'border-box',
       },
       children: jsx('div', {
+        className: 'ql-overlay-card',
         style: {
           position: 'relative',
           width: 'min(1100px, calc(100vw - 28px))',
@@ -2061,11 +2286,34 @@ export function createWorkBriefingModal({
                       jsx('strong', { style: { fontSize: 16.5, fontWeight: 800, color: '#000000', letterSpacing: '-0.02em' }, children: '张姐工作汇报' }),
                     ],
                   }),
+                  // 物理弹簧滑动胶囊双 Tab（平滑滑动而非硬切背景）
                   jsx('div', {
                     role: 'tablist',
                     'aria-label': '汇报视图切换',
-                    style: neutralSegWrap,
+                    style: {
+                      ...neutralSegWrap,
+                      position: 'relative',
+                      display: 'grid',
+                      gridTemplateColumns: '1fr 1fr',
+                      gap: 0,
+                    },
                     children: [
+                      jsx('span', {
+                        'aria-hidden': true,
+                        className: 'ql-seg-glider',
+                        style: {
+                          position: 'absolute',
+                          top: 3,
+                          bottom: 3,
+                          left: 3,
+                          width: 'calc(50% - 3px)',
+                          borderRadius: 8,
+                          background: V11.white,
+                          boxShadow: V11_PORCELAIN_TAB_SHADOW,
+                          transform: activeTab === 'rhythm' ? 'translateX(100%)' : 'translateX(0%)',
+                          pointerEvents: 'none',
+                        },
+                      }, 'tab-glider'),
                       jsx('button', {
                         type: 'button',
                         role: 'tab',
@@ -2075,7 +2323,7 @@ export function createWorkBriefingModal({
                           setSelectedCell(null)
                           setActiveTab('diagnostics')
                         },
-                        style: neutralSegBtn(activeTab === 'diagnostics'),
+                        style: { ...neutralSegBtn(activeTab === 'diagnostics'), background: 'transparent', boxShadow: 'none', position: 'relative', zIndex: 1, transition: 'color 200ms ease' },
                         children: '本期财税诊断报告',
                       }),
                       jsx('button', {
@@ -2084,7 +2332,7 @@ export function createWorkBriefingModal({
                         'aria-selected': activeTab === 'rhythm',
                         'data-qianlai-briefing-tab': 'rhythm',
                         onClick: () => setActiveTab('rhythm'),
-                        style: neutralSegBtn(activeTab === 'rhythm'),
+                        style: { ...neutralSegBtn(activeTab === 'rhythm'), background: 'transparent', boxShadow: 'none', position: 'relative', zIndex: 1, transition: 'color 200ms ease' },
                         children: '全年法定节奏',
                       }),
                     ],
@@ -2092,8 +2340,30 @@ export function createWorkBriefingModal({
                   activeTab === 'diagnostics' && !demoPreview && !isRealEmpty ? jsx('div', {
                     role: 'tablist',
                     'aria-label': '汇报周期切换',
-                    style: neutralSegWrap,
+                    style: {
+                      ...neutralSegWrap,
+                      position: 'relative',
+                      display: 'grid',
+                      gridTemplateColumns: '1fr 1fr',
+                      gap: 0,
+                    },
                     children: [
+                      jsx('span', {
+                        'aria-hidden': true,
+                        className: 'ql-seg-glider',
+                        style: {
+                          position: 'absolute',
+                          top: 3,
+                          bottom: 3,
+                          left: 3,
+                          width: 'calc(50% - 3px)',
+                          borderRadius: 8,
+                          background: V11.white,
+                          boxShadow: V11_PORCELAIN_TAB_SHADOW,
+                          transform: scope === 'week' ? 'translateX(100%)' : 'translateX(0%)',
+                          pointerEvents: 'none',
+                        },
+                      }, 'scope-glider'),
                       jsx('button', {
                         type: 'button',
                         role: 'tab',
@@ -2101,10 +2371,10 @@ export function createWorkBriefingModal({
                         'data-qianlai-briefing-scope': 'month',
                         disabled: loading,
                         onClick: () => {
-                          setDiagPage(0)
+                          goToDiagPage(0)
                           onChangeScope('month')
                         },
-                        style: { ...neutralSegBtn(scope === 'month'), padding: '5px 12px', fontSize: 12.5 },
+                        style: { ...neutralSegBtn(scope === 'month'), background: 'transparent', boxShadow: 'none', position: 'relative', zIndex: 1, padding: '5px 13px', fontSize: 12.5, transition: 'color 200ms ease' },
                         children: '月度',
                       }),
                       jsx('button', {
@@ -2114,10 +2384,10 @@ export function createWorkBriefingModal({
                         'data-qianlai-briefing-scope': 'week',
                         disabled: loading,
                         onClick: () => {
-                          setDiagPage(0)
+                          goToDiagPage(0)
                           onChangeScope('week')
                         },
-                        style: { ...neutralSegBtn(scope === 'week'), padding: '5px 12px', fontSize: 12.5 },
+                        style: { ...neutralSegBtn(scope === 'week'), background: 'transparent', boxShadow: 'none', position: 'relative', zIndex: 1, padding: '5px 13px', fontSize: 12.5, transition: 'color 200ms ease' },
                         children: '本周',
                       }),
                     ],
@@ -2187,12 +2457,27 @@ export function createWorkBriefingModal({
             ],
           }) : null,
 
-          // 主体内容区（flex 全高撑满，每页饱满铺开、零大片空白）
+          // 顶部丝滑进度细光条（对齐 1221 .lr-scroll-bar）
+          diagDeck ? jsx('div', {
+            'aria-hidden': true,
+            style: { height: 2.5, background: V11.lineSoft, flexShrink: 0, overflow: 'hidden' },
+            children: jsx('div', {
+              className: 'ql-progress-fill',
+              style: {
+                height: '100%',
+                width: `${Math.round(((safePage + 1) / diagDeck.slides.length) * 100)}%`,
+                background: V11.greenGrad,
+              },
+            }),
+          }) : null,
+
+          // 主体内容区（flex 全高撑满 + 方向感知平滑翻页过渡）
           jsx('div', {
             style: {
               flex: '1 1 auto',
               minHeight: 0,
               overflowY: 'auto',
+              overflowX: 'hidden',
               padding: '16px 22px 16px',
               display: 'flex',
               flexDirection: 'column',
@@ -2203,13 +2488,23 @@ export function createWorkBriefingModal({
               : error && !demoPreview
                 ? jsx('div', { style: { padding: '20px 16px', borderRadius: 14, background: V11.coralTint, border: `1px solid ${V11.coralBorder}`, color: V11.ink, fontSize: 14.5 }, children: error })
                 : activeTab === 'rhythm'
-                  ? renderRhythmTab()
+                  ? jsx('div', {
+                      className: 'ql-soft-fade',
+                      style: { display: 'flex', flexDirection: 'column', flex: '1 1 auto', minHeight: 0 },
+                      children: renderRhythmTab(),
+                    }, 'tab-rhythm-wrap')
                   : isRealEmpty
                     ? renderEmptyState()
-                    : diagDeck?.currentSlide.render() ?? null,
+                    : diagDeck
+                      ? jsx('div', {
+                          className: slideDir === 'prev' ? 'ql-brief-slide-prev' : 'ql-brief-slide-next',
+                          style: { display: 'flex', flexDirection: 'column', flex: '1 1 auto', minHeight: 0 },
+                          children: diagDeck.currentSlide.render(),
+                        }, `slide-${diagDeck.currentSlide.id}-${safePage}`)
+                      : null,
           }),
 
-          // Tab 1 底部翻页控制条（支持键盘 ←/→ 翻页）
+          // Tab 1 底部翻页控制条（支持键盘 ←/→ 方向平滑翻页）
           diagDeck ? jsx('footer', {
             'data-qianlai-briefing-pager': 'true',
             style: {
@@ -2229,7 +2524,7 @@ export function createWorkBriefingModal({
                 className: 'ql-porcelain-btn',
                 'data-qianlai-briefing-prev': 'true',
                 disabled: safePage === 0,
-                onClick: () => setDiagPage(prev => Math.max(0, prev - 1)),
+                onClick: () => goToDiagPage(safePage - 1),
                 style: {
                   ...V11_GHOST_BUTTON,
                   padding: '8px 16px',
@@ -2245,29 +2540,63 @@ export function createWorkBriefingModal({
               jsx('div', {
                 role: 'tablist',
                 'aria-label': '简报翻页导航',
-                style: { display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
-                children: diagDeck.slides.map((slide, idx) => {
-                  const isCurr = idx === safePage
-                  return jsx('button', {
-                    type: 'button',
-                    role: 'tab',
-                    className: isCurr ? 'ql-btn-ink' : 'ql-porcelain-btn',
-                    'aria-selected': isCurr,
-                    'data-qianlai-briefing-page': String(idx),
-                    onClick: () => setDiagPage(idx),
-                    style: isCurr
-                      ? { ...V11_INK_BUTTON, padding: '6px 14px', fontSize: 13 }
-                      : { ...V11_GHOST_BUTTON, padding: '6px 14px', fontSize: 13, border: `1px solid ${V11.hairline}`, boxShadow: V11_PORCELAIN_BTN_SHADOW },
-                    children: slide.label,
-                  }, slide.id)
-                }),
+                style: {
+                  ...neutralSegWrap,
+                  position: 'relative',
+                  display: 'inline-grid',
+                  gridAutoFlow: 'column',
+                  gridAutoColumns: '1fr',
+                  gap: 0,
+                },
+                children: [
+                  jsx('span', {
+                    'aria-hidden': true,
+                    className: 'ql-seg-glider',
+                    style: {
+                      position: 'absolute',
+                      top: 3,
+                      bottom: 3,
+                      left: 3,
+                      width: `calc((100% - 6px) / ${diagDeck.slides.length})`,
+                      borderRadius: 8,
+                      background: V11.white,
+                      boxShadow: V11_PORCELAIN_TAB_SHADOW,
+                      transform: `translateX(${safePage * 100}%)`,
+                      pointerEvents: 'none',
+                    },
+                  }, 'pager-glider'),
+                  ...diagDeck.slides.map((slide, idx) => {
+                    const isCurr = idx === safePage
+                    return jsx('button', {
+                      type: 'button',
+                      role: 'tab',
+                      className: 'ql-pill-tab',
+                      'aria-selected': isCurr,
+                      'data-qianlai-briefing-page': String(idx),
+                      onClick: () => goToDiagPage(idx),
+                      style: {
+                        ...neutralSegBtn(isCurr),
+                        background: 'transparent',
+                        boxShadow: 'none',
+                        position: 'relative',
+                        zIndex: 1,
+                        padding: '6px 14px',
+                        fontSize: 13,
+                        fontWeight: 650,
+                        whiteSpace: 'nowrap',
+                        transition: 'color 200ms ease',
+                      },
+                      children: slide.label,
+                    }, slide.id)
+                  }),
+                ],
               }),
               safePage < diagDeck.slides.length - 1
                 ? jsx('button', {
                     type: 'button',
                     className: 'ql-btn-primary',
                     'data-qianlai-briefing-next': 'true',
-                    onClick: () => setDiagPage(prev => Math.min(diagDeck.slides.length - 1, prev + 1)),
+                    onClick: () => goToDiagPage(safePage + 1),
                     style: {
                       ...V11_PRIMARY_BUTTON,
                       padding: '8px 18px',
@@ -2292,8 +2621,9 @@ export function createWorkBriefingModal({
             ],
           }) : null,
 
-          // Tab 2 居中白瓷浮层详情卡（绝不在表底撑破或截断，且「待上传/待补/本月核」可直接点去左对话办理）
+          // Tab 2 居中白瓷浮层详情卡（弹性景深弹出，绝不在表底撑破或截断）
           activeTab === 'rhythm' && selectedCell && rhythm ? jsx('div', {
+            className: 'ql-overlay-backdrop',
             'data-qianlai-rhythm-overlay': 'true',
             onClick: (ev: { target: unknown; currentTarget: unknown }) => {
               if (ev.target === ev.currentTarget) setSelectedCell(null)
@@ -2310,6 +2640,7 @@ export function createWorkBriefingModal({
               padding: 24,
             },
             children: jsx('div', {
+              className: 'ql-overlay-card',
               'data-qianlai-rhythm-detail': 'true',
               style: {
                 width: 'min(520px, 94%)',

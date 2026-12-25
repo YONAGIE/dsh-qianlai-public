@@ -5,7 +5,7 @@
  * （voucherNo 为空）时，自动在张姐回复下方呈上可点选认领卡片：老板无需自己打字描述，
  * 点一下用途按钮即把明确指令（含精确 lineId/日期/金额/对手方）送进对话让张姐直接入账或标记补票，右侧工作台同步刷新。
  */
-import { V11, V11_GHOST_BUTTON, V11_INSET_PANEL, V11_SOFT_GREEN_BUTTON, V11_SURFACE_CARD, v11BadgeStyle } from './brand-v11.js'
+import { qlIcon, V11, V11_GHOST_BUTTON, V11_INSET_PANEL, V11_SOFT_GREEN_BUTTON, V11_SURFACE_CARD, v11BadgeStyle } from './brand-v11.js'
 import type { ClientContext, ClientSessionEvent, JsxFn } from './rpc-contracts.js'
 import { extractToolCallId, extractToolText, formatCurrency, safeParseJsonObject } from './shared/utils.js'
 
@@ -336,6 +336,7 @@ export function registerStatementClaimChat(
               background: picked ? V11.greenTint : V11.paper,
               display: 'grid',
               gap: 10,
+              transition: 'background-color 240ms ease, border-color 240ms ease',
             },
             children: [
               jsx('div', {
@@ -382,12 +383,16 @@ export function registerStatementClaimChat(
                     type: 'button',
                     className: 'ql-btn-ghost',
                     'data-qianlai-claim-more': String(line.lineId),
+                    'aria-expanded': showMore,
                     onClick: () => setUi(prev => ({
                       ...prev,
                       expandedMoreByLine: { ...prev.expandedMoreByLine, [line.lineId]: !prev.expandedMoreByLine[line.lineId] },
                     })),
-                    style: { ...V11_GHOST_BUTTON, ...choiceBtnStyle, color: V11.muted, background: 'transparent' },
-                    children: showMore ? '收起' : '其他用途 ▾',
+                    style: { ...V11_GHOST_BUTTON, ...choiceBtnStyle, color: V11.muted, background: 'transparent', display: 'inline-flex', alignItems: 'center', gap: 4 },
+                    children: [
+                      showMore ? '收起' : '其他用途',
+                      jsx('span', { 'aria-hidden': true, className: showMore ? 'ql-chevron is-open' : 'ql-chevron', children: qlIcon(jsx, 'down', 12) }),
+                    ],
                   }, 'more') : null,
                 ],
               }),

@@ -430,6 +430,109 @@ const GLOBAL_CSS = `
   transform-origin: center;
   animation: ql-radar-beacon 2.1s ease-in-out infinite;
 }
+.ql-radar-beam {
+  transform-box: view-box;
+  transform-origin: 0 0;
+  transition: transform 380ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+.ql-radar-cursor {
+  transform-box: view-box;
+  transform-origin: 0 0;
+  transition: transform 340ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+.ql-radar-dot {
+  transition: r 220ms cubic-bezier(0.22, 1, 0.36, 1), fill 220ms ease;
+}
+.ql-radar-label {
+  transition: fill 220ms ease, opacity 220ms ease;
+}
+.ql-radar-axis {
+  transition: stroke 260ms ease, stroke-width 260ms ease, stroke-opacity 260ms ease;
+}
+.ql-seg-glider {
+  transition: transform 320ms cubic-bezier(0.34, 1.2, 0.64, 1);
+  will-change: transform;
+}
+.ql-chevron {
+  display: inline-flex;
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.ql-chevron.is-open {
+  transform: rotate(180deg);
+}
+.ql-sankey-tooltip {
+  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease;
+  will-change: transform, opacity;
+}
+.ql-flip-inner {
+  position: relative;
+  width: 100%;
+  transform-style: preserve-3d;
+  transition: transform 520ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+.ql-flip-face {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+.ql-gauge-arc {
+  transition: stroke-dashoffset 600ms cubic-bezier(0.22, 1, 0.36, 1), stroke 260ms ease;
+}
+.ql-progress-fill {
+  transition: width 460ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes ql-slide-from-right {
+  0% { opacity: 0; transform: translateX(18px); }
+  100% { opacity: 1; transform: translateX(0); }
+}
+@keyframes ql-slide-from-left {
+  0% { opacity: 0; transform: translateX(-18px); }
+  100% { opacity: 1; transform: translateX(0); }
+}
+@keyframes ql-soft-fade {
+  0% { opacity: 0; transform: translateY(4px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+@keyframes ql-drawer-up {
+  0% { opacity: 0; transform: translateY(8px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+@keyframes ql-drawer-down {
+  0% { opacity: 0; transform: translateY(-6px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+@keyframes ql-backdrop-in {
+  0% { opacity: 0; }
+  100% { opacity: 1; }
+}
+@keyframes ql-modal-spring-in {
+  0% { opacity: 0; transform: translateY(10px) scale(0.96); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+.ql-brief-slide-next { animation: ql-slide-from-right 260ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.ql-brief-slide-prev { animation: ql-slide-from-left 260ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.ql-view-enter { animation: ql-slide-from-right 240ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.ql-view-back { animation: ql-slide-from-left 240ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.ql-soft-fade { animation: ql-soft-fade 220ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.ql-drawer-up { animation: ql-drawer-up 220ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.ql-drawer-down { animation: ql-drawer-down 220ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.ql-overlay-backdrop { animation: ql-backdrop-in 180ms ease-out both; }
+.ql-overlay-card { animation: ql-modal-spring-in 280ms cubic-bezier(0.34, 1.24, 0.64, 1) both; }
+.ql-dialog[open], .ql-brief-dialog[open] {
+  animation: ql-modal-spring-in 260ms cubic-bezier(0.34, 1.2, 0.64, 1) both;
+}
+.ql-dialog[open]::backdrop, .ql-brief-dialog[open]::backdrop {
+  animation: ql-backdrop-in 180ms ease-out both;
+}
+.ql-rhythm-stage {
+  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1), filter 260ms ease;
+}
+.ql-rhythm-stage.is-receded {
+  transform: scale(0.986);
+  filter: brightness(0.97);
+}
 .ql-pill-tab:hover:not(:disabled):not([aria-selected="true"]) {
   background: rgba(255, 255, 255, 0.62) !important;
 }
@@ -492,9 +595,14 @@ const GLOBAL_CSS = `
 }
 .ql-live-changed { animation: ql-live-card-glow 1.9s ease-out 3; border-color: #5CBB3A !important; background: #EEF4E7 !important; }
 @media (prefers-reduced-motion: reduce) {
-  .ql-live-dot, .ql-live-changed, .ql-live-strip-working, .ql-live-strip-updated, .ql-radar-beacon { animation: none !important; }
+  .ql-live-dot, .ql-live-changed, .ql-live-strip-working, .ql-live-strip-updated, .ql-radar-beacon,
+  .ql-brief-slide-next, .ql-brief-slide-prev, .ql-view-enter, .ql-view-back, .ql-soft-fade,
+  .ql-drawer-up, .ql-drawer-down, .ql-overlay-backdrop, .ql-overlay-card,
+  .ql-dialog[open], .ql-brief-dialog[open], .ql-dialog[open]::backdrop, .ql-brief-dialog[open]::backdrop { animation: none !important; }
   .ql-live-strip-working::after { animation: none !important; display: none !important; }
   .ql-brief-entry:hover, .ql-sankey-kpi-card:hover, .ql-menu-card:hover, .ql-brief-card-hover:hover, .ql-rhythm-cell-btn:hover { transform: none !important; }
+  .ql-radar-beam, .ql-radar-cursor, .ql-radar-dot, .ql-radar-label, .ql-radar-axis, .ql-seg-glider,
+  .ql-chevron, .ql-sankey-tooltip, .ql-flip-inner, .ql-gauge-arc, .ql-progress-fill, .ql-rhythm-stage { transition: none !important; }
 }
 /* 右侧所有二级子页：限制超宽留白、保护半屏不裁切，并随容器宽窄自动放大字号 */
 .ql-subpage {

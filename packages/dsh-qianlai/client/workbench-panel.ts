@@ -234,6 +234,8 @@ export function createWorkbenchPanelComponents({
     const changedSet = new Set(liveDelta?.changedKeys ?? [])
     const [showAllPeriods, setShowAllPeriods] = useState(false)
     const visiblePeriods = showAllPeriods ? periods : periods.slice(0, 4)
+    const activePeriodIdx = visiblePeriods.findIndex(p => p.periodKey === snapshot.activePeriod)
+    const usePeriodGlider = visiblePeriods.length > 0 && visiblePeriods.length <= 4 && !showAllPeriods && activePeriodIdx >= 0
 
     return jsx('div', {
       'data-qianlai-workbench-view': 'home',
@@ -304,49 +306,88 @@ export function createWorkbenchPanelComponents({
               style: { display: 'inline-flex', alignItems: 'center', gap: 7, flex: '0 1 auto', minWidth: 0, maxWidth: '100%', flexWrap: 'wrap' },
               children: [
                 periods.length > 0 ? jsx('div', {
-                  role: 'tablist',
-                  'aria-label': '切换账期',
-                  style: {
-                    display: 'inline-flex',
-                    flexWrap: 'wrap',
-                    gap: 2,
-                    alignItems: 'center',
-                    background: V11.segTrough,
-                    border: `1px solid ${V11.hairline}`,
-                    boxShadow: 'inset 0 1px 2px rgba(17, 24, 19, 0.05)',
-                    padding: 3,
-                    borderRadius: 11,
-                  },
+                  style: { display: 'inline-flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' },
                   children: [
-                    ...visiblePeriods.map(p => {
-                      const active = p.periodKey === snapshot.activePeriod
-                      return jsx('button', {
-                        type: 'button',
-                        role: 'tab',
-                        className: 'ql-pill-tab',
-                        'aria-selected': active,
-                        'data-qianlai-period': p.periodKey,
-                        disabled: loading,
-                        onClick: () => void workbenchClient.refresh(sessionId, p.periodKey),
-                        style: {
-                          ...pillButton(active),
-                          border: 'none',
-                          borderRadius: 8,
-                          padding: '4px 11px',
-                          fontSize: 12,
-                          fontWeight: active ? 700 : 550,
-                          background: active ? surface : 'transparent',
-                          color: active ? V11.ink : muted,
-                          boxShadow: active ? V11_PORCELAIN_TAB_SHADOW : 'none',
-                        },
-                        children: p.label + (p.closed ? ' · 已结' : ''),
-                      }, p.periodKey)
+                    jsx('div', {
+                      role: 'tablist',
+                      'aria-label': '切换账期',
+                      style: usePeriodGlider
+                        ? {
+                            position: 'relative',
+                            display: 'inline-grid',
+                            gridAutoFlow: 'column',
+                            gridAutoColumns: '1fr',
+                            gap: 0,
+                            alignItems: 'center',
+                            background: V11.segTrough,
+                            border: `1px solid ${V11.hairline}`,
+                            boxShadow: 'inset 0 1px 2px rgba(17, 24, 19, 0.05)',
+                            padding: 3,
+                            borderRadius: 11,
+                          }
+                        : {
+                            display: 'inline-flex',
+                            flexWrap: 'wrap',
+                            gap: 2,
+                            alignItems: 'center',
+                            background: V11.segTrough,
+                            border: `1px solid ${V11.hairline}`,
+                            boxShadow: 'inset 0 1px 2px rgba(17, 24, 19, 0.05)',
+                            padding: 3,
+                            borderRadius: 11,
+                          },
+                      children: [
+                        usePeriodGlider ? jsx('span', {
+                          'aria-hidden': true,
+                          className: 'ql-seg-glider',
+                          style: {
+                            position: 'absolute',
+                            top: 3,
+                            bottom: 3,
+                            left: 3,
+                            width: `calc((100% - 6px) / ${visiblePeriods.length})`,
+                            borderRadius: 8,
+                            background: surface,
+                            boxShadow: V11_PORCELAIN_TAB_SHADOW,
+                            transform: `translateX(${activePeriodIdx * 100}%)`,
+                            pointerEvents: 'none',
+                          },
+                        }, 'period-glider') : null,
+                        ...visiblePeriods.map(p => {
+                          const active = p.periodKey === snapshot.activePeriod
+                          return jsx('button', {
+                            type: 'button',
+                            role: 'tab',
+                            className: 'ql-pill-tab',
+                            'aria-selected': active,
+                            'data-qianlai-period': p.periodKey,
+                            disabled: loading,
+                            onClick: () => void workbenchClient.refresh(sessionId, p.periodKey),
+                            style: {
+                              ...pillButton(active),
+                              border: 'none',
+                              borderRadius: 8,
+                              padding: '4px 11px',
+                              fontSize: 12,
+                              fontWeight: 650,
+                              whiteSpace: 'nowrap',
+                              position: 'relative',
+                              zIndex: 1,
+                              background: usePeriodGlider ? 'transparent' : (active ? surface : 'transparent'),
+                              color: active ? V11.ink : muted,
+                              boxShadow: usePeriodGlider ? 'none' : (active ? V11_PORCELAIN_TAB_SHADOW : 'none'),
+                              transition: 'color 200ms ease, background-color 200ms ease, box-shadow 200ms ease',
+                            },
+                            children: p.label + (p.closed ? ' · 已结' : ''),
+                          }, p.periodKey)
+                        }),
+                      ],
                     }),
                     periods.length > 4 ? jsx('button', {
                       type: 'button',
                       className: 'ql-btn-ghost',
                       onClick: () => setShowAllPeriods(prev => !prev),
-                      style: { ...V11_GHOST_BUTTON, padding: '2px 8px', borderRadius: 8, fontSize: 11 },
+                      style: { ...V11_GHOST_BUTTON, padding: '4px 9px', borderRadius: 8, fontSize: 11.5 },
                       children: showAllPeriods ? '收起' : `更多 (${periods.length - 4})`,
                     }, 'more-periods') : null,
                   ],
@@ -407,12 +448,16 @@ export function createWorkbenchPanelComponents({
                         transition: 'border-color 150ms ease, box-shadow 150ms ease',
                       },
                   children: practiceOpen
-                    ? `收起演练${practice ? ` ${practice.completedCount}/${practice.totalCount}` : ''} ▴`
+                    ? [
+                        `收起演练${practice ? ` ${practice.completedCount}/${practice.totalCount}` : ''}`,
+                        jsx('span', { 'aria-hidden': true, className: 'ql-chevron is-open', children: qlIcon(jsx, 'down', 13) }),
+                      ]
                     : practice
                       ? (practice.allDone
                         ? [
                             jsx('span', { 'aria-hidden': true, style: { width: 6, height: 6, borderRadius: '50%', background: V11.greenDeep, flexShrink: 0 } }),
                             '演练 6/6',
+                            jsx('span', { 'aria-hidden': true, className: 'ql-chevron', children: qlIcon(jsx, 'down', 12) }),
                           ]
                         : [
                             '新手演练',
@@ -429,8 +474,12 @@ export function createWorkbenchPanelComponents({
                               },
                               children: `${practice.completedCount}/${practice.totalCount}`,
                             }),
+                            jsx('span', { 'aria-hidden': true, className: 'ql-chevron', children: qlIcon(jsx, 'down', 12) }),
                           ])
-                      : '新手演练',
+                      : [
+                          '新手演练',
+                          jsx('span', { 'aria-hidden': true, className: 'ql-chevron', children: qlIcon(jsx, 'down', 12) }),
+                        ],
                 }) : null,
                 jsx('button', {
                   type: 'button',
@@ -1066,22 +1115,27 @@ export function createWorkbenchPanelComponents({
                       type: 'button',
                       className: 'ql-btn-ghost ql-sub-btn',
                       'data-qianlai-tax-toggle-exempt': true,
+                      'aria-expanded': exemptExpanded,
                       onClick: () => setExemptExpanded((prev: boolean) => !prev),
-                      style: { ...V11_GHOST_BUTTON, padding: '4px 12px' },
-                      children: exemptExpanded ? '收起说明' : '展开详情',
+                      style: { ...V11_GHOST_BUTTON, padding: '4px 12px', display: 'inline-flex', alignItems: 'center', gap: 5 },
+                      children: [
+                        exemptExpanded ? '收起说明' : '展开详情',
+                        jsx('span', { 'aria-hidden': true, className: exemptExpanded ? 'ql-chevron is-open' : 'ql-chevron', children: qlIcon(jsx, 'down', 13) }),
+                      ],
                     }),
                   ],
                 }),
                 !exemptExpanded
                   ? jsx('p', {
-                    className: 'ql-num ql-sub-meta',
+                    className: 'ql-num ql-sub-meta ql-soft-fade',
                     style: { margin: 0, fontSize: 13, color: muted, lineHeight: 1.55 },
                     children: [
                       ...filingBrief.exemptItems.map(e => `${e.title}${e.nextDueDate ? `（下次 ${e.nextDueDate}）` : ''}`),
                       ...filingBrief.otherObligations.map(ob => `${ob.taxItem}${ob.filingCycle ? `（${ob.filingCycle}）` : ''}`),
                     ].join(' · '),
-                  })
+                  }, 'exempt-summary')
                   : jsx('div', {
+                    className: 'ql-drawer-down',
                     style: { display: 'grid', gap: 9, paddingTop: 2 },
                     children: [
                       ...filingBrief.exemptItems.map((e, idx) => jsx('div', {
@@ -1387,7 +1441,11 @@ export function createWorkbenchPanelComponents({
       },
       children: [
         subpage !== 'home' ? renderLiveWatchBanner(state.workingStatus, state.liveDelta, () => workbenchClient.clearLiveDelta?.(sessionId), 12) : null,
-        activeView,
+        jsx('div', {
+          className: subpage === 'home' ? 'ql-view-back' : 'ql-view-enter',
+          style: { display: 'flex', flexDirection: 'column', flex: '1 0 auto', minHeight: 0 },
+          children: activeView,
+        }, `wb-view-${subpage}`),
         canOpenBriefing ? jsx(WorkBriefingModal, {
           open: briefingOpen,
           scope: briefingScope,

@@ -196,6 +196,7 @@ export function createOnboardingGuideCard({
       role: 'region',
       'aria-label': '建档后新手引导步骤',
       'data-qianlai-onboarding-guide-card': inStep1 ? 'step-1' : 'step-2',
+      className: 'ql-drawer-up',
       style: {
         ...V11_SURFACE_CARD,
         width: '100%',
@@ -240,6 +241,7 @@ export function createOnboardingGuideCard({
 
         // 步骤 1：资金流向图（左对话操作 → 右侧实时出图）
         inStep1 ? jsx('div', {
+          className: 'ql-soft-fade',
           style: { display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0 },
           children: [
             jsx('p', {
@@ -283,6 +285,7 @@ export function createOnboardingGuideCard({
             }),
             proseOpen ? jsx('div', {
               'data-qianlai-guide-prose-box': 'true',
+              className: 'ql-drawer-down',
               style: {
                 ...V11_INSET_PANEL,
                 padding: '10px 12px',
@@ -394,8 +397,9 @@ export function createOnboardingGuideCard({
               ],
             }) : null,
           ],
-        }) : jsx('div', {
+        }, 'guide-step-1') : jsx('div', {
           // 步骤 2：5 项日常财税业务（短词点选，随时可跳过或回看流向图）
+          className: 'ql-brief-slide-next',
           style: { display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0 },
           children: [
             jsx('p', {
@@ -431,7 +435,7 @@ export function createOnboardingGuideCard({
               }),
             }) : null,
           ],
-        }),
+        }, 'guide-step-2'),
       ],
     })
   }
