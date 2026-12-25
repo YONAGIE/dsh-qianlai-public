@@ -40,6 +40,7 @@ export interface OnboardingPracticeState {
   readonly allDone: boolean
   readonly sankeySkipped: boolean
   readonly guideDismissed: boolean
+  readonly hasRealVouchers?: boolean
 }
 
 export function isPracticeTaskId(value: unknown): value is PracticeTaskId {
@@ -137,6 +138,7 @@ export function readOnboardingPractice(
     allDone,
     sankeySkipped,
     guideDismissed: guideDismissed || allDone,
+    hasRealVouchers,
   }
 }
 

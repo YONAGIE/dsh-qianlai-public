@@ -618,6 +618,7 @@ export function registerWorkbenchDock(
       practice &&
       !practice.allDone &&
       !practice.guideDismissed &&
+      !practice.hasRealVouchers &&
       !pendingDrawerOpen,
     )
 

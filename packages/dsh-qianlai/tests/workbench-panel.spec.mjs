@@ -439,4 +439,49 @@ describe('C-8 右侧栏「张姐工作台」极简首页与二级子页轻跳转
     }))
     expect(countLiveWatch(homeTree)).toBe(1)
   })
+
+  it('新手演练在正式入账 / 跳过引导 / 全部完成后从首页顶栏退场，仅在企业档案页尾保留低调找回入口', () => {
+    const workbenchClient = {
+      refresh: vi.fn(async () => sampleSnapshot),
+      setSubpage: vi.fn(),
+      runAction: vi.fn(),
+      downloadReport: vi.fn(),
+    }
+    const jsx = (type, props, key) => ({ type, props, key })
+    const useState = initial => [typeof initial === 'function' ? initial() : initial, vi.fn()]
+    const { ZhangjieWorkbenchPanel } = createWorkbenchPanelComponents({ jsx, useState, workbenchClient })
+
+    const activePractice = {
+      completedIds: [],
+      completedCount: 0,
+      totalCount: 6,
+      dailyCompletedCount: 0,
+      dailyTotalCount: 5,
+      allDone: false,
+      sankeySkipped: false,
+      guideDismissed: false,
+      hasRealVouchers: false,
+    }
+
+    // 1. 刚建档 0 凭证且未跳过：首页顶栏展示「新手演练」
+    const freshSnap = { ...sampleSnapshot, sankey: { mode: 'empty', title: '流向', badge: '空', badgeTone: 'neutral', kpis: [], colTitles: [], nodes: [], links: [], baseTotalCents: 0 }, practice: activePractice }
+    const freshHome = renderTree(ZhangjieWorkbenchPanel({ sessionId: 's-p', state: { snapshot: freshSnap, subpage: 'home', loading: false } }))
+    expect(collectButtons(freshHome).some(b => b.props['data-qianlai-open-practice'] === 'header')).toBe(true)
+
+    // 2. 任一退场条件（已正式入账 / 跳过引导 / 全部完成）满足后：首页顶栏立即隐藏「新手演练」按钮
+    for (const retiredSnap of [
+      { ...freshSnap, practice: { ...activePractice, hasRealVouchers: true } },
+      { ...freshSnap, sankey: { ...freshSnap.sankey, mode: 'profit' } },
+      { ...freshSnap, practice: { ...activePractice, guideDismissed: true } },
+      { ...freshSnap, practice: { ...activePractice, allDone: true } },
+    ]) {
+      const home = renderTree(ZhangjieWorkbenchPanel({ sessionId: 's-p', state: { snapshot: retiredSnap, subpage: 'home', loading: false } }))
+      expect(collectButtons(home).some(b => b.props['data-qianlai-open-practice'] === 'header')).toBe(false)
+    }
+
+    // 3. 企业档案页尾保留低调「重看新手演练」找回入口
+    const postedSnap = { ...freshSnap, practice: { ...activePractice, hasRealVouchers: true } }
+    const profileTree = renderTree(ZhangjieWorkbenchPanel({ sessionId: 's-p', state: { snapshot: postedSnap, subpage: 'profile', loading: false } }))
+    expect(collectButtons(profileTree).some(b => b.props['data-qianlai-profile-practice-toggle'] === 'true')).toBe(true)
+  })
 })

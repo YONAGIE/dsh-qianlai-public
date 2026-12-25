@@ -231,6 +231,13 @@ export function createWorkbenchPanelComponents({
     const periods = snapshot.periods || []
     const menu = snapshot.menu || []
     const practice = snapshot.practice
+    const showHeaderPractice = Boolean(
+      practice &&
+      !practice.allDone &&
+      !practice.guideDismissed &&
+      !practice.hasRealVouchers &&
+      snapshot.sankey?.mode === 'empty',
+    )
     const changedSet = new Set(liveDelta?.changedKeys ?? [])
     const [showAllPeriods, setShowAllPeriods] = useState(false)
     const visiblePeriods = showAllPeriods ? periods : periods.slice(0, 4)
@@ -420,7 +427,7 @@ export function createWorkbenchPanelComponents({
                     '老板简报',
                   ],
                 }) : null,
-                typeof onTogglePractice === 'function' ? jsx('button', {
+                showHeaderPractice && typeof onTogglePractice === 'function' ? jsx('button', {
                   type: 'button',
                   className: practiceOpen
                     ? 'ql-btn-primary'
@@ -503,8 +510,8 @@ export function createWorkbenchPanelComponents({
         // 实时变化与 AI 工作进度感知条
         renderLiveWatchBanner(workingStatus, liveDelta, onClearLiveDelta),
 
-        // 新手演练轻量左对话投喂面板（点击顶栏「新手演练」或下方蓝卡展开，直接向左侧原生对话派发任务，不套娃假聊天窗）
-        jsx(OnboardingPracticeLauncher, {
+        // 新手演练轻量左对话投喂面板（仅在未正式入账、未跳过且未完成时从顶栏展开；正式用上后退场到企业档案页尾）
+        showHeaderPractice ? jsx(OnboardingPracticeLauncher, {
           open: Boolean(practiceOpen),
           practice,
           onClose: onClosePractice,
@@ -517,7 +524,7 @@ export function createWorkbenchPanelComponents({
             }
           },
           onFeedChatAction: action => workbenchClient.runAction(sessionId, action),
-        }),
+        }) : null,
 
         // 第 2 层（绝对 C 位）：真账驱动浅白汇报 60fps 动态流光桑基图（自动拉伸铺满剩余视口高度，支持独立演示沙盘与下钻）
         snapshot.sankey ? jsx('div', {
@@ -1304,8 +1311,9 @@ export function createWorkbenchPanelComponents({
     })
   }
 
-  function ProfileSubpage({ sessionId, snapshot }) {
+  function ProfileSubpage({ sessionId, snapshot, onCompletePractice }) {
     const summary = snapshot.company?.onboardingSummary || []
+    const [practiceOpen, setPracticeOpen] = useState(false)
     return jsx('div', {
       className: 'ql-subpage',
       'data-qianlai-workbench-view': 'profile',
@@ -1346,6 +1354,61 @@ export function createWorkbenchPanelComponents({
           style: { margin: 0, fontSize: 13.5, color: muted, lineHeight: 1.6 },
           children: '如需修改企业档案中的某一项（如发薪日、银行尾号或新增银行账户），直接在聊天里告诉张姐即可单项更正，无需重新建档。',
         }),
+        snapshot.practice ? jsx('section', {
+          'aria-label': '新手功能示范回顾',
+          style: {
+            borderTop: `1px solid ${V11.lineSoft}`,
+            paddingTop: 14,
+            display: 'grid',
+            gap: 10,
+          },
+          children: [
+            jsx('div', {
+              className: 'ql-sub-row',
+              children: [
+                jsx('span', {
+                  className: 'ql-sub-meta',
+                  style: { fontSize: 13, color: muted },
+                  children: '新同事接手或想重温功能示范时，可在此随时调出（绝不写入正式账本）：',
+                }),
+                jsx('button', {
+                  type: 'button',
+                  className: 'ql-btn-ghost',
+                  'data-qianlai-profile-practice-toggle': 'true',
+                  'aria-expanded': Boolean(practiceOpen),
+                  onClick: () => setPracticeOpen((prev: boolean) => !prev),
+                  style: {
+                    ...V11_GHOST_BUTTON,
+                    padding: '5px 11px',
+                    fontSize: 12.5,
+                    color: muted,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 5,
+                  },
+                  children: [
+                    practiceOpen ? '收起新手演练' : '重看新手演练',
+                    jsx('span', { 'aria-hidden': true, className: practiceOpen ? 'ql-chevron is-open' : 'ql-chevron', children: qlIcon(jsx, 'down', 12) }),
+                  ],
+                }),
+              ],
+            }),
+            jsx(OnboardingPracticeLauncher, {
+              open: Boolean(practiceOpen),
+              practice: snapshot.practice,
+              onClose: () => setPracticeOpen(false),
+              onCompleteTask: onCompletePractice,
+              onOpenSankeySample: () => {
+                if (typeof workbenchClient.openSankeyTrial === 'function') {
+                  workbenchClient.openSankeyTrial(sessionId, 'sample')
+                } else {
+                  workbenchClient.setSubpage(sessionId, 'home')
+                }
+              },
+              onFeedChatAction: action => workbenchClient.runAction(sessionId, action),
+            }),
+          ],
+        }) : null,
       ],
     })
   }
@@ -1362,6 +1425,19 @@ export function createWorkbenchPanelComponents({
     const [practiceOpen, setPracticeOpen] = useState(false)
     const [taxGuideItem, setTaxGuideItem] = useState(null as TaxFilingActionItem | null)
     const briefingSeq = useRef(0)
+
+    const practiceStillActive = Boolean(
+      snapshot?.practice &&
+      !snapshot.practice.allDone &&
+      !snapshot.practice.guideDismissed &&
+      !snapshot.practice.hasRealVouchers &&
+      snapshot.sankey?.mode === 'empty',
+    )
+    useEffect(() => {
+      if (!practiceStillActive && practiceOpen) {
+        setPracticeOpen(false)
+      }
+    }, [practiceStillActive, practiceOpen])
 
     const onCompletePractice = (taskId: PracticeTaskId) => {
       if (typeof workbenchClient.completePracticeTask === 'function') {
@@ -1406,7 +1482,7 @@ export function createWorkbenchPanelComponents({
       : subpage === 'funds' ? jsx(FundsSubpage, { sessionId, snapshot })
       : subpage === 'reports' ? jsx(ReportsSubpage, { sessionId, snapshot, onOpenBriefing, onOpenTaxGuide: (item: TaxFilingActionItem) => setTaxGuideItem(item) })
       : subpage === 'archive' ? jsx(ArchiveSubpage, { sessionId, snapshot })
-      : subpage === 'profile' ? jsx(ProfileSubpage, { sessionId, snapshot })
+      : subpage === 'profile' ? jsx(ProfileSubpage, { sessionId, snapshot, onCompletePractice })
       : jsx(HomeView, {
           sessionId,
           snapshot,
