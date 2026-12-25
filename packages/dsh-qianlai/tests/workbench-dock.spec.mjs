@@ -404,9 +404,10 @@ describe('C-6 conversation.input.dock 行动条与顶栏进度丸', () => {
     const dismissBtn = collectButtons(render()).find(b => b['data-qianlai-guide-dismiss'] === 'true')
     expect(dismissBtn?.children).toBe('跳过引导')
 
-    // 3. 点「跳过引导」永久收起引导卡，真实业务行动条随之现身；且仅有 1 项待确认时抽屉不渲染「让张姐逐项递给我办」
+    // 3. 点「跳过引导」永久收起引导卡并同步发出右侧退出沙盘信号，真实业务行动条随之现身；且仅有 1 项待确认时抽屉不渲染「让张姐逐项递给我办」
     dismissBtn.onClick()
     await Promise.resolve()
+    expect(workbenchClient.getState('sess-funds-dock').trialLaunch?.mode).toBe('exit')
 
     const treeDismissed = render()
     expect(collectText(treeDismissed)).not.toContain('先看公司资金流向图')

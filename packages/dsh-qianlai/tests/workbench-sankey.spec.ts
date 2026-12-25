@@ -566,4 +566,60 @@ describe('一体工作台 · 100% 真账驱动浅白流光桑基图（零模拟�
     const followPreset = (findInput(render()).props as { value: string }).value
     expect(followPreset).toContain('加一笔')
   })
+
+  it('高屏纵向分栏下桑基图按画布高度自适应舒展（消除上下留白），且收到 exit 信号立即退出演示沙盘', () => {
+    const sampleModel = buildTrialSankeyModel(SAMPLE_SANKEY_TRIAL, DEFAULT_TRIAL_LEVERS)
+    const compact = computeSankeyGeometry(sampleModel, 1120, 500)
+    const tall = computeSankeyGeometry(sampleModel, 1000, 800)
+
+    const compactSpan = Math.max(...compact.nodes.map(n => n.y + n.h)) - Math.min(...compact.nodes.map(n => n.y))
+    const tallSpan = Math.max(...tall.nodes.map(n => n.y + n.h)) - Math.min(...tall.nodes.map(n => n.y))
+    expect(tallSpan).toBeGreaterThan(compactSpan + 200)
+    expect(Math.max(...tall.nodes.map(n => n.y + n.h))).toBeGreaterThan(700)
+
+    const store = onboarded()
+    const emptyModel = buildWorkbenchSankey(store, pack, '2026-11')
+    const stateSlots: unknown[] = []
+    const refSlots: Array<{ current: unknown }> = []
+    let sIdx = 0
+    let rIdx = 0
+    let pendingEffects: Array<() => void> = []
+    const WorkbenchSankeyCard = createWorkbenchSankeyComponent({
+      jsx: (type, props, key) => ({ type, props, key }),
+      useState: <S,>(initial: S | (() => S)) => {
+        const idx = sIdx++
+        if (!(idx in stateSlots)) stateSlots[idx] = typeof initial === 'function' ? (initial as () => S)() : initial
+        return [
+          stateSlots[idx] as S,
+          (next: S | ((prev: S) => S)) => {
+            stateSlots[idx] = typeof next === 'function' ? (next as (prev: S) => S)(stateSlots[idx] as S) : next
+          },
+        ]
+      },
+      useRef: <T,>(initial: T) => {
+        const idx = rIdx++
+        if (!refSlots[idx]) refSlots[idx] = { current: initial }
+        return refSlots[idx] as { current: T }
+      },
+      useEffect: (fn) => { pendingEffects.push(fn) },
+    })
+
+    const renderWith = (trialLaunch: NonNullable<Parameters<typeof WorkbenchSankeyCard>[0]['trialLaunch']> | null) => {
+      sIdx = 0
+      rIdx = 0
+      pendingEffects = []
+      const tree = WorkbenchSankeyCard({ model: emptyModel, onAskNode: vi.fn(), trialLaunch })
+      for (const eff of pendingEffects) eff()
+      return tree
+    }
+
+    renderWith({ mode: 'sample', seq: 1 })
+    const inSample = renderWith(null) as { props: Record<string, unknown> }
+    expect(inSample.props['data-qianlai-sankey-trial']).toBe('true')
+
+    renderWith({ mode: 'exit', seq: 2 })
+    const afterExit = renderWith(null) as { props: Record<string, unknown> }
+    expect(afterExit.props['data-qianlai-sankey-trial']).toBe('false')
+    expect(afterExit.props['data-qianlai-sankey']).toBe('empty')
+  })
 })

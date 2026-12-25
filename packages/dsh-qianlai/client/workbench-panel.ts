@@ -301,7 +301,7 @@ export function createWorkbenchPanelComponents({
               ],
             }),
             jsx('div', {
-              style: { display: 'inline-flex', alignItems: 'center', gap: 7, flexShrink: 0, flexWrap: 'wrap' },
+              style: { display: 'inline-flex', alignItems: 'center', gap: 7, flex: '0 1 auto', minWidth: 0, maxWidth: '100%', flexWrap: 'wrap' },
               children: [
                 periods.length > 0 ? jsx('div', {
                   role: 'tablist',

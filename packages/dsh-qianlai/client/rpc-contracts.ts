@@ -312,7 +312,7 @@ export interface ClientContext {
 export type JsxFn = (type: unknown, props: Record<string, unknown>, key?: string | number) => unknown
 
 export type SankeyTrialLaunchRequest =
-  | { readonly mode: 'sample' | 'input'; readonly seq: number }
+  | { readonly mode: 'sample' | 'input' | 'exit' | 'exit-sample'; readonly seq: number }
   | { readonly mode: 'draft'; readonly draft: SankeyTrialDraft; readonly seq: number }
 
 export interface WorkbenchClientState {

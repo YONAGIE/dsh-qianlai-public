@@ -57,7 +57,7 @@ const LIGHT_TONES: Readonly<Record<SankeyTone, TonePalette>> = {
 }
 
 const DEFAULT_SVG_W = 1120
-const SVG_H = 500
+const DEFAULT_SVG_H = 500
 const BAR_W = 11
 
 interface LayoutNode extends SankeyNodeData {
@@ -111,6 +111,7 @@ function layoutColumnYs(
   colIdx: number,
   colCount: number,
   pxPerVal: number,
+  svgH = DEFAULT_SVG_H,
   col2BottomY?: number,
 ): number[] {
   const heights = colNodes.map(n => Math.max(13, Math.round(n.valueCents * pxPerVal)))
@@ -120,34 +121,35 @@ function layoutColumnYs(
   // 单节点枢纽列（总营收 / 总支出池）：居中收拢，形成大 S 弯
   if (count === 1) {
     const h = heights[0]!
-    return [Math.max(78, Math.round((SVG_H - h) / 2 + 4))]
+    return [Math.max(76, Math.round((svgH - h) / 2 + 8))]
   }
 
   // 中间分叉列（2 个节点，如 毛利润/直接业务成本 或 营业利润/期间费用）：大幅拉开上下 Y 型分叉留白
   if (colIdx > 0 && colIdx < colCount - 1 && count === 2) {
     const h0 = heights[0]!
     const h1 = heights[1]!
-    const topY = 78
+    const topY = 76
     // 五列模式的第 4 列（营业利润 / 期间费用）：根据第 3 列底部「直接业务成本」的实际位置动态稳托在中腰，任意真实数据比例都零交叉
     if (colCount === 5 && colIdx === 3) {
-      const floorY = (col2BottomY ?? 398) - 52
+      const floorY = (col2BottomY ?? (svgH - 96)) - Math.max(50, Math.round(svgH * 0.1))
       const minY = topY + h0 + 44
       const maxY = Math.max(minY, floorY - h1)
       const centered = Math.round((minY + maxY) / 2)
       return [topY, Math.max(minY, Math.min(maxY, centered))]
     }
-    const bottomLimit = 452
+    const bottomLimit = svgH - 46
     const y1 = Math.max(topY + h0 + 52, bottomLimit - h1)
-    return [topY, Math.min(SVG_H - 46 - h1, y1)]
+    return [topY, Math.min(svgH - 46 - h1, y1)]
   }
 
-  // 左侧来源列：拉宽间距，形成向中枢收拢的流动感
+  // 左侧来源列：随高度动态拉开间距，填满整个舞台上下空间
   if (colIdx === 0) {
     const topBound = 76
-    const bottomBound = 456
+    const bottomBound = svgH - 40
     const totalBarH = heights.reduce((a, b) => a + b, 0)
     const availSpan = bottomBound - topBound
-    const gap = Math.max(24, Math.min(76, Math.floor((availSpan - totalBarH) / Math.max(1, count - 1))))
+    const maxGap = Math.max(76, Math.round(svgH * 0.22))
+    const gap = Math.max(24, Math.min(maxGap, Math.floor((availSpan - totalBarH) / Math.max(1, count - 1))))
     const usedH = totalBarH + gap * (count - 1)
     let curY = topBound + Math.max(0, Math.round((availSpan - usedH) / 2))
     return heights.map(h => {
@@ -157,13 +159,14 @@ function layoutColumnYs(
     })
   }
 
-  // 最右侧终局明细列：保证相邻节点标签中心间距 >= 45px，零重叠
+  // 最右侧终局明细列：保证相邻节点标签中心间距 >= 46px 零重叠，并随画布高度舒展铺满上下
   const topBound = 66
-  const bottomBound = 474
-  const minCenterPitch = 45
+  const bottomBound = svgH - 26
+  const minCenterPitch = 46
   const ys: number[] = []
   const totalBarH = heights.reduce((a, b) => a + b, 0)
-  const naturalGap = Math.max(18, Math.min(48, Math.floor((bottomBound - topBound - totalBarH) / Math.max(1, count - 1))))
+  const maxGap = Math.max(48, Math.round(svgH * 0.12))
+  const naturalGap = Math.max(18, Math.min(maxGap, Math.floor((bottomBound - topBound - totalBarH) / Math.max(1, count - 1))))
   let curY = topBound
   for (let i = 0; i < count; i++) {
     const h = heights[i]!
@@ -190,9 +193,13 @@ function layoutColumnYs(
   return ys
 }
 
-export function computeSankeyGeometry(model: WorkbenchSankeyModel, svgW = DEFAULT_SVG_W): ComputedLayout {
+export function computeSankeyGeometry(
+  model: WorkbenchSankeyModel,
+  svgW = DEFAULT_SVG_W,
+  svgH = DEFAULT_SVG_H,
+): ComputedLayout {
   if (model.mode === 'empty' || model.nodes.length === 0) {
-    return { svgW, svgH: SVG_H, colXs: [], nodes: [], nodeMap: new Map(), links: [] }
+    return { svgW, svgH, colXs: [], nodes: [], nodeMap: new Map(), links: [] }
   }
   const colCount = Math.max(2, model.colTitles.length)
   const colXs = getColumnXs(colCount, svgW)
@@ -203,18 +210,20 @@ export function computeSankeyGeometry(model: WorkbenchSankeyModel, svgW = DEFAUL
     cols[idx]!.push(n)
   }
 
+  const innerH = Math.max(240, svgH - 120)
   let pxPerVal = Number.POSITIVE_INFINITY
   for (const col of cols) {
     if (col.length === 0) continue
     const sum = col.reduce((acc, n) => acc + Math.max(0, n.valueCents), 0)
     if (sum <= 0) continue
-    const reserveGaps = Math.max(0, col.length - 1) * (col.length >= 6 ? 26 : 36)
-    const usableH = Math.max(128, 368 - reserveGaps)
+    const gapHint = col.length >= 6 ? Math.round(svgH * 0.056) : Math.round(svgH * 0.075)
+    const reserveGaps = Math.max(0, col.length - 1) * gapHint
+    const usableH = Math.max(128, innerH - reserveGaps)
     pxPerVal = Math.min(pxPerVal, usableH / sum)
   }
   if (!Number.isFinite(pxPerVal) || pxPerVal <= 0) pxPerVal = 0.0013
   if (model.baseTotalCents > 0) {
-    pxPerVal = Math.min(pxPerVal, 212 / model.baseTotalCents)
+    pxPerVal = Math.min(pxPerVal, Math.round(svgH * 0.45) / model.baseTotalCents)
   }
 
   const nodeMap = new Map<string, LayoutNode>()
@@ -222,7 +231,7 @@ export function computeSankeyGeometry(model: WorkbenchSankeyModel, svgW = DEFAUL
   let col2BottomY: number | undefined
   for (let ci = 0; ci < colCount; ci++) {
     const col = cols[ci]!
-    const ys = layoutColumnYs(col, ci, colCount, pxPerVal, col2BottomY)
+    const ys = layoutColumnYs(col, ci, colCount, pxPerVal, svgH, col2BottomY)
     if (ci === 2 && ys.length >= 2) col2BottomY = ys[ys.length - 1]
     for (let i = 0; i < col.length; i++) {
       const n = col[i]!
@@ -275,7 +284,7 @@ export function computeSankeyGeometry(model: WorkbenchSankeyModel, svgW = DEFAUL
     })
   }
 
-  return { svgW, svgH: SVG_H, colXs, nodes, nodeMap, links }
+  return { svgW, svgH, colXs, nodes, nodeMap, links }
 }
 
 function evalCubic(p0: number, p1: number, p2: number, p3: number, t: number): number {
@@ -401,13 +410,20 @@ export function createWorkbenchSankeyComponent({
     const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
     const [editItemId, setEditItemId] = useState<string | null>(null)
     const [editAmountText, setEditAmountText] = useState('')
-    const [stageSvgW, setStageSvgW] = useState<number>(DEFAULT_SVG_W)
+    const [stageDim, setStageDim] = useState<{ readonly w: number; readonly h: number }>({
+      w: DEFAULT_SVG_W,
+      h: DEFAULT_SVG_H,
+    })
+    const stageSvgW = stageDim.w
+    const stageSvgH = stageDim.h
 
     const canvasRef = useRef<HTMLCanvasElement | null>(null)
     const stageRef = useRef<HTMLDivElement | null>(null)
     const fileInputRef = useRef<HTMLInputElement | null>(null)
     const proseInputRef = useRef<HTMLInputElement | null>(null)
     const highlightRef = useRef<ReadonlySet<number> | null>(null)
+    const trialDraftRef = useRef<SankeyTrialDraft | null>(null)
+    trialDraftRef.current = trialDraft
     const prevFormalEmptyRef = useRef<boolean>(model.mode === 'empty')
 
     // 打开口述输入框时自动聚焦，按 Tab + Enter 零点击直接出图
@@ -433,10 +449,28 @@ export function createWorkbenchSankeyComponent({
       }
     }, [model.mode, trialDraft])
 
-    // 响应从左对话新手引导卡或外部入口发起的一键沙盘体验（示例 / 草稿直出 / 口述输入）
+    // 响应从左对话新手引导卡或外部入口发起的一键沙盘体验（示例 / 草稿直出 / 口述输入 / 退出沙盘）
     useEffect(() => {
       if (!trialLaunch) return
-      if (trialLaunch.mode === 'sample') {
+      if (trialLaunch.mode === 'exit') {
+        setTrialDraft(null)
+        setLevers(DEFAULT_TRIAL_LEVERS)
+        setInputOpen(false)
+        setShowRawPreview(false)
+        setGentleNotice('')
+        setSelectedNodeId(null)
+        setEditItemId(null)
+      } else if (trialLaunch.mode === 'exit-sample') {
+        if (trialDraftRef.current?.documentClass === 'sample') {
+          setTrialDraft(null)
+          setLevers(DEFAULT_TRIAL_LEVERS)
+          setInputOpen(false)
+          setShowRawPreview(false)
+          setGentleNotice('')
+          setSelectedNodeId(null)
+          setEditItemId(null)
+        }
+      } else if (trialLaunch.mode === 'sample') {
         setTrialDraft(SAMPLE_SANKEY_TRIAL)
         setLevers(DEFAULT_TRIAL_LEVERS)
         setInputOpen(false)
@@ -468,6 +502,7 @@ export function createWorkbenchSankeyComponent({
       levers: SankeyTrialLevers
       model: WorkbenchSankeyModel
       svgW: number
+      svgH: number
       displayModel: WorkbenchSankeyModel
       layout: ReturnType<typeof computeSankeyGeometry>
     } | null>(null)
@@ -478,32 +513,41 @@ export function createWorkbenchSankeyComponent({
       modelCacheRef.current.trialDraft === trialDraft &&
       modelCacheRef.current.levers === levers &&
       modelCacheRef.current.model === model &&
-      modelCacheRef.current.svgW === stageSvgW
+      modelCacheRef.current.svgW === stageSvgW &&
+      modelCacheRef.current.svgH === stageSvgH
     ) {
       displayModel = modelCacheRef.current.displayModel
       layout = modelCacheRef.current.layout
     } else {
       displayModel = trialDraft ? buildTrialSankeyModel(trialDraft, levers) : model
-      layout = computeSankeyGeometry(displayModel, stageSvgW)
-      modelCacheRef.current = { trialDraft, levers, model, svgW: stageSvgW, displayModel, layout }
+      layout = computeSankeyGeometry(displayModel, stageSvgW, stageSvgH)
+      modelCacheRef.current = { trialDraft, levers, model, svgW: stageSvgW, svgH: stageSvgH, displayModel, layout }
     }
     const isEmpty = displayModel.mode === 'empty' || displayModel.nodes.length === 0
 
-    // 随右侧工作台真实容器宽高动态舒展 SVG 画布宽度，彻底消灭宽屏下左右大块留白
+    // 随右侧工作台真实容器宽高双向自适应舒展 SVG 画布（宽屏撑满左右、高屏撑满上下，零大片留白）
     useEffect(() => {
       if (isEmpty) return undefined
       const stage = stageRef.current
       if (!stage || typeof window === 'undefined') return undefined
-      const syncStageWidth = () => {
+      const syncStageDim = () => {
         const rect = stage.getBoundingClientRect()
         if (rect.width <= 0 || rect.height <= 0) return
-        const raw = SVG_H * (rect.width / rect.height)
-        const next = Math.round(Math.max(1000, Math.min(1640, raw)) / 40) * 40
-        setStageSvgW(prev => (prev === next ? prev : next))
+        const aspect = rect.width / rect.height
+        let nextW = DEFAULT_SVG_W
+        let nextH = DEFAULT_SVG_H
+        if (aspect >= 2.0) {
+          nextH = DEFAULT_SVG_H
+          nextW = Math.round(Math.max(1000, Math.min(1640, DEFAULT_SVG_H * aspect)) / 40) * 40
+        } else {
+          nextW = 1000
+          nextH = Math.round(Math.max(DEFAULT_SVG_H, Math.min(960, nextW / aspect)) / 40) * 40
+        }
+        setStageDim(prev => (prev.w === nextW && prev.h === nextH ? prev : { w: nextW, h: nextH }))
       }
-      syncStageWidth()
+      syncStageDim()
       if (typeof window.ResizeObserver !== 'function') return undefined
-      const ro = new window.ResizeObserver(syncStageWidth)
+      const ro = new window.ResizeObserver(syncStageDim)
       ro.observe(stage)
       return () => ro.disconnect()
     }, [isEmpty])
@@ -538,7 +582,7 @@ export function createWorkbenchSankeyComponent({
       const ctx = canvas.getContext('2d')
       if (!ctx) return undefined
 
-      const animLayout = computeSankeyGeometry(displayModel, stageSvgW)
+      const animLayout = computeSankeyGeometry(displayModel, stageSvgW, stageSvgH)
       const reducedMotion = Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
       const streams: Array<{
         lk: LayoutLink
@@ -601,9 +645,9 @@ export function createWorkbenchSankeyComponent({
           canvas.height = ch
         }
 
-        const scale = Math.min(rect.width / stageSvgW, rect.height / SVG_H)
+        const scale = Math.min(rect.width / stageSvgW, rect.height / stageSvgH)
         const ox = (rect.width - stageSvgW * scale) / 2
-        const oy = (rect.height - SVG_H * scale) / 2
+        const oy = (rect.height - stageSvgH * scale) / 2
         ctx.clearRect(0, 0, canvas.width, canvas.height)
         ctx.save()
         ctx.translate(ox * dpr, oy * dpr)
@@ -720,7 +764,7 @@ export function createWorkbenchSankeyComponent({
           document.removeEventListener('visibilitychange', onVisibility)
         }
       }
-    }, [isEmpty, displayModel, stageSvgW])
+    }, [isEmpty, displayModel, stageSvgW, stageSvgH])
 
     const startSampleTrial = () => {
       setTrialDraft(SAMPLE_SANKEY_TRIAL)
@@ -1508,13 +1552,13 @@ export function createWorkbenchSankeyComponent({
             children: [
               jsx('svg', {
                 viewBox: '0 0 1080 440',
-                preserveAspectRatio: 'xMidYMid meet',
+                preserveAspectRatio: 'none',
                 'aria-hidden': true,
                 style: {
                   position: 'absolute',
-                  inset: '10px 14px',
-                  width: 'calc(100% - 28px)',
-                  height: 'calc(100% - 20px)',
+                  inset: '8px 12px',
+                  width: 'calc(100% - 24px)',
+                  height: 'calc(100% - 16px)',
                   pointerEvents: 'none',
                   userSelect: 'none',
                 },
@@ -1551,17 +1595,14 @@ export function createWorkbenchSankeyComponent({
                       }, 'g-di'),
                     ],
                   }, 'defs'),
-                  ...[
-                    [146, '收入来源'],
-                    [336, '总营收'],
-                    [530, '毛利与成本'],
-                    [722, '利润与费用'],
-                    [898, '最终去向'],
-                  ].map(([cx, label], idx) => jsx('g', {
-                    children: [
-                      jsx('line', { x1: Number(cx) + 4, y1: 36, x2: Number(cx) + 4, y2: 418, stroke: '#E5EBE2', strokeWidth: 1, strokeDasharray: '2 6' }, 'l'),
-                      jsx('text', { x: Number(cx) + 4, y: 24, textAnchor: 'middle', fontSize: 11, fontWeight: 650, fill: '#B0BAB0', letterSpacing: '0.08em', children: label }, 't'),
-                    ],
+                  ...[146, 336, 530, 722, 898].map((cx, idx) => jsx('line', {
+                    x1: cx + 4,
+                    y1: 20,
+                    x2: cx + 4,
+                    y2: 420,
+                    stroke: '#E5EBE2',
+                    strokeWidth: 1,
+                    strokeDasharray: '2 6',
                   }, `col-${idx}`)),
                   jsx('path', { d: 'M 154 88 C 238 88, 252 150, 336 150 L 336 226 C 252 226, 238 176, 154 176 Z', fill: 'url(#ql-empty-in)' }, 'r1'),
                   jsx('path', { d: 'M 154 224 C 238 224, 252 226, 336 226 L 336 286 C 252 286, 238 286, 154 286 Z', fill: 'url(#ql-empty-in)', opacity: 0.72 }, 'r2'),
@@ -1644,7 +1685,7 @@ export function createWorkbenchSankeyComponent({
                 style: { position: 'absolute', inset: '4px 6px' },
                 children: [
                   jsx('svg', {
-                    viewBox: `0 0 ${stageSvgW} ${SVG_H}`,
+                    viewBox: `0 0 ${stageSvgW} ${stageSvgH}`,
                     preserveAspectRatio: 'xMidYMid meet',
                     role: 'img',
                     'aria-label': displayModel.title,
@@ -1669,7 +1710,7 @@ export function createWorkbenchSankeyComponent({
                         x1: cx + BAR_W / 2,
                         y1: 38,
                         x2: cx + BAR_W / 2,
-                        y2: SVG_H - 10,
+                        y2: stageSvgH - 12,
                         stroke: '#DCE4DA',
                         strokeWidth: 1,
                         strokeDasharray: '2 6',

@@ -301,14 +301,25 @@ export function createWorkbenchClient({ getConnection, openSidebar, toggleSideba
     return { accepted: true, practice: entry.snapshot?.practice }
   }
 
+  function exitSankeyTrial(sessionId: string, mode: 'exit' | 'exit-sample' = 'exit') {
+    const entry = ensure(sessionId)
+    entry.trialLaunch = { mode, seq: (entry.trialLaunch?.seq ?? 0) + 1 }
+    notify(sessionId)
+  }
+
   async function dismissPracticeGuide(sessionId: string) {
     const entry = ensure(sessionId)
     const prevPractice = entry.snapshot?.practice ?? null
-    if (prevPractice?.guideDismissed) return { accepted: true, practice: prevPractice }
+    // 跳过或完成新手引导时，同步令右侧立即退出演示沙盘，切回真实企业账本态
+    entry.trialLaunch = { mode: 'exit', seq: (entry.trialLaunch?.seq ?? 0) + 1 }
+    if (prevPractice?.guideDismissed) {
+      notify(sessionId)
+      return { accepted: true, practice: prevPractice }
+    }
     if (prevPractice && entry.snapshot) {
       entry.snapshot = { ...entry.snapshot, practice: { ...prevPractice, guideDismissed: true } }
-      notify(sessionId)
     }
+    notify(sessionId)
     const conn = getConnection()
     if (!sessionId || !conn?.rpc?.call) return { accepted: true, practice: entry.snapshot?.practice }
     try {
@@ -398,9 +409,13 @@ export function createWorkbenchClient({ getConnection, openSidebar, toggleSideba
     const nextLabel = status?.label ?? ''
     if (prevActive === nextActive && prevLabel === nextLabel) return
     entry.workingStatus = status
-    // 左对话新发起干活时，右侧自动切回主工作台首页，让老板直接看见实时呼吸同步条与桑基图变化
-    if (!prevActive && nextActive && entry.subpage !== 'home') {
-      entry.subpage = 'home'
+    // 左对话新发起干活时，右侧自动切回主工作台首页；若已完成/跳过新手引导，同时自动退出残留的「示例企业」假演示
+    if (!prevActive && nextActive) {
+      if (entry.subpage !== 'home') entry.subpage = 'home'
+      const guideOver = Boolean(entry.snapshot?.practice?.guideDismissed || entry.snapshot?.practice?.allDone)
+      if (guideOver) {
+        entry.trialLaunch = { mode: 'exit-sample', seq: (entry.trialLaunch?.seq ?? 0) + 1 }
+      }
     }
     // 回合结束解除 workingStatus 时，若已有未过期的 liveDelta，立即开启完整 10 秒展示倒计时
     if (!nextActive && entry.liveDelta) {
@@ -441,7 +456,10 @@ export function createWorkbenchClient({ getConnection, openSidebar, toggleSideba
         return false
       }
     }
+    const isPracticeDemoAction =
+      String(action.label || '').startsWith('演练：') || String(action.prompt || '').includes('新手演练')
     if (action.intent === 'pick-files') {
+      exitSankeyTrial(sessionId, 'exit-sample')
       if (pickFiles(sessionId)) return true
       if (action.prompt) return safeSend(action.prompt)
       return false
@@ -452,10 +470,16 @@ export function createWorkbenchClient({ getConnection, openSidebar, toggleSideba
     }
     if (action.intent === 'send-prompt' && action.prompt) {
       const entry = ensure(sessionId)
+      let changed = false
       if (entry.subpage !== 'home') {
         entry.subpage = 'home'
-        notify(sessionId)
+        changed = true
       }
+      if (!isPracticeDemoAction) {
+        entry.trialLaunch = { mode: 'exit-sample', seq: (entry.trialLaunch?.seq ?? 0) + 1 }
+        changed = true
+      }
+      if (changed) notify(sessionId)
       return safeSend(action.prompt)
     }
     return false
@@ -487,6 +511,7 @@ export function createWorkbenchClient({ getConnection, openSidebar, toggleSideba
     runSankeyTrial,
     openSankeyTrial,
     launchSankeyTrialDraft,
+    exitSankeyTrial,
     completePracticeTask,
     skipSankeyPracticeStep,
     dismissPracticeGuide,
