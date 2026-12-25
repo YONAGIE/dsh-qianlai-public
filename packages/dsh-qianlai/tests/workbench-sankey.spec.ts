@@ -455,4 +455,100 @@ describe('一体工作台 · 100% 真账驱动浅白流光桑基图（零模拟�
     )
     expect(formalRes).toMatchObject({ accepted: true, status: 'ok', documentClass: 'formal_compliant' })
   })
+
+  it('口述试算输入框支持按 Tab 自动填入并循环示例，已自输内容时不劫持 Tab，且所有内置示例均可本地直出图', async () => {
+    const store = onboarded()
+    const emptyModel = buildWorkbenchSankey(store, pack, '2026-11')
+
+    const states: unknown[] = []
+    let cursor = 0
+    const useState = <S,>(initial: S | (() => S)): [S, (next: S | ((prev: S) => S)) => void] => {
+      const idx = cursor++
+      if (!(idx in states)) states[idx] = typeof initial === 'function' ? (initial as () => S)() : initial
+      return [
+        states[idx] as S,
+        (next) => { states[idx] = typeof next === 'function' ? (next as (p: S) => S)(states[idx] as S) : next },
+      ]
+    }
+    const jsx = (type: unknown, props: Record<string, unknown>, key?: string | number) => ({ type, props, key })
+    const WorkbenchSankeyCard = createWorkbenchSankeyComponent({ jsx, useState })
+    const render = () => {
+      cursor = 0
+      return WorkbenchSankeyCard({ model: emptyModel, onAskNode: vi.fn() })
+    }
+
+    // 打开口述输入框
+    const tree0 = render()
+    const openBtn = collectNodes(tree0, n => (n.props as Record<string, unknown> | undefined)?.['data-qianlai-sankey-try-input'] === true)[0]!
+    ;(openBtn.props as { onClick: () => void }).onClick()
+
+    const findInput = (tree: unknown) =>
+      collectNodes(tree, n => (n.props as Record<string, unknown> | undefined)?.['data-qianlai-sankey-prose-input'] === true)[0]!
+
+    // 1. 空输入框按 Tab 填入第 1 条示例并阻止默认焦点跳出
+    const tree1 = render()
+    const input1 = findInput(tree1)
+    expect((input1.props as { value: string }).value).toBe('')
+    const prevent1 = vi.fn()
+    ;(input1.props as { onKeyDown: (ev: Partial<KeyboardEvent>) => void }).onKeyDown({
+      key: 'Tab', shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, preventDefault: prevent1,
+    })
+    expect(prevent1).toHaveBeenCalledTimes(1)
+
+    const tree2 = render()
+    const firstPreset = (findInput(tree2).props as { value: string }).value
+    expect(firstPreset).toBe('收入 18 万，房租 1.2 万，工资 6 万')
+    expect(parseQuickProseTrial(firstPreset).status).toBe('ok')
+
+    // 2. 再按 Tab 循环切换到第 2 条示例，同样可直接本地出图
+    const prevent2 = vi.fn()
+    ;(findInput(tree2).props as { onKeyDown: (ev: Partial<KeyboardEvent>) => void }).onKeyDown({
+      key: 'Tab', shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, preventDefault: prevent2,
+    })
+    expect(prevent2).toHaveBeenCalledTimes(1)
+    const tree3 = render()
+    const secondPreset = (findInput(tree3).props as { value: string }).value
+    expect(secondPreset).not.toBe(firstPreset)
+    expect(parseQuickProseTrial(secondPreset).status).toBe('ok')
+
+    // 3. 点击右侧「Tab 换一条」按钮切到第 3 条示例，同样可本地直出图
+    const tabBtn = collectNodes(tree3, n => (n.props as Record<string, unknown> | undefined)?.['data-qianlai-sankey-tab-fill'] === true)[0]!
+    ;(tabBtn.props as { onClick: () => void }).onClick()
+    const tree4 = render()
+    const thirdPreset = (findInput(tree4).props as { value: string }).value
+    expect(thirdPreset).not.toBe(secondPreset)
+    expect(parseQuickProseTrial(thirdPreset).status).toBe('ok')
+
+    // 4. 用户自己改写内容后按 Tab 不应劫持焦点
+    ;(findInput(tree4).props as { onChange: (ev: { target: { value: string } }) => void }).onChange({
+      target: { value: '收入 10 万，房租 8000' },
+    })
+    const tree5 = render()
+    const preventCustom = vi.fn()
+    ;(findInput(tree5).props as { onKeyDown: (ev: Partial<KeyboardEvent>) => void }).onKeyDown({
+      key: 'Tab', shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, preventDefault: preventCustom,
+    })
+    expect(preventCustom).not.toHaveBeenCalled()
+    expect((findInput(render()).props as { value: string }).value).toBe('收入 10 万，房租 8000')
+
+    // 5. 按 Enter 提交生成自定义试算草稿后，再打开输入框按 Tab 自动切为增量微调示例
+    const preventEnter = vi.fn()
+    ;(findInput(tree5).props as { onKeyDown: (ev: Partial<KeyboardEvent>) => void }).onKeyDown({
+      key: 'Enter', preventDefault: preventEnter,
+    })
+    expect(preventEnter).toHaveBeenCalledTimes(1)
+
+    const treeAfterSubmit = render()
+    const reopenBtn = collectNodes(treeAfterSubmit, n => (n.props as Record<string, unknown> | undefined)?.['data-qianlai-lever'] === 'add')[0]!
+    ;(reopenBtn.props as { onClick: () => void }).onClick()
+
+    const treeFollowUp = render()
+    const preventFollow = vi.fn()
+    ;(findInput(treeFollowUp).props as { onKeyDown: (ev: Partial<KeyboardEvent>) => void }).onKeyDown({
+      key: 'Tab', shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, preventDefault: preventFollow,
+    })
+    expect(preventFollow).toHaveBeenCalledTimes(1)
+    const followPreset = (findInput(render()).props as { value: string }).value
+    expect(followPreset).toContain('加一笔')
+  })
 })

@@ -386,8 +386,16 @@ export function createWorkbenchSankeyComponent({
     const canvasRef = useRef<HTMLCanvasElement | null>(null)
     const stageRef = useRef<HTMLDivElement | null>(null)
     const fileInputRef = useRef<HTMLInputElement | null>(null)
+    const proseInputRef = useRef<HTMLInputElement | null>(null)
     const highlightRef = useRef<ReadonlySet<number> | null>(null)
     const prevFormalEmptyRef = useRef<boolean>(model.mode === 'empty')
+
+    // 打开口述输入框时自动聚焦，按 Tab + Enter 零点击直接出图
+    useEffect(() => {
+      if (inputOpen) {
+        proseInputRef.current?.focus?.()
+      }
+    }, [inputOpen])
 
     // 一旦正式账本从「空」变成「有真实凭证」，自动退场冷启动试玩并切回真实账本图
     useEffect(() => {
@@ -830,11 +838,33 @@ export function createWorkbenchSankeyComponent({
     const colCount = displayModel.colTitles.length
     const hasActiveLevers = levers.extraHeadcount > 0 || levers.extraDeals > 0 || levers.opexCutPct > 0
 
+    const hasCustomDraft = Boolean(trialDraft && trialDraft.documentClass !== 'sample' && trialDraft.items.length > 0)
+    const prosePresets = hasCustomDraft
+      ? [
+          '加一笔差旅大概 3200？',
+          '加一笔技术服务收入 5 万',
+          '加一笔服务器成本 4500',
+        ]
+      : [
+          '收入 18 万，房租 1.2 万，工资 6 万',
+          '技术开发收入 26 万，外包成本 5 万，工资 8.5 万，房租 1.5 万，差旅 3200',
+          '产品销售收入 32 万，货品采购成本 14 万，工资 7 万，推广费 2.5 万，房租 1.8 万',
+        ]
+    const trimmedProse = proseInput.trim()
+    const matchedPresetIdx = prosePresets.indexOf(trimmedProse)
+    const canCyclePreset = trimmedProse.length === 0 || matchedPresetIdx !== -1
+    const fillNextProsePreset = () => {
+      if (parsing) return
+      const nextIdx = matchedPresetIdx === -1 ? 0 : (matchedPresetIdx + 1) % prosePresets.length
+      setProseInput(prosePresets[nextIdx]!)
+      proseInputRef.current?.focus?.()
+    }
+
     const trialInputBox = inputOpen ? jsx('div', {
       'data-qianlai-sankey-trial-input': true,
       style: {
         padding: '9px 14px',
-        background: '#F7FAF5',
+        background: V11.paper,
         borderBottom: `1px solid ${V11.lineSoft}`,
         display: 'flex',
         alignItems: 'center',
@@ -843,37 +873,81 @@ export function createWorkbenchSankeyComponent({
         flexShrink: 0,
       },
       children: [
-        jsx('input', {
-          type: 'text',
-          value: proseInput,
-          disabled: parsing,
-          placeholder: '随手口述收支，如：收入 18 万，房租 1.2 万，工资 6 万（或「加一笔差旅大概 3200？」）',
-          onChange: (ev: { target: { value: string } }) => setProseInput(ev.target.value),
-          onKeyDown: (ev: KeyboardEvent) => {
-            if (ev.key === 'Enter') {
-              ev.preventDefault()
-              void handleSubmitProse()
-            }
-          },
+        jsx('div', {
           style: {
+            position: 'relative',
             flex: '1 1 240px',
             minWidth: 180,
-            height: 32,
-            padding: '0 10px',
-            borderRadius: 9,
-            border: `1px solid ${V11.line}`,
-            background: V11.white,
-            color: V11.ink,
-            fontSize: 12.5,
-            outline: 'none',
+            display: 'flex',
+            alignItems: 'center',
           },
+          children: [
+            jsx('input', {
+              ref: proseInputRef,
+              type: 'text',
+              'data-qianlai-sankey-prose-input': true,
+              value: proseInput,
+              disabled: parsing,
+              placeholder: hasCustomDraft
+                ? '追加一笔，如：加一笔差旅大概 3200？'
+                : '随手口述，如：收入 18 万，房租 1.2 万，工资 6 万',
+              onChange: (ev: { target: { value: string } }) => setProseInput(ev.target.value),
+              onKeyDown: (ev: KeyboardEvent) => {
+                if (ev.key === 'Tab' && !ev.shiftKey && !ev.ctrlKey && !ev.altKey && !ev.metaKey && !parsing && canCyclePreset) {
+                  ev.preventDefault()
+                  fillNextProsePreset()
+                  return
+                }
+                if (ev.key === 'Enter') {
+                  ev.preventDefault()
+                  void handleSubmitProse()
+                }
+              },
+              style: {
+                width: '100%',
+                height: 34,
+                padding: canCyclePreset ? '0 84px 0 11px' : '0 11px',
+                borderRadius: 10,
+                border: `1px solid ${V11.line}`,
+                background: V11.white,
+                color: V11.ink,
+                fontSize: 12.5,
+                outline: 'none',
+                boxSizing: 'border-box',
+              },
+            }),
+            canCyclePreset ? jsx('button', {
+              type: 'button',
+              tabIndex: -1,
+              disabled: parsing,
+              'data-qianlai-sankey-tab-fill': true,
+              title: matchedPresetIdx === -1 ? '按 Tab 或点击自动填入示例' : '再按 Tab 或点击切换下一条示例',
+              onClick: fillNextProsePreset,
+              style: {
+                position: 'absolute',
+                right: 6,
+                border: `1px solid ${V11.line}`,
+                borderRadius: 6,
+                background: V11.paper,
+                color: V11.muted,
+                padding: '2px 7px',
+                font: 'inherit',
+                fontSize: 11,
+                fontWeight: 600,
+                lineHeight: 1.4,
+                cursor: 'pointer',
+                whiteSpace: 'nowrap',
+              },
+              children: matchedPresetIdx === -1 ? 'Tab 填入' : 'Tab 换一条',
+            }) : null,
+          ],
         }),
         jsx('button', {
           type: 'button',
           className: 'ql-btn-primary',
           disabled: parsing || !proseInput.trim(),
           onClick: () => void handleSubmitProse(),
-          style: { ...V11_PRIMARY_BUTTON, padding: '5px 12px', fontSize: 12, minHeight: 32 },
+          style: { ...V11_PRIMARY_BUTTON, padding: '6px 13px', fontSize: 12.5, minHeight: 34 },
           children: parsing ? '解析中…' : '3 秒出图',
         }),
         onRunTrial ? jsx('button', {
@@ -881,14 +955,14 @@ export function createWorkbenchSankeyComponent({
           className: 'ql-btn-soft',
           disabled: parsing,
           onClick: () => fileInputRef.current?.click(),
-          style: { ...V11_SOFT_GREEN_BUTTON, padding: '5px 11px', fontSize: 12, minHeight: 32 },
+          style: { ...V11_SOFT_GREEN_BUTTON, padding: '6px 12px', fontSize: 12.5, minHeight: 34 },
           children: '传截图 / 手写照 / 表格',
         }) : null,
         jsx('button', {
           type: 'button',
           className: 'ql-btn-ghost',
           onClick: () => setInputOpen(false),
-          style: { ...V11_GHOST_BUTTON, padding: '4px 8px', fontSize: 11.5, minHeight: 30 },
+          style: { ...V11_GHOST_BUTTON, padding: '5px 10px', fontSize: 12, minHeight: 34 },
           children: '收起',
         }),
       ],
