@@ -136,7 +136,7 @@ describe('C-8 右侧栏「张姐工作台」极简首页与二级子页轻跳转
     expect(workbenchTabLabel({ snapshot: sampleSnapshot, subpage: 'profile' })).toBe('张姐工作台 · 企业档案')
   })
 
-  it('首页仅保留账期切换、1 张焦点结论卡与 4 行轻跳转入口，且 5 个子页均支持无刷新返回首页', async () => {
+  it('首页仅保留企业顶栏、账期切换、主舞台与 4 张状态概览入口（不含右侧行动引导条），且 5 个子页均支持无刷新返回首页', async () => {
     const refresh = vi.fn(async () => sampleSnapshot)
     const setSubpage = vi.fn()
     const runAction = vi.fn()
@@ -150,14 +150,14 @@ describe('C-8 右侧栏「张姐工作台」极简首页与二级子页轻跳转
     const useState = initial => [initial, vi.fn()]
     const { ZhangjieWorkbenchPanel } = createWorkbenchPanelComponents({ jsx, useState, workbenchClient })
 
-    // 1. 首页：账期切换 + 企业档案入口 + 1 张焦点结论卡 + 4 行轻跳转目录
+    // 1. 首页：企业顶栏 + 账期切换 + 企业档案入口 + 4 张轻跳转目录（右侧不渲染重复行动引导条）
     const homeTree = renderTree(ZhangjieWorkbenchPanel({
       sessionId: 'sess-1',
       state: { snapshot: sampleSnapshot, subpage: 'home', loading: false },
     }))
     const homeText = collectText(homeTree)
     expect(homeText).toContain('合成科技有限公司')
-    expect(homeText).toContain('11 月还差 1 份合同即可出齐报表')
+    expect(homeText).not.toContain('去上传合同原件')
     const homeButtons = collectButtons(homeTree)
     const navKeys = homeButtons.map(b => b.props['data-qianlai-nav']).filter(Boolean)
     expect(navKeys).toEqual(['profile', 'progress', 'funds', 'reports', 'archive'])
@@ -170,10 +170,6 @@ describe('C-8 右侧栏「张姐工作台」极简首页与二级子页轻跳转
     // 点击目录行跳至对应子页
     homeButtons.find(b => b.props['data-qianlai-nav'] === 'funds').props.onClick()
     expect(setSubpage).toHaveBeenCalledWith('sess-1', 'funds')
-
-    // 点击焦点结论卡主按钮
-    homeButtons.find(b => b.props.children === '去上传合同原件').props.onClick()
-    expect(runAction).toHaveBeenCalledWith('sess-1', expect.objectContaining({ intent: 'pick-files' }))
 
     // 2. 进度子页：例外卡 + L2 自动免办说明 + 返回工作台
     const progressTree = renderTree(ZhangjieWorkbenchPanel({

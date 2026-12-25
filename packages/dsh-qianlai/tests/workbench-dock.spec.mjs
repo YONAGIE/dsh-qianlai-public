@@ -275,7 +275,20 @@ describe('C-6 conversation.input.dock 行动条与顶栏进度丸', () => {
       }
       if (payload.action === 'practice-complete') {
         const nextIds = [...new Set([...snapFundsAndEmpty.practice.completedIds, payload.taskId])]
-        return { ok: true, value: { accepted: true, taskId: payload.taskId, practice: { ...snapFundsAndEmpty.practice, completedIds: nextIds, completedCount: nextIds.length } } }
+        const dailyCompletedCount = nextIds.filter(id => id !== 'sankey').length
+        return {
+          ok: true,
+          value: {
+            accepted: true,
+            taskId: payload.taskId,
+            practice: {
+              ...snapFundsAndEmpty.practice,
+              completedIds: nextIds,
+              completedCount: nextIds.length,
+              dailyCompletedCount,
+            },
+          },
+        }
       }
       return { ok: true, value: { accepted: true } }
     })
@@ -362,42 +375,48 @@ describe('C-6 conversation.input.dock 行动条与顶栏进度丸', () => {
       return renderTree(DockComponent({ sessionId: 'sess-funds-dock', useSessions: () => {} }))
     }
 
-    // 1. 初始建档空账期：上方展示专门的「1 / 2」资金流向图引导卡；日常行动条恢复纯净，不再塞「新手任务」按钮，且次按钮仍是「待确认 (1) ▾」
+    // 1. 初始建档空账期：上方展示专门的「1 / 2」资金流向图引导卡；演示阶段隐藏下方真实业务行动条，且第 1 步只有一个「跳过引导」（右下角为「下一步 ›」）
     const treeStep1 = render()
     expect(collectText(treeStep1)).toContain('1 / 2')
     expect(collectText(treeStep1)).toContain('先看公司资金流向图')
-    expect(collectText(treeStep1)).not.toContain('看资金对账')
+    expect(collectText(treeStep1)).not.toContain('开始核对')
+    expect(collectText(treeStep1)).not.toContain('待确认 (1)')
     expect(collectButtons(treeStep1).find(b => b['data-qianlai-dock-practice-toggle'])).toBeUndefined()
-    const pendingBtn = collectButtons(treeStep1).find(b => b['data-qianlai-dock-pending-toggle'] === 'true')
-    expect(pendingBtn?.children).toBe('待确认 (1) ▾')
+    const step1SkipCount = collectButtons(treeStep1).filter(b => String(b.children ?? '').includes('跳过')).length
+    expect(step1SkipCount).toBe(1)
 
-    // 2. 在步骤 1 点「跳过 ›」后自动进入步骤 2
-    const skipStep1Btn = collectButtons(treeStep1).find(b => b['data-qianlai-guide-skip-sankey'] === 'true')
-    expect(skipStep1Btn).toBeDefined()
-    skipStep1Btn.onClick()
+    // 2. 在步骤 1 点「下一步 ›」后自动进入步骤 2；体验未满 5/5 时右上角仍保持「跳过引导」，不提前伪装成完成
+    const nextStep1Btn = collectButtons(treeStep1).find(b => b['data-qianlai-guide-skip-sankey'] === 'true')
+    expect(nextStep1Btn?.children).toBe('下一步 ›')
+    nextStep1Btn.onClick()
     await Promise.resolve()
 
     const treeStep2 = render()
     expect(collectText(treeStep2)).toContain('2 / 2')
     expect(collectText(treeStep2)).toContain('体验 5 项日常财税')
+    expect(collectText(treeStep2)).not.toContain('开始核对')
     const invoiceItem = collectButtons(treeStep2).find(b => b['data-qianlai-guide-daily-item'] === 'invoice')
     expect(invoiceItem).toBeDefined()
     invoiceItem.onClick()
+    await Promise.resolve()
     expect(sendReply).toHaveBeenCalledWith('sess-funds-dock', expect.stringContaining('新手演练'))
 
-    // 3. 点「跳过引导 / 完成并记账」永久收起引导卡，只留纯业务行动条
     const dismissBtn = collectButtons(render()).find(b => b['data-qianlai-guide-dismiss'] === 'true')
-    expect(dismissBtn).toBeDefined()
+    expect(dismissBtn?.children).toBe('跳过引导')
+
+    // 3. 点「跳过引导」永久收起引导卡，真实业务行动条随之现身；且仅有 1 项待确认时抽屉不渲染「让张姐逐项递给我办」
     dismissBtn.onClick()
     await Promise.resolve()
 
     const treeDismissed = render()
     expect(collectText(treeDismissed)).not.toContain('先看公司资金流向图')
     expect(collectText(treeDismissed)).not.toContain('体验 5 项日常财税')
-    // 纯业务行动条上的「待确认 (1) ▾」仍留在左对话弹出，不踢去右侧工作台
     const pendingAfter = collectButtons(treeDismissed).find(b => b['data-qianlai-dock-pending-toggle'] === 'true')
+    expect(pendingAfter?.children).toBe('待确认 (1) ▾')
     pendingAfter.onClick()
     expect(openSidebar).not.toHaveBeenCalled()
-    expect(collectText(render())).toContain('尚有 3 笔银行流水待核对用途')
+    const singlePendingTree = render()
+    expect(collectText(singlePendingTree)).toContain('尚有 3 笔银行流水待核对用途')
+    expect(collectButtons(singlePendingTree).find(b => b['data-qianlai-dock-walkthrough'] === 'true')).toBeUndefined()
   })
 })

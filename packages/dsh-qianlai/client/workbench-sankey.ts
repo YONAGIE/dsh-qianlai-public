@@ -56,9 +56,9 @@ const LIGHT_TONES: Readonly<Record<SankeyTone, TonePalette>> = {
   muted: { bar: '#808F81', c0: '#98A699', c1: '#B0BCB1', stream: '#647467', text: '#606D61' },
 }
 
-const SVG_W = 1080
-const SVG_H = 480
-const BAR_W = 10
+const DEFAULT_SVG_W = 1120
+const SVG_H = 500
+const BAR_W = 11
 
 interface LayoutNode extends SankeyNodeData {
   readonly x: number
@@ -85,16 +85,25 @@ interface LayoutLink extends SankeyLinkData {
 }
 
 interface ComputedLayout {
+  readonly svgW: number
+  readonly svgH: number
   readonly colXs: readonly number[]
   readonly nodes: readonly LayoutNode[]
   readonly nodeMap: ReadonlyMap<string, LayoutNode>
   readonly links: readonly LayoutLink[]
 }
 
-function getColumnXs(colCount: number): number[] {
-  if (colCount <= 3) return [168, 520, 862]
-  if (colCount === 4) return [146, 392, 646, 898]
-  return [146, 336, 530, 722, 898]
+function getColumnXs(colCount: number, svgW = DEFAULT_SVG_W): number[] {
+  const count = Math.max(2, colCount)
+  const leftMargin = count <= 3 ? 168 : 150
+  const rightMargin = count <= 3 ? 210 : 196
+  const usable = Math.max(460, svgW - leftMargin - rightMargin)
+  const step = usable / (count - 1)
+  const xs: number[] = []
+  for (let i = 0; i < count; i++) {
+    xs.push(Math.round(leftMargin + step * i))
+  }
+  return xs
 }
 
 function layoutColumnYs(
@@ -104,41 +113,41 @@ function layoutColumnYs(
   pxPerVal: number,
   col2BottomY?: number,
 ): number[] {
-  const heights = colNodes.map(n => Math.max(12, Math.round(n.valueCents * pxPerVal)))
+  const heights = colNodes.map(n => Math.max(13, Math.round(n.valueCents * pxPerVal)))
   const count = colNodes.length
   if (count === 0) return []
 
   // 单节点枢纽列（总营收 / 总支出池）：居中收拢，形成大 S 弯
   if (count === 1) {
     const h = heights[0]!
-    return [Math.max(66, Math.round((SVG_H - h) / 2 - 4))]
+    return [Math.max(78, Math.round((SVG_H - h) / 2 + 4))]
   }
 
   // 中间分叉列（2 个节点，如 毛利润/直接业务成本 或 营业利润/期间费用）：大幅拉开上下 Y 型分叉留白
   if (colIdx > 0 && colIdx < colCount - 1 && count === 2) {
     const h0 = heights[0]!
     const h1 = heights[1]!
-    const topY = 66
+    const topY = 78
     // 五列模式的第 4 列（营业利润 / 期间费用）：根据第 3 列底部「直接业务成本」的实际位置动态稳托在中腰，任意真实数据比例都零交叉
     if (colCount === 5 && colIdx === 3) {
-      const floorY = (col2BottomY ?? 380) - 52
-      const minY = topY + h0 + 42
+      const floorY = (col2BottomY ?? 398) - 52
+      const minY = topY + h0 + 44
       const maxY = Math.max(minY, floorY - h1)
       const centered = Math.round((minY + maxY) / 2)
       return [topY, Math.max(minY, Math.min(maxY, centered))]
     }
-    const bottomLimit = 434
-    const y1 = Math.max(topY + h0 + 50, bottomLimit - h1)
+    const bottomLimit = 452
+    const y1 = Math.max(topY + h0 + 52, bottomLimit - h1)
     return [topY, Math.min(SVG_H - 46 - h1, y1)]
   }
 
   // 左侧来源列：拉宽间距，形成向中枢收拢的流动感
   if (colIdx === 0) {
-    const topBound = 66
-    const bottomBound = 434
+    const topBound = 76
+    const bottomBound = 456
     const totalBarH = heights.reduce((a, b) => a + b, 0)
     const availSpan = bottomBound - topBound
-    const gap = Math.max(24, Math.min(72, Math.floor((availSpan - totalBarH) / Math.max(1, count - 1))))
+    const gap = Math.max(24, Math.min(76, Math.floor((availSpan - totalBarH) / Math.max(1, count - 1))))
     const usedH = totalBarH + gap * (count - 1)
     let curY = topBound + Math.max(0, Math.round((availSpan - usedH) / 2))
     return heights.map(h => {
@@ -148,13 +157,13 @@ function layoutColumnYs(
     })
   }
 
-  // 最右侧终局明细列：保证相邻节点标签中心间距 >= 44px，零重叠
-  const topBound = 54
-  const bottomBound = 456
-  const minCenterPitch = 44
+  // 最右侧终局明细列：保证相邻节点标签中心间距 >= 45px，零重叠
+  const topBound = 66
+  const bottomBound = 474
+  const minCenterPitch = 45
   const ys: number[] = []
   const totalBarH = heights.reduce((a, b) => a + b, 0)
-  const naturalGap = Math.max(18, Math.min(46, Math.floor((bottomBound - topBound - totalBarH) / Math.max(1, count - 1))))
+  const naturalGap = Math.max(18, Math.min(48, Math.floor((bottomBound - topBound - totalBarH) / Math.max(1, count - 1))))
   let curY = topBound
   for (let i = 0; i < count; i++) {
     const h = heights[i]!
@@ -170,7 +179,7 @@ function layoutColumnYs(
   const lastEnd = ys[count - 1]! + heights[count - 1]!
   if (lastEnd > bottomBound) {
     const shift = lastEnd - bottomBound
-    for (let i = 0; i < count; i++) ys[i] = Math.max(46, ys[i]! - shift)
+    for (let i = 0; i < count; i++) ys[i] = Math.max(54, ys[i]! - shift)
   } else {
     const spare = bottomBound - lastEnd
     if (spare > 20) {
@@ -181,12 +190,12 @@ function layoutColumnYs(
   return ys
 }
 
-export function computeSankeyGeometry(model: WorkbenchSankeyModel): ComputedLayout {
+export function computeSankeyGeometry(model: WorkbenchSankeyModel, svgW = DEFAULT_SVG_W): ComputedLayout {
   if (model.mode === 'empty' || model.nodes.length === 0) {
-    return { colXs: [], nodes: [], nodeMap: new Map(), links: [] }
+    return { svgW, svgH: SVG_H, colXs: [], nodes: [], nodeMap: new Map(), links: [] }
   }
   const colCount = Math.max(2, model.colTitles.length)
-  const colXs = getColumnXs(colCount)
+  const colXs = getColumnXs(colCount, svgW)
 
   const cols: SankeyNodeData[][] = Array.from({ length: colCount }, () => [])
   for (const n of model.nodes) {
@@ -200,12 +209,12 @@ export function computeSankeyGeometry(model: WorkbenchSankeyModel): ComputedLayo
     const sum = col.reduce((acc, n) => acc + Math.max(0, n.valueCents), 0)
     if (sum <= 0) continue
     const reserveGaps = Math.max(0, col.length - 1) * (col.length >= 6 ? 26 : 36)
-    const usableH = Math.max(120, 356 - reserveGaps)
+    const usableH = Math.max(128, 368 - reserveGaps)
     pxPerVal = Math.min(pxPerVal, usableH / sum)
   }
   if (!Number.isFinite(pxPerVal) || pxPerVal <= 0) pxPerVal = 0.0013
   if (model.baseTotalCents > 0) {
-    pxPerVal = Math.min(pxPerVal, 200 / model.baseTotalCents)
+    pxPerVal = Math.min(pxPerVal, 212 / model.baseTotalCents)
   }
 
   const nodeMap = new Map<string, LayoutNode>()
@@ -217,7 +226,7 @@ export function computeSankeyGeometry(model: WorkbenchSankeyModel): ComputedLayo
     if (ci === 2 && ys.length >= 2) col2BottomY = ys[ys.length - 1]
     for (let i = 0; i < col.length; i++) {
       const n = col[i]!
-      const h = Math.max(12, Math.round(n.valueCents * pxPerVal))
+      const h = Math.max(13, Math.round(n.valueCents * pxPerVal))
       const entry: LayoutNode = {
         ...n,
         x: colXs[ci]!,
@@ -266,7 +275,7 @@ export function computeSankeyGeometry(model: WorkbenchSankeyModel): ComputedLayo
     })
   }
 
-  return { colXs, nodes, nodeMap, links }
+  return { svgW, svgH: SVG_H, colXs, nodes, nodeMap, links }
 }
 
 function evalCubic(p0: number, p1: number, p2: number, p3: number, t: number): number {
@@ -392,6 +401,7 @@ export function createWorkbenchSankeyComponent({
     const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
     const [editItemId, setEditItemId] = useState<string | null>(null)
     const [editAmountText, setEditAmountText] = useState('')
+    const [stageSvgW, setStageSvgW] = useState<number>(DEFAULT_SVG_W)
 
     const canvasRef = useRef<HTMLCanvasElement | null>(null)
     const stageRef = useRef<HTMLDivElement | null>(null)
@@ -457,6 +467,7 @@ export function createWorkbenchSankeyComponent({
       trialDraft: SankeyTrialDraft | null
       levers: SankeyTrialLevers
       model: WorkbenchSankeyModel
+      svgW: number
       displayModel: WorkbenchSankeyModel
       layout: ReturnType<typeof computeSankeyGeometry>
     } | null>(null)
@@ -466,16 +477,36 @@ export function createWorkbenchSankeyComponent({
       modelCacheRef.current &&
       modelCacheRef.current.trialDraft === trialDraft &&
       modelCacheRef.current.levers === levers &&
-      modelCacheRef.current.model === model
+      modelCacheRef.current.model === model &&
+      modelCacheRef.current.svgW === stageSvgW
     ) {
       displayModel = modelCacheRef.current.displayModel
       layout = modelCacheRef.current.layout
     } else {
       displayModel = trialDraft ? buildTrialSankeyModel(trialDraft, levers) : model
-      layout = computeSankeyGeometry(displayModel)
-      modelCacheRef.current = { trialDraft, levers, model, displayModel, layout }
+      layout = computeSankeyGeometry(displayModel, stageSvgW)
+      modelCacheRef.current = { trialDraft, levers, model, svgW: stageSvgW, displayModel, layout }
     }
     const isEmpty = displayModel.mode === 'empty' || displayModel.nodes.length === 0
+
+    // 随右侧工作台真实容器宽高动态舒展 SVG 画布宽度，彻底消灭宽屏下左右大块留白
+    useEffect(() => {
+      if (isEmpty) return undefined
+      const stage = stageRef.current
+      if (!stage || typeof window === 'undefined') return undefined
+      const syncStageWidth = () => {
+        const rect = stage.getBoundingClientRect()
+        if (rect.width <= 0 || rect.height <= 0) return
+        const raw = SVG_H * (rect.width / rect.height)
+        const next = Math.round(Math.max(1000, Math.min(1640, raw)) / 40) * 40
+        setStageSvgW(prev => (prev === next ? prev : next))
+      }
+      syncStageWidth()
+      if (typeof window.ResizeObserver !== 'function') return undefined
+      const ro = new window.ResizeObserver(syncStageWidth)
+      ro.observe(stage)
+      return () => ro.disconnect()
+    }, [isEmpty])
     const selectedNode = selectedNodeId ? displayModel.nodes.find(n => n.id === selectedNodeId) ?? null : null
 
     let activeNodes: ReadonlySet<string> | null = null
@@ -507,7 +538,7 @@ export function createWorkbenchSankeyComponent({
       const ctx = canvas.getContext('2d')
       if (!ctx) return undefined
 
-      const animLayout = computeSankeyGeometry(displayModel)
+      const animLayout = computeSankeyGeometry(displayModel, stageSvgW)
       const reducedMotion = Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
       const streams: Array<{
         lk: LayoutLink
@@ -570,8 +601,8 @@ export function createWorkbenchSankeyComponent({
           canvas.height = ch
         }
 
-        const scale = Math.min(rect.width / SVG_W, rect.height / SVG_H)
-        const ox = (rect.width - SVG_W * scale) / 2
+        const scale = Math.min(rect.width / stageSvgW, rect.height / SVG_H)
+        const ox = (rect.width - stageSvgW * scale) / 2
         const oy = (rect.height - SVG_H * scale) / 2
         ctx.clearRect(0, 0, canvas.width, canvas.height)
         ctx.save()
@@ -689,7 +720,7 @@ export function createWorkbenchSankeyComponent({
           document.removeEventListener('visibilitychange', onVisibility)
         }
       }
-    }, [isEmpty, displayModel])
+    }, [isEmpty, displayModel, stageSvgW])
 
     const startSampleTrial = () => {
       setTrialDraft(SAMPLE_SANKEY_TRIAL)
@@ -1604,16 +1635,16 @@ export function createWorkbenchSankeyComponent({
               position: 'relative',
               background: V11.white,
               flex: '1 1 auto',
-              minHeight: 260,
+              minHeight: 340,
               width: '100%',
               overflow: 'hidden',
             },
             children: [
               jsx('div', {
-                style: { position: 'absolute', inset: '6px 8px' },
+                style: { position: 'absolute', inset: '4px 6px' },
                 children: [
                   jsx('svg', {
-                    viewBox: `0 0 ${SVG_W} ${SVG_H}`,
+                    viewBox: `0 0 ${stageSvgW} ${SVG_H}`,
                     preserveAspectRatio: 'xMidYMid meet',
                     role: 'img',
                     'aria-label': displayModel.title,
@@ -1636,9 +1667,9 @@ export function createWorkbenchSankeyComponent({
 
                       ...layout.colXs.map((cx, i) => jsx('line', {
                         x1: cx + BAR_W / 2,
-                        y1: 34,
+                        y1: 38,
                         x2: cx + BAR_W / 2,
-                        y2: SVG_H - 12,
+                        y2: SVG_H - 10,
                         stroke: '#DCE4DA',
                         strokeWidth: 1,
                         strokeDasharray: '2 6',
@@ -1648,22 +1679,22 @@ export function createWorkbenchSankeyComponent({
                       ...displayModel.colTitles.map((title, ci) => {
                         const cx = layout.colXs[ci]! + BAR_W / 2
                         let estW = 0
-                        for (const ch of title) estW += ch.charCodeAt(0) > 255 ? 12.2 : 6.8
+                        for (const ch of title) estW += ch.charCodeAt(0) > 255 ? 12.8 : 7.0
                         const half = Math.ceil(estW / 2) + 8
                         return jsx('g', {
                           children: [
-                            jsx('line', { x1: cx - half - 16, y1: 19, x2: cx - half, y2: 19, stroke: '#DCE4DA', strokeWidth: 1 }, 'l1'),
+                            jsx('line', { x1: cx - half - 18, y1: 21, x2: cx - half, y2: 21, stroke: '#DCE4DA', strokeWidth: 1 }, 'l1'),
                             jsx('text', {
                               x: cx,
-                              y: 23,
+                              y: 25,
                               textAnchor: 'middle',
-                              fontSize: 11.5,
+                              fontSize: 12,
                               fontWeight: 700,
                               fill: '#6F7A6E',
                               letterSpacing: '0.06em',
                               children: title,
                             }, 't'),
-                            jsx('line', { x1: cx + half, y1: 19, x2: cx + half + 16, y2: 19, stroke: '#DCE4DA', strokeWidth: 1 }, 'l2'),
+                            jsx('line', { x1: cx + half, y1: 21, x2: cx + half + 18, y2: 21, stroke: '#DCE4DA', strokeWidth: 1 }, 'l2'),
                           ],
                         }, `hdr-${ci}`)
                       }),
@@ -1747,12 +1778,12 @@ export function createWorkbenchSankeyComponent({
 
                         if (isFirst) {
                           labelEls.push(
-                            jsx('text', { x: n.x - 13, y: midY - 3, textAnchor: 'end', fontSize: 13, fontWeight: 750, fill: n.uncertain ? '#9A5B06' : '#181B18', children: displayLabel }, 'l1'),
+                            jsx('text', { x: n.x - 13, y: midY - 3, textAnchor: 'end', fontSize: 13.5, fontWeight: 750, fill: n.uncertain ? '#9A5B06' : '#181B18', children: displayLabel }, 'l1'),
                             jsx('text', {
                               x: n.x - 13,
-                              y: midY + 14,
+                              y: midY + 15,
                               textAnchor: 'end',
-                              fontSize: 12,
+                              fontSize: 12.5,
                               fontWeight: 750,
                               fill: n.uncertain ? '#B45309' : n.style.text,
                               style: { fontVariantNumeric: 'tabular-nums' },
@@ -1762,20 +1793,20 @@ export function createWorkbenchSankeyComponent({
                         } else if (isLast) {
                           const hasBox = Boolean(n.accent || n.accentLoss || n.uncertain)
                           if (n.uncertain) {
-                            labelEls.push(jsx('rect', { x: n.x + BAR_W + 9, y: midY - 20, width: 162, height: 40, rx: 10, fill: '#FFF9E6', stroke: '#F59E0B', strokeWidth: 1.3, strokeDasharray: '4 2' }, 'bg'))
+                            labelEls.push(jsx('rect', { x: n.x + BAR_W + 9, y: midY - 21, width: 170, height: 42, rx: 10, fill: '#FFF9E6', stroke: '#F59E0B', strokeWidth: 1.3, strokeDasharray: '4 2' }, 'bg'))
                           } else if (n.accent) {
-                            labelEls.push(jsx('rect', { x: n.x + BAR_W + 9, y: midY - 20, width: 158, height: 40, rx: 10, fill: '#EFFBE6', stroke: '#7ED44A', strokeWidth: 1.2 }, 'bg'))
+                            labelEls.push(jsx('rect', { x: n.x + BAR_W + 9, y: midY - 21, width: 168, height: 42, rx: 10, fill: '#EFFBE6', stroke: '#7ED44A', strokeWidth: 1.2 }, 'bg'))
                           } else if (n.accentLoss) {
-                            labelEls.push(jsx('rect', { x: n.x + BAR_W + 9, y: midY - 20, width: 158, height: 40, rx: 10, fill: '#FFF2F1', stroke: '#F4B2AD', strokeWidth: 1.1 }, 'bg'))
+                            labelEls.push(jsx('rect', { x: n.x + BAR_W + 9, y: midY - 21, width: 168, height: 42, rx: 10, fill: '#FFF2F1', stroke: '#F4B2AD', strokeWidth: 1.1 }, 'bg'))
                           }
                           const tx = n.x + BAR_W + (hasBox ? 18 : 13)
                           labelEls.push(
-                            jsx('text', { x: tx, y: midY - 3, textAnchor: 'start', fontSize: 12.5, fontWeight: 800, fill: n.uncertain ? '#9A5B06' : '#181B18', children: displayLabel }, 'l1'),
+                            jsx('text', { x: tx, y: midY - 3, textAnchor: 'start', fontSize: 13, fontWeight: 800, fill: n.uncertain ? '#9A5B06' : '#181B18', children: displayLabel }, 'l1'),
                             jsx('text', {
                               x: tx,
-                              y: midY + 14,
+                              y: midY + 15,
                               textAnchor: 'start',
-                              fontSize: 11.5,
+                              fontSize: 12,
                               fontWeight: 750,
                               fill: n.uncertain ? '#B45309' : n.style.text,
                               style: { fontVariantNumeric: 'tabular-nums' },
@@ -1784,14 +1815,14 @@ export function createWorkbenchSankeyComponent({
                           )
                         } else {
                           const isTop = n.labelPos !== 'bottom'
-                          const ly = isTop ? n.y - 23 : n.y + n.h + 17
+                          const ly = isTop ? n.y - 24 : n.y + n.h + 18
                           labelEls.push(
-                            jsx('text', { x: n.x + BAR_W / 2, y: ly, textAnchor: 'middle', fontSize: 12.5, fontWeight: 800, fill: n.uncertain ? '#9A5B06' : '#181B18', children: displayLabel }, 'l1'),
+                            jsx('text', { x: n.x + BAR_W / 2, y: ly, textAnchor: 'middle', fontSize: 13, fontWeight: 800, fill: n.uncertain ? '#9A5B06' : '#181B18', children: displayLabel }, 'l1'),
                             jsx('text', {
                               x: n.x + BAR_W / 2,
-                              y: ly + 14.5,
+                              y: ly + 15.5,
                               textAnchor: 'middle',
-                              fontSize: 11.5,
+                              fontSize: 12,
                               fontWeight: 750,
                               fill: n.uncertain ? '#B45309' : n.style.text,
                               style: { fontVariantNumeric: 'tabular-nums' },

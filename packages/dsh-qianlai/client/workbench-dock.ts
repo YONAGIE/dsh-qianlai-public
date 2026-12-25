@@ -777,7 +777,6 @@ export function registerWorkbenchDock(
               void workbenchClient.dismissPracticeGuide?.(sessionId)
             },
           }),
-          renderDockBar(true),
         ],
       })
     }
@@ -821,7 +820,7 @@ export function registerWorkbenchDock(
                   style: { fontSize: 15, fontWeight: 700, color: V11.ink, minWidth: 0, overflowWrap: 'anywhere', lineHeight: 1.4 },
                   children: `当前有 ${attentionCount} 项待确认 · 点一下直接在对话办完`,
                 }),
-                jsx('button', {
+                pendingRows.length > 1 ? jsx('button', {
                   type: 'button',
                   className: 'ql-btn-primary',
                   'data-qianlai-dock-walkthrough': 'true',
@@ -832,7 +831,7 @@ export function registerWorkbenchDock(
                   }),
                   style: { ...V11_PRIMARY_BUTTON, padding: '7px 14px', fontSize: 13, maxWidth: '100%' },
                   children: '让张姐逐项递给我办',
-                }),
+                }) : null,
               ],
             }),
             jsx('div', {

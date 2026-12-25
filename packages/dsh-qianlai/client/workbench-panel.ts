@@ -228,15 +228,10 @@ export function createWorkbenchPanelComponents({
     onCompletePractice,
     onClearLiveDelta,
   }) {
-    const hero = snapshot.hero
     const periods = snapshot.periods || []
     const menu = snapshot.menu || []
     const practice = snapshot.practice
-    const heroAttention = snapshot.pill?.tone === 'attention'
     const changedSet = new Set(liveDelta?.changedKeys ?? [])
-    const progressData = snapshot.subpages?.progress
-    const attentionCount = (progressData?.exceptions?.length || 0)
-      || (progressData?.items || []).filter(item => item.status === 'attention').length
     const [showAllPeriods, setShowAllPeriods] = useState(false)
     const visiblePeriods = showAllPeriods ? periods : periods.slice(0, 4)
 
@@ -503,72 +498,7 @@ export function createWorkbenchPanelComponents({
           }),
         }) : null,
 
-        // 第 3 层：1221 白瓷柔光「本月下一步行动条」（左 3px 语义细条，绝不用彩色套框）
-        jsx('section', {
-          'aria-label': '本月状态结论',
-          'data-qianlai-workbench-hero': true,
-          className: changedSet.has('hero') ? 'ql-wb-hero ql-live-changed' : 'ql-wb-hero',
-          style: {
-            border: `1px solid ${V11.hairline}`,
-            borderLeft: `3px solid ${heroAttention ? V11.coralDeep : V11.greenDeep}`,
-            borderRadius: 14,
-            padding: '10px 15px',
-            background: surface,
-            boxShadow: V11_PORCELAIN_TILE_SHADOW,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 10,
-            flexWrap: 'wrap',
-            flexShrink: 0,
-          },
-          children: [
-            jsx('div', {
-              style: { display: 'flex', alignItems: 'center', gap: 9, minWidth: 0, flex: '1 1 220px', flexWrap: 'wrap' },
-              children: [
-                badge(heroAttention ? 'attention' : 'done', hero.badge),
-                jsx('strong', {
-                  className: 'ql-wb-hero-title',
-                  style: { fontSize: 13.5, fontWeight: 650, color: primary, lineHeight: 1.4 },
-                  children: hero.headline,
-                }),
-                jsx('span', {
-                  className: 'ql-num ql-wb-hero-meta',
-                  style: { fontSize: 12, color: muted },
-                  children: `${hero.completedSteps}/${hero.totalSteps} 项完成`,
-                }),
-              ],
-            }),
-            jsx('div', {
-              style: { display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 },
-              children: [
-                jsx('button', {
-                  type: 'button',
-                  className: 'ql-btn-primary ql-wb-hero-btn',
-                  onClick: () => workbenchClient.runAction(sessionId, {
-                    label: hero.ctaLabel,
-                    intent: hero.ctaIntent,
-                    prompt: hero.ctaPrompt,
-                    subpage: hero.ctaSubpage,
-                  }),
-                  style: { ...V11_PRIMARY_BUTTON, padding: '6px 13px', fontSize: 12.5 },
-                  children: hero.ctaLabel,
-                }),
-                jsx('button', {
-                  type: 'button',
-                  className: 'ql-btn-ghost ql-wb-hero-btn',
-                  onClick: () => workbenchClient.setSubpage(sessionId, 'progress'),
-                  style: attentionCount > 0
-                    ? { ...V11_GHOST_BUTTON, padding: '6px 12px', fontSize: 12.5, background: V11.coralTint, borderColor: 'transparent', color: V11.ink, fontWeight: 650 }
-                    : { ...V11_GHOST_BUTTON, padding: '6px 12px', fontSize: 12.5 },
-                  children: attentionCount > 0 ? `待确认 (${attentionCount}) ›` : '核对明细 ›',
-                }),
-              ],
-            }),
-          ],
-        }),
-
-        // 第 4 层：横排 4 格 1221 白瓷柔光底座（配 V1.1 分类浅底圆角徽标）
+        // 第 3 层：横排 4 格 1221 白瓷柔光底座（配 V1.1 分类浅底圆角徽标；操作引导统一收口在左侧对话区）
         jsx('nav', {
           'aria-label': '工作台明细入口',
           className: 'ql-wb-dock',
