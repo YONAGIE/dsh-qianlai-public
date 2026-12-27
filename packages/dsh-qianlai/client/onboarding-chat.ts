@@ -365,21 +365,24 @@ export function registerOnboardingChat(ctx, {
         const useCustomWrap = isDate || (isSelect && Boolean(QianlaiSelect))
         const labelText = isAutofilled
           ? jsx('span', {
-              style: { display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
+              style: { display: 'inline-flex', alignItems: 'center', gap: 5, flexWrap: 'wrap', minHeight: 22 },
               children: [
                 field.label,
                 jsx('span', {
                   className: 'ql-soft-fade',
                   style: {
-                    fontSize: 11,
+                    fontSize: 10.5,
+                    lineHeight: '16px',
                     fontWeight: 650,
-                    padding: '1px 7px',
+                    padding: '0 6px',
                     borderRadius: 999,
+                    whiteSpace: 'nowrap',
+                    flexShrink: 0,
                     background: V11.greenTint,
                     color: V11.ink,
                     border: `1px solid ${V11.greenBorder}`,
                   },
-                  children: '✓ 已自动识别',
+                  children: '✓ 已识别',
                 }),
               ],
             })
