@@ -15,9 +15,19 @@ export interface WorkbenchLiveDelta {
   readonly updatedAt: number
 }
 
+export interface WorkbenchWorkingStep {
+  readonly id: string
+  readonly label: string
+  readonly target?: WorkbenchDeltaKey
+  readonly status: 'running' | 'done'
+  readonly count?: number
+}
+
 export interface WorkbenchWorkingStatus {
   readonly active: boolean
   readonly label: string
+  readonly activeTarget?: WorkbenchDeltaKey
+  readonly steps?: readonly WorkbenchWorkingStep[]
 }
 
 export function computeWorkbenchDelta(

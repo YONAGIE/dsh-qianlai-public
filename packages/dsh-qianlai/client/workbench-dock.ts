@@ -406,9 +406,20 @@ export function createWorkbenchClient({ getConnection, openSidebar, toggleSideba
     if (!entry) return
     const prevActive = entry.workingStatus?.active ?? false
     const prevLabel = entry.workingStatus?.label ?? ''
+    const prevTarget = entry.workingStatus?.activeTarget
+    const prevStepsKey = (entry.workingStatus?.steps ?? []).map(s => `${s.id}:${s.status}:${s.count ?? 1}`).join('|')
     const nextActive = status?.active ?? false
     const nextLabel = status?.label ?? ''
-    if (prevActive === nextActive && prevLabel === nextLabel) return
+    const nextTarget = status?.activeTarget
+    const nextStepsKey = (status?.steps ?? []).map(s => `${s.id}:${s.status}:${s.count ?? 1}`).join('|')
+    if (
+      prevActive === nextActive &&
+      prevLabel === nextLabel &&
+      prevTarget === nextTarget &&
+      prevStepsKey === nextStepsKey
+    ) {
+      return
+    }
     entry.workingStatus = status
     // 左对话新发起干活时，右侧自动切回主工作台首页；若已完成/跳过新手引导，同时自动退出残留的「示例企业」假演示
     if (!prevActive && nextActive) {

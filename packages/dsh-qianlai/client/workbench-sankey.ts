@@ -25,6 +25,7 @@ import {
   V11_SOFT_GREEN_BUTTON,
   v11BadgeStyle,
 } from './brand-v11.js'
+import { useAnimatedText } from './shared/live-motion.js'
 import type {
   JsxFn,
   SankeyLinkData,
@@ -382,6 +383,11 @@ export function createWorkbenchSankeyComponent({
   useEffect?: (effect: () => void | (() => void), deps?: readonly unknown[]) => void
   useRef?: <T>(initial: T) => { current: T }
 }) {
+  function AnimatedKpiValue({ text, className, style }: { text: string; className: string; style: Record<string, unknown> }) {
+    const shown = useAnimatedText(text, { useState, useEffect, useRef }, { durationMs: 480 })
+    return jsx('strong', { className, style, children: shown })
+  }
+
   return function WorkbenchSankeyCard({
     model,
     onAskNode,
@@ -1414,7 +1420,8 @@ export function createWorkbenchSankeyComponent({
                 jsx('div', {
                   style: { display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' },
                   children: [
-                    jsx('strong', {
+                    jsx(AnimatedKpiValue, {
+                      text: k.value,
                       className: 'ql-num ql-sankey-kpi-val',
                       style: {
                         fontSize: 23,
@@ -1423,7 +1430,6 @@ export function createWorkbenchSankeyComponent({
                         letterSpacing: '-0.025em',
                         color: isLoss ? V11.danger : V11.ink,
                       },
-                      children: k.value,
                     }),
                     k.sub ? jsx('span', {
                       className: 'ql-sankey-kpi-sub',
@@ -1770,50 +1776,54 @@ export function createWorkbenchSankeyComponent({
                         const srcNode = layout.nodeMap.get(lk.source)
                         const tgtNode = layout.nodeMap.get(lk.target)
                         return jsx('g', {
-                          style: { opacity: hit ? 1 : 0.13, transition: 'opacity 240ms cubic-bezier(0.22, 1, 0.36, 1)', cursor: 'pointer' },
-                          onMouseEnter: (ev: MouseEvent) => {
-                            const pos = calcTipCoords(ev)
-                            setHover({
-                              nodeId: null,
-                              linkIdx: lk.idx,
-                              ...pos,
-                              tipTitle: `${srcNode?.label ?? lk.source} → ${tgtNode?.label ?? lk.target}`,
-                              tipAmount: `${lk.formattedAmount} (${lk.pctText})`,
-                              tipBody: lk.dashed ? '虚线为待补占位，补齐收支后立即生成真实流向。' : `本段资金流向占总额 ${lk.pctText}。`,
-                              tipHint: isTrial ? '点击两端节点可下钻明细或直接改数' : '点击两端节点可展开凭证下钻或向张姐测算',
-                            })
-                          },
-                          onMouseMove: (ev: MouseEvent) => {
-                            const pos = calcTipCoords(ev)
-                            setHover(prev => (prev ? { ...prev, ...pos } : prev))
-                          },
-                          onMouseLeave: () => setHover(null),
-                          children: [
-                            jsx('path', {
-                              d: polyD,
-                              fill: `url(#ql-skg-${lk.idx})`,
-                              fillOpacity: activeLinks ? (hit ? 0.45 : 0.09) : lk.dashed ? 0.15 : 0.23,
-                              style: { transition: 'fill-opacity 240ms ease' },
-                            }, 'body'),
-                            ...fibers,
-                            jsx('path', {
-                              d: topEdge,
-                              fill: 'none',
-                              stroke: lk.style.c0,
-                              strokeWidth: 1,
-                              strokeOpacity: lk.dashed ? 0.55 : 0.34,
-                              ...(lk.dashed ? { strokeDasharray: '5 5' } : {}),
-                            }, 'top'),
-                            jsx('path', {
-                              d: botEdge,
-                              fill: 'none',
-                              stroke: lk.style.c1,
-                              strokeWidth: 0.8,
-                              strokeOpacity: lk.dashed ? 0.45 : 0.22,
-                              ...(lk.dashed ? { strokeDasharray: '5 5' } : {}),
-                            }, 'bot'),
-                          ],
-                        }, `lk-${lk.idx}`)
+                          className: 'ql-sankey-col-in',
+                          style: { animationDelay: `${lk.stageCol * 75}ms` },
+                          children: jsx('g', {
+                            style: { opacity: hit ? 1 : 0.13, transition: 'opacity 240ms cubic-bezier(0.22, 1, 0.36, 1)', cursor: 'pointer' },
+                            onMouseEnter: (ev: MouseEvent) => {
+                              const pos = calcTipCoords(ev)
+                              setHover({
+                                nodeId: null,
+                                linkIdx: lk.idx,
+                                ...pos,
+                                tipTitle: `${srcNode?.label ?? lk.source} → ${tgtNode?.label ?? lk.target}`,
+                                tipAmount: `${lk.formattedAmount} (${lk.pctText})`,
+                                tipBody: lk.dashed ? '虚线为待补占位，补齐收支后立即生成真实流向。' : `本段资金流向占总额 ${lk.pctText}。`,
+                                tipHint: isTrial ? '点击两端节点可下钻明细或直接改数' : '点击两端节点可展开凭证下钻或向张姐测算',
+                              })
+                            },
+                            onMouseMove: (ev: MouseEvent) => {
+                              const pos = calcTipCoords(ev)
+                              setHover(prev => (prev ? { ...prev, ...pos } : prev))
+                            },
+                            onMouseLeave: () => setHover(null),
+                            children: [
+                              jsx('path', {
+                                d: polyD,
+                                fill: `url(#ql-skg-${lk.idx})`,
+                                fillOpacity: activeLinks ? (hit ? 0.45 : 0.09) : lk.dashed ? 0.15 : 0.23,
+                                style: { transition: 'fill-opacity 240ms ease' },
+                              }, 'body'),
+                              ...fibers,
+                              jsx('path', {
+                                d: topEdge,
+                                fill: 'none',
+                                stroke: lk.style.c0,
+                                strokeWidth: 1,
+                                strokeOpacity: lk.dashed ? 0.55 : 0.34,
+                                ...(lk.dashed ? { strokeDasharray: '5 5' } : {}),
+                              }, 'top'),
+                              jsx('path', {
+                                d: botEdge,
+                                fill: 'none',
+                                stroke: lk.style.c1,
+                                strokeWidth: 0.8,
+                                strokeOpacity: lk.dashed ? 0.45 : 0.22,
+                                ...(lk.dashed ? { strokeDasharray: '5 5' } : {}),
+                              }, 'bot'),
+                            ],
+                          }),
+                        }, `lk-${isTrial ? 't' : 'r'}-${displayModel.mode}-${lk.idx}`)
                       }),
 
                       ...layout.nodes.map(n => {
@@ -1881,60 +1891,64 @@ export function createWorkbenchSankeyComponent({
                         }
 
                         return jsx('g', {
-                          'data-qianlai-sankey-node': n.id,
-                          'data-qianlai-sankey-uncertain': n.uncertain ? 'true' : undefined,
-                          style: { opacity: hit ? 1 : 0.24, transition: 'opacity 240ms cubic-bezier(0.22, 1, 0.36, 1)', cursor: 'pointer' },
-                          onMouseEnter: (ev: MouseEvent) => {
-                            const pos = calcTipCoords(ev)
-                            setHover({
-                              nodeId: n.id,
-                              linkIdx: null,
-                              ...pos,
-                              tipTitle: n.uncertain ? `${n.label}（存疑待核对）` : n.label,
-                              tipAmount: `${n.formattedAmount} (${n.pctText})`,
-                              tipBody: n.uncertainReason || n.insight,
-                              tipHint: n.uncertain
-                                ? '⚠ 点击原地核对金额，改完马上重算'
-                                : isTrial
-                                  ? '↗ 点击展开明细或改数推演（不污染真账）'
-                                  : '↗ 点击下钻构成明细，或一键让张姐深度测算',
-                            })
-                          },
-                          onMouseMove: (ev: MouseEvent) => {
-                            const pos = calcTipCoords(ev)
-                            setHover(prev => (prev ? { ...prev, ...pos } : prev))
-                          },
-                          onMouseLeave: () => setHover(null),
-                          onClick: () => {
-                            if (n.dashed && isTrial) {
-                              setInputOpen(true)
-                              return
-                            }
-                            setSelectedNodeId(prev => (prev === n.id ? null : n.id))
-                            setEditItemId(null)
-                          },
-                          children: [
-                            jsx('rect', {
-                              x: n.x,
-                              y: n.y,
-                              width: BAR_W,
-                              height: n.h,
-                              rx: 5,
-                              fill: n.uncertain ? '#F59E0B' : n.style.bar,
-                              ...(n.uncertain
-                                ? { stroke: '#B45309', strokeWidth: 2, strokeDasharray: '3 2' }
-                                : n.dashed
-                                  ? { fillOpacity: 0.28, stroke: n.style.bar, strokeWidth: 1.6, strokeDasharray: '4 3' }
-                                  : isSelected
-                                    ? { stroke: '#1A1C1A', strokeWidth: 2 }
-                                    : n.tone === 'hub'
-                                      ? { stroke: '#9AE36D', strokeWidth: 1.2 }
-                                      : {}),
-                              style: { transition: 'stroke 200ms ease, stroke-width 200ms ease, fill-opacity 200ms ease' },
-                            }, 'bar'),
-                            ...labelEls,
-                          ],
-                        }, `nd-${n.id}`)
+                          className: 'ql-sankey-col-in',
+                          style: { animationDelay: `${n.col * 75}ms` },
+                          children: jsx('g', {
+                            'data-qianlai-sankey-node': n.id,
+                            'data-qianlai-sankey-uncertain': n.uncertain ? 'true' : undefined,
+                            style: { opacity: hit ? 1 : 0.24, transition: 'opacity 240ms cubic-bezier(0.22, 1, 0.36, 1)', cursor: 'pointer' },
+                            onMouseEnter: (ev: MouseEvent) => {
+                              const pos = calcTipCoords(ev)
+                              setHover({
+                                nodeId: n.id,
+                                linkIdx: null,
+                                ...pos,
+                                tipTitle: n.uncertain ? `${n.label}（存疑待核对）` : n.label,
+                                tipAmount: `${n.formattedAmount} (${n.pctText})`,
+                                tipBody: n.uncertainReason || n.insight,
+                                tipHint: n.uncertain
+                                  ? '⚠ 点击原地核对金额，改完马上重算'
+                                  : isTrial
+                                    ? '↗ 点击展开明细或改数推演（不污染真账）'
+                                    : '↗ 点击下钻构成明细，或一键让张姐深度测算',
+                              })
+                            },
+                            onMouseMove: (ev: MouseEvent) => {
+                              const pos = calcTipCoords(ev)
+                              setHover(prev => (prev ? { ...prev, ...pos } : prev))
+                            },
+                            onMouseLeave: () => setHover(null),
+                            onClick: () => {
+                              if (n.dashed && isTrial) {
+                                setInputOpen(true)
+                                return
+                              }
+                              setSelectedNodeId(prev => (prev === n.id ? null : n.id))
+                              setEditItemId(null)
+                            },
+                            children: [
+                              jsx('rect', {
+                                x: n.x,
+                                y: n.y,
+                                width: BAR_W,
+                                height: n.h,
+                                rx: 5,
+                                fill: n.uncertain ? '#F59E0B' : n.style.bar,
+                                ...(n.uncertain
+                                  ? { stroke: '#B45309', strokeWidth: 2, strokeDasharray: '3 2' }
+                                  : n.dashed
+                                    ? { fillOpacity: 0.28, stroke: n.style.bar, strokeWidth: 1.6, strokeDasharray: '4 3' }
+                                    : isSelected
+                                      ? { stroke: '#1A1C1A', strokeWidth: 2 }
+                                      : n.tone === 'hub'
+                                        ? { stroke: '#9AE36D', strokeWidth: 1.2 }
+                                        : {}),
+                                style: { transition: 'stroke 200ms ease, stroke-width 200ms ease, fill-opacity 200ms ease' },
+                              }, 'bar'),
+                              ...labelEls,
+                            ],
+                          }),
+                        }, `nd-${isTrial ? 't' : 'r'}-${displayModel.mode}-${n.id}`)
                       }),
                     ],
                   }),

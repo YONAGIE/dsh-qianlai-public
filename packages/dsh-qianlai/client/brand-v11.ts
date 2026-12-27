@@ -594,10 +594,61 @@ const GLOBAL_CSS = `
   animation: ql-live-breath 2.2s ease-in-out infinite;
 }
 .ql-live-changed { animation: ql-live-card-glow 1.9s ease-out 3; border-color: #5CBB3A !important; background: #EEF4E7 !important; }
+@keyframes ql-live-focus-pulse {
+  0%, 100% {
+    border-color: #9AE36D;
+    box-shadow: inset 0 1px 0 #FFFFFF, 0 0 0 2px rgba(154, 227, 109, 0.28), 0 8px 20px -12px rgba(92, 187, 58, 0.24);
+  }
+  50% {
+    border-color: #5CBB3A;
+    box-shadow: inset 0 1px 0 #FFFFFF, 0 0 0 4px rgba(154, 227, 109, 0.42), 0 12px 26px -12px rgba(92, 187, 58, 0.34);
+  }
+}
+.ql-live-focus {
+  animation: ql-live-focus-pulse 1.8s ease-in-out infinite;
+  border-color: #5CBB3A !important;
+}
+@keyframes ql-sankey-col-in {
+  0% { opacity: 0; transform: translateX(-10px); }
+  100% { opacity: 1; transform: translateX(0); }
+}
+.ql-sankey-col-in {
+  animation: ql-sankey-col-in 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes ql-radar-bloom {
+  0% { opacity: 0.25; transform: scale(0.32); }
+  100% { opacity: 1; transform: scale(1); }
+}
+.ql-radar-bloom {
+  transform-box: view-box;
+  transform-origin: 195px 152px;
+  animation: ql-radar-bloom 560ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes ql-field-autofill {
+  0% {
+    background-color: #EEF4E7;
+    border-color: #5CBB3A;
+    box-shadow: 0 0 0 3px rgba(154, 227, 109, 0.32);
+  }
+  65% {
+    background-color: #EEF4E7;
+    border-color: #9AE36D;
+    box-shadow: 0 0 0 2px rgba(154, 227, 109, 0.16);
+  }
+  100% {
+    background-color: var(--dsw-alias-fill-primary, #FFFFFF);
+    border-color: var(--dsw-alias-line-primary, #DCE0D9);
+    box-shadow: 0 0 0 0 rgba(154, 227, 109, 0);
+  }
+}
+.ql-field-autofill {
+  animation: ql-field-autofill 1.15s cubic-bezier(0.22, 1, 0.36, 1) var(--ql-af-delay, 0ms) backwards;
+}
 @media (prefers-reduced-motion: reduce) {
-  .ql-live-dot, .ql-live-changed, .ql-live-strip-working, .ql-live-strip-updated, .ql-radar-beacon,
+  .ql-live-dot, .ql-live-changed, .ql-live-focus, .ql-live-strip-working, .ql-live-strip-updated, .ql-radar-beacon,
   .ql-brief-slide-next, .ql-brief-slide-prev, .ql-view-enter, .ql-view-back, .ql-soft-fade,
   .ql-drawer-up, .ql-drawer-down, .ql-overlay-backdrop, .ql-overlay-card,
+  .ql-sankey-col-in, .ql-radar-bloom, .ql-field-autofill,
   .ql-dialog[open], .ql-brief-dialog[open], .ql-dialog[open]::backdrop, .ql-brief-dialog[open]::backdrop { animation: none !important; }
   .ql-live-strip-working::after { animation: none !important; display: none !important; }
   .ql-brief-entry:hover, .ql-sankey-kpi-card:hover, .ql-menu-card:hover, .ql-brief-card-hover:hover, .ql-rhythm-cell-btn:hover { transform: none !important; }

@@ -65,7 +65,7 @@ export function createWorkbenchPanelComponents({
   const border = `1px solid ${V11.line}`
   const surface = 'var(--dsw-alias-fill-primary, #FFFFFF)'
   const WorkbenchSankeyCard = createWorkbenchSankeyComponent({ jsx, useState, useEffect, useRef })
-  const WorkBriefingModal = createWorkBriefingModal({ jsx, useState, useEffect })
+  const WorkBriefingModal = createWorkBriefingModal({ jsx, useState, useEffect, useRef })
   const OnboardingPracticeLauncher = createOnboardingPracticeLauncher({ jsx, useEffect, useState })
   const TaxFilingModal = createTaxFilingModal({ jsx, useEffect })
 
@@ -103,32 +103,69 @@ export function createWorkbenchPanelComponents({
 
   const renderLiveWatchBanner = (workingStatus, liveDelta, onClearLiveDelta, extraMarginBottom = 0) => {
     if (workingStatus?.active) {
+      const steps = Array.isArray(workingStatus.steps) ? workingStatus.steps : []
       return jsx('div', {
         role: 'status',
         'aria-live': 'polite',
         className: 'ql-live-strip-working',
         'data-qianlai-live-watch': 'working',
         style: {
-          padding: '12px 16px',
+          padding: '11px 16px',
           marginBottom: extraMarginBottom,
-          borderRadius: 12,
+          borderRadius: 13,
           background: V11.greenTint,
           border: `1.5px solid ${V11.greenDeep}`,
           display: 'flex',
-          alignItems: 'center',
-          gap: 10,
-          fontSize: 14.5,
+          flexDirection: 'column',
+          gap: 8,
+          fontSize: 14,
           color: V11.ink,
           fontWeight: 700,
           flexShrink: 0,
         },
         children: [
-          jsx('span', {
-            className: 'ql-live-dot',
-            'aria-hidden': true,
-            style: { width: 10, height: 10, borderRadius: '50%', background: V11.greenDeep, flexShrink: 0 },
+          jsx('div', {
+            style: { display: 'flex', alignItems: 'center', gap: 10 },
+            children: [
+              jsx('span', {
+                className: 'ql-live-dot',
+                'aria-hidden': true,
+                style: { width: 10, height: 10, borderRadius: '50%', background: V11.greenDeep, flexShrink: 0 },
+              }),
+              jsx('span', { children: `左对话处理中 · ${workingStatus.label}` }),
+            ],
           }),
-          jsx('span', { children: `左对话处理中 · ${workingStatus.label}` }),
+          steps.length > 0 ? jsx('div', {
+            'data-qianlai-live-steps': 'true',
+            style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', paddingLeft: 20 },
+            children: steps.map((st, idx) => {
+              const isRunning = st.status === 'running'
+              const countSuffix = st.count && st.count > 1 ? ` ×${st.count}` : ''
+              return jsx('span', {
+                'data-qianlai-live-step': st.status,
+                className: 'ql-num ql-soft-fade',
+                style: {
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 5,
+                  padding: '2px 9px',
+                  borderRadius: 999,
+                  fontSize: 12,
+                  fontWeight: isRunning ? 700 : 600,
+                  background: isRunning ? V11.white : 'rgba(255, 255, 255, 0.72)',
+                  border: `1px solid ${isRunning ? V11.greenDeep : V11.greenBorder}`,
+                  color: V11.ink,
+                  transition: 'background-color 200ms ease, border-color 200ms ease',
+                },
+                children: [
+                  isRunning
+                    ? jsx('span', { className: 'ql-live-dot', 'aria-hidden': true, style: { width: 6, height: 6, borderRadius: '50%', background: V11.greenDeep } })
+                    : jsx('span', { 'aria-hidden': true, style: { color: V11.greenDeep, fontWeight: 800, fontSize: 11.5 }, children: '✓' }),
+                  `${st.label}${countSuffix}`,
+                ],
+              }, st.id || `st-${idx}`)
+            }),
+          }) : null,
         ],
       })
     }
@@ -528,7 +565,10 @@ export function createWorkbenchPanelComponents({
 
         // 第 2 层（绝对 C 位）：真账驱动浅白汇报 60fps 动态流光桑基图（自动拉伸铺满剩余视口高度，支持独立演示沙盘与下钻）
         snapshot.sankey ? jsx('div', {
-          className: changedSet.has('sankey') ? 'ql-live-changed' : undefined,
+          className: workingStatus?.active && workingStatus.activeTarget === 'sankey'
+            ? 'ql-live-focus'
+            : changedSet.has('sankey') ? 'ql-live-changed' : undefined,
+          'data-qianlai-live-focus': workingStatus?.active && workingStatus.activeTarget === 'sankey' ? 'sankey' : undefined,
           style: {
             display: 'flex',
             flexDirection: 'column',
@@ -536,6 +576,7 @@ export function createWorkbenchPanelComponents({
             minHeight: 0,
             borderRadius: 18,
             border: changedSet.has('sankey') ? `1px solid ${V11.greenBorder}` : '1px solid transparent',
+            transition: 'border-color 240ms ease, box-shadow 240ms ease',
           },
           children: jsx(WorkbenchSankeyCard, {
             model: snapshot.sankey,
@@ -561,10 +602,14 @@ export function createWorkbenchPanelComponents({
           style: { flexShrink: 0 },
           children: menu.map(row => {
             const vis = menuVisual(row.key, row.tone)
+            const isFocusing = Boolean(workingStatus?.active && workingStatus.activeTarget === row.key)
             return jsx('button', {
               type: 'button',
-              className: changedSet.has(row.key) ? 'ql-menu-card ql-live-changed' : 'ql-menu-card',
+              className: isFocusing
+                ? 'ql-menu-card ql-live-focus'
+                : changedSet.has(row.key) ? 'ql-menu-card ql-live-changed' : 'ql-menu-card',
               'data-qianlai-nav': row.key,
+              'data-qianlai-live-focus': isFocusing ? row.key : undefined,
               onClick: () => workbenchClient.setSubpage(sessionId, row.key),
               style: {
                 display: 'flex',
@@ -574,13 +619,13 @@ export function createWorkbenchPanelComponents({
                 textAlign: 'left',
                 padding: '11px 13px',
                 borderRadius: 14,
-                border: `1px solid ${V11.hairline}`,
-                background: surface,
+                border: `1px solid ${isFocusing ? V11.greenDeep : V11.hairline}`,
+                background: isFocusing ? V11.greenTint : surface,
                 boxShadow: V11_PORCELAIN_TILE_SHADOW,
                 color: primary,
                 font: 'inherit',
                 cursor: 'pointer',
-                transition: 'border-color 160ms ease, transform 160ms ease, box-shadow 160ms ease',
+                transition: 'border-color 200ms ease, background-color 240ms ease, transform 160ms ease, box-shadow 200ms ease',
               },
               children: [
                 jsx('div', {
@@ -598,7 +643,15 @@ export function createWorkbenchPanelComponents({
                         row.title,
                       ],
                     }),
-                    jsx('span', { style: { color: V11.muted, display: 'inline-flex' }, children: qlIcon(jsx, 'chevron', 13) }),
+                    isFocusing
+                      ? jsx('span', {
+                          style: { display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11, fontWeight: 700, color: V11.ink },
+                          children: [
+                            jsx('span', { className: 'ql-live-dot', 'aria-hidden': true, style: { width: 6, height: 6, borderRadius: '50%', background: V11.greenDeep } }),
+                            '同步中',
+                          ],
+                        })
+                      : jsx('span', { style: { color: V11.muted, display: 'inline-flex' }, children: qlIcon(jsx, 'chevron', 13) }),
                   ],
                 }),
                 jsx('div', {

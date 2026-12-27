@@ -140,7 +140,7 @@ export function createOnboardingDateInput({ jsx, useState, useRef, useEffect }, 
     }
   }
 
-  return function OnboardingDateInput({ id, name, type, label, value, required, disabled, onChange, onBlur, style,
+  return function OnboardingDateInput({ id, name, type, label, value, required, disabled, onChange, onBlur, style, className,
     establishedOn, lastMonth, min: minOverride, max: maxOverride, 'aria-invalid': invalid, 'aria-describedby': describedBy }) {
     const trigger = useRef(null)
     const popover = useRef(null)
@@ -321,6 +321,7 @@ export function createOnboardingDateInput({ jsx, useState, useRef, useEffect }, 
       }),
       jsx('button', {
         ref: trigger, id, type: 'button', disabled, onClick: toggle, onKeyDown: onEscape, onBlur,
+        ...(className ? { className } : {}),
         'aria-haspopup': 'dialog', 'aria-expanded': open, 'aria-controls': open ? popupId : undefined,
         'aria-label': label + '，' + dateLabel, 'aria-invalid': invalid || showMissing || undefined,
         'aria-describedby': [describedBy, showMissing && dateErrorId].filter(Boolean).join(' ') || undefined,

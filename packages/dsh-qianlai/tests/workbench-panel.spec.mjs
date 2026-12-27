@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 
+import { formatAnimatedAmount, parseAnimatedAmount } from '../client/shared/live-motion.ts'
 import { createWorkbenchPanelComponents, workbenchTabLabel } from '../client/workbench-panel.ts'
 
 const sampleSnapshot = {
@@ -483,5 +484,47 @@ describe('C-8 右侧栏「张姐工作台」极简首页与二级子页轻跳转
     const postedSnap = { ...freshSnap, practice: { ...activePractice, hasRealVouchers: true } }
     const profileTree = renderTree(ZhangjieWorkbenchPanel({ sessionId: 's-p', state: { snapshot: postedSnap, subpage: 'profile', loading: false } }))
     expect(collectButtons(profileTree).some(b => b.props['data-qianlai-profile-practice-toggle'] === 'true')).toBe(true)
+  })
+
+  it('实时工具步骤轨迹驱动顶栏胶囊与对应卡片聚焦态，且金额滚动解析严格保持负号位于 ¥ 之前', () => {
+    const parsedNeg = parseAnimatedAmount('-¥12,500.50')
+    expect(parsedNeg).not.toBeNull()
+    expect(formatAnimatedAmount(parsedNeg, -6250.25)).toBe('-¥6,250.25')
+
+    const parsedPrefixed = parseAnimatedAmount('已用 ¥150,000.00 / ¥300,000.00')
+    expect(parsedPrefixed).not.toBeNull()
+    expect(formatAnimatedAmount(parsedPrefixed, 75000)).toBe('已用 ¥75,000.00 / ¥300,000.00')
+
+    const workbenchClient = {
+      refresh: vi.fn(async () => sampleSnapshot),
+      setSubpage: vi.fn(),
+      runAction: vi.fn(),
+      downloadReport: vi.fn(),
+    }
+    const jsx = (type, props, key) => ({ type, props, key })
+    const useState = initial => [typeof initial === 'function' ? initial() : initial, vi.fn()]
+    const { ZhangjieWorkbenchPanel } = createWorkbenchPanelComponents({ jsx, useState, workbenchClient })
+
+    const liveStatus = {
+      active: true,
+      label: '正在自查并导入银行对账单流水…',
+      activeTarget: 'funds',
+      steps: [
+        { id: 's1', label: '读取原件', target: 'archive', status: 'done', count: 4 },
+        { id: 's2', label: '导入流水', target: 'funds', status: 'running', count: 1 },
+      ],
+    }
+    const homeTree = renderTree(ZhangjieWorkbenchPanel({
+      sessionId: 'sess-live',
+      state: { snapshot: sampleSnapshot, subpage: 'home', loading: false, workingStatus: liveStatus },
+    }))
+    const text = collectText(homeTree)
+    expect(text).toContain('读取原件 ×4')
+    expect(text).toContain('导入流水')
+    expect(text).toContain('同步中')
+
+    const fundsBtn = collectButtons(homeTree).find(b => b.props['data-qianlai-nav'] === 'funds')
+    expect(fundsBtn?.props['data-qianlai-live-focus']).toBe('funds')
+    expect(String(fundsBtn?.props.className)).toContain('ql-live-focus')
   })
 })

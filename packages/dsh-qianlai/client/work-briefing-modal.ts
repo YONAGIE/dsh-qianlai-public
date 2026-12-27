@@ -35,9 +35,11 @@ import type {
   WorkBriefingResult,
   WorkBriefingScope,
 } from './rpc-contracts.js'
+import { useAnimatedText } from './shared/live-motion.js'
 import { buildDemoWorkBriefing } from './work-briefing-demo.js'
 
 const noopEffect = (): void => {}
+const fallbackRef = <T>(initial: T): { current: T } => ({ current: initial })
 
 type BriefingTab = 'diagnostics' | 'rhythm'
 
@@ -161,6 +163,7 @@ function renderRadarSvg(
         }, `axis-${d.id}`)
       }),
       jsx('polygon', {
+        className: 'ql-radar-bloom',
         points: dataPolygon,
         fill: 'url(#ql-radar-fill-grad)',
         stroke: V11.greenDeep,
@@ -451,11 +454,28 @@ export function createWorkBriefingModal({
   jsx,
   useState,
   useEffect = noopEffect,
+  useRef = fallbackRef,
 }: {
   jsx: JsxFn
   useState: <S>(initial: S | (() => S)) => [S, (next: S | ((prev: S) => S)) => void]
   useEffect?: (effect: () => void | (() => void), deps?: readonly unknown[]) => void
+  useRef?: <T>(initial: T) => { current: T }
 }) {
+  function AnimatedBriefText({
+    tag = 'strong',
+    text,
+    className,
+    style,
+  }: {
+    tag?: 'strong' | 'span'
+    text: string
+    className?: string
+    style?: Record<string, unknown>
+  }) {
+    const shown = useAnimatedText(text, { useState, useEffect, useRef }, { durationMs: 540, startFromZero: true })
+    return jsx(tag, { ...(className ? { className } : {}), ...(style ? { style } : {}), children: shown })
+  }
+
   return function WorkBriefingModal({
     open,
     scope,
@@ -488,6 +508,14 @@ export function createWorkBriefingModal({
     const [onlyNeedMe, setOnlyNeedMe] = useState(false)
     const [hoveredRhythm, setHoveredRhythm] = useState(null as { rowId: string; month: number } | null)
     const [selectedCell, setSelectedCell] = useState(null as { rowName: string; rowId: string; cell: RhythmCell } | null)
+    const [chartSettled, setChartSettled] = useState(false)
+
+    const canBrowserAnimate = typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function'
+    const gaugeReady = !canBrowserAnimate || chartSettled
+    const renderAnimatedStrong = (text: string, className: string, style: Record<string, unknown>, key?: string) =>
+      canBrowserAnimate
+        ? jsx(AnimatedBriefText, { tag: 'strong', text, className, style }, key)
+        : jsx('strong', { className, style, children: text }, key)
 
     const effectiveBriefing: WorkBriefingResult | null = demoPreview
       ? buildDemoWorkBriefing(briefing?.businessDate)
@@ -505,6 +533,19 @@ export function createWorkBriefingModal({
       setSlideDir(clamped >= diagPage ? 'next' : 'prev')
       setDiagPage(clamped)
     }
+
+    useEffect(() => {
+      if (!open || !canBrowserAnimate) return undefined
+      setChartSettled(false)
+      let raf2 = 0
+      const raf1 = window.requestAnimationFrame(() => {
+        raf2 = window.requestAnimationFrame(() => setChartSettled(true))
+      })
+      return () => {
+        window.cancelAnimationFrame(raf1)
+        if (raf2) window.cancelAnimationFrame(raf2)
+      }
+    }, [open, activeTab, diagPage, scope, demoPreview, canBrowserAnimate])
 
     useEffect(() => {
       if (!open) {
@@ -908,17 +949,18 @@ export function createWorkBriefingModal({
                               }),
                             ],
                           }),
-                          jsx('strong', {
-                            className: 'ql-num',
-                            style: {
+                          renderAnimatedStrong(
+                            kpi.value,
+                            'ql-num',
+                            {
                               fontSize: 26,
                               fontWeight: 800,
                               letterSpacing: '-0.025em',
                               lineHeight: 1.15,
                               color: isLoss ? V11.danger : V11.ink,
                             },
-                            children: kpi.value,
-                          }),
+                            `kpi-${kpi.label}`,
+                          ),
                           kpi.sub ? jsx('span', { style: { fontSize: 12.5, color: V11.muted, lineHeight: 1.4 }, children: kpi.sub }) : null,
                         ],
                       }, kpi.label)
@@ -1044,7 +1086,7 @@ export function createWorkBriefingModal({
                                 children: jsx('div', {
                                   className: 'ql-progress-fill',
                                   style: {
-                                    width: `${pctW}%`,
+                                    width: gaugeReady ? `${pctW}%` : '0%',
                                     height: '100%',
                                     borderRadius: 999,
                                     background: idx === 0 ? V11.coralDeep : idx === 1 ? V11.blueDeep : V11.purpleDeep,
@@ -1387,17 +1429,30 @@ export function createWorkBriefingModal({
                                     pointerEvents: quarterView === 'ring' ? 'auto' : 'none',
                                   },
                                   children: [
-                                    renderGaugeRingSvg(jsx, diag.taxThresholds.quarterVat.usedPct, diag.taxThresholds.quarterVat.status, `${diag.taxThresholds.quarterVat.usedPct}%`, 100),
+                                    renderGaugeRingSvg(
+                                      jsx,
+                                      gaugeReady ? diag.taxThresholds.quarterVat.usedPct : 0,
+                                      diag.taxThresholds.quarterVat.status,
+                                      `${diag.taxThresholds.quarterVat.usedPct}%`,
+                                      100,
+                                    ),
                                     jsx('div', {
                                       style: { display: 'grid', gap: 6, flex: 1, minWidth: 0 },
                                       children: [
-                                        jsx('strong', { className: 'ql-num', style: { fontSize: 18, fontWeight: 800, color: V11.ink }, children: `已用 ¥${diag.taxThresholds.quarterVat.usedYuan} / ¥300,000.00` }),
+                                        renderAnimatedStrong(
+                                          `已用 ¥${diag.taxThresholds.quarterVat.usedYuan} / ¥300,000.00`,
+                                          'ql-num',
+                                          { fontSize: 18, fontWeight: 800, color: V11.ink },
+                                          'vat-used',
+                                        ),
                                         jsx('div', {
                                           style: { height: 8, borderRadius: 999, background: V11.paper, border: `1px solid ${V11.hairline}`, overflow: 'hidden', position: 'relative' },
                                           children: jsx('div', {
                                             className: 'ql-progress-fill',
                                             style: {
-                                              width: `${Math.max(diag.taxThresholds.quarterVat.usedPct > 0 ? 4 : 0, Math.min(100, diag.taxThresholds.quarterVat.usedPct))}%`,
+                                              width: gaugeReady
+                                                ? `${Math.max(diag.taxThresholds.quarterVat.usedPct > 0 ? 4 : 0, Math.min(100, diag.taxThresholds.quarterVat.usedPct))}%`
+                                                : '0%',
                                               height: '100%',
                                               borderRadius: 999,
                                               background: diag.taxThresholds.quarterVat.status === 'danger' ? V11.coralDeep : V11.greenGrad,
@@ -1494,18 +1549,31 @@ export function createWorkBriefingModal({
                           flex: '1 1 0',
                         },
                         children: [
-                          renderGaugeRingSvg(jsx, diag.taxThresholds.rolling12m500w.usedPct, diag.taxThresholds.rolling12m500w.status, `${diag.taxThresholds.rolling12m500w.usedPct}%`, 96),
+                          renderGaugeRingSvg(
+                            jsx,
+                            gaugeReady ? diag.taxThresholds.rolling12m500w.usedPct : 0,
+                            diag.taxThresholds.rolling12m500w.status,
+                            `${diag.taxThresholds.rolling12m500w.usedPct}%`,
+                            96,
+                          ),
                           jsx('div', {
                             style: { display: 'grid', gap: 6, flex: 1, minWidth: 0 },
                             children: [
                               jsx('strong', { style: { fontSize: 15.5, fontWeight: 800, color: V11.ink }, children: '近 12 个月 500 万一般纳税人红线' }),
-                              jsx('strong', { className: 'ql-num', style: { fontSize: 16.5, fontWeight: 750, color: V11.body }, children: `累计 ¥${diag.taxThresholds.rolling12m500w.usedYuan} / ¥5,000,000.00` }),
+                              renderAnimatedStrong(
+                                `累计 ¥${diag.taxThresholds.rolling12m500w.usedYuan} / ¥5,000,000.00`,
+                                'ql-num',
+                                { fontSize: 16.5, fontWeight: 750, color: V11.body },
+                                'rolling-500w',
+                              ),
                               jsx('div', {
                                 style: { height: 7, borderRadius: 999, background: V11.paper, border: `1px solid ${V11.hairline}`, overflow: 'hidden' },
                                 children: jsx('div', {
                                   className: 'ql-progress-fill',
                                   style: {
-                                    width: `${Math.max(diag.taxThresholds.rolling12m500w.usedPct > 0 ? 4 : 0, Math.min(100, diag.taxThresholds.rolling12m500w.usedPct))}%`,
+                                    width: gaugeReady
+                                      ? `${Math.max(diag.taxThresholds.rolling12m500w.usedPct > 0 ? 4 : 0, Math.min(100, diag.taxThresholds.rolling12m500w.usedPct))}%`
+                                      : '0%',
                                     height: '100%',
                                     borderRadius: 999,
                                     background: diag.taxThresholds.rolling12m500w.status === 'danger' ? V11.coralDeep : V11.blueGrad,
@@ -1805,7 +1873,7 @@ export function createWorkBriefingModal({
                             gap: 14,
                           },
                           children: [
-                            renderGaugeRingSvg(jsx, progressPct, effectiveBriefing.workDone.periodClosed ? 'safe' : 'safe', `${effectiveBriefing.workDone.completedSteps}/${effectiveBriefing.workDone.totalSteps}`, 82),
+                            renderGaugeRingSvg(jsx, gaugeReady ? progressPct : 0, effectiveBriefing.workDone.periodClosed ? 'safe' : 'safe', `${effectiveBriefing.workDone.completedSteps}/${effectiveBriefing.workDone.totalSteps}`, 82),
                             jsx('div', {
                               style: { display: 'grid', gap: 4 },
                               children: [

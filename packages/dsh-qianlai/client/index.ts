@@ -445,38 +445,38 @@ const WORKBENCH_MUTATING_TOOLS = new Set([
   'moneycome_read_referenced_pdf',
 ])
 
-const WORKING_TOOL_LABELS: Readonly<Record<string, string>> = {
-  moneycome_onboarding: '正在推进企业建档与档案核对…',
-  moneycome_set_opening_balances: '正在核对并录入期初余额…',
-  moneycome_set_company_facts: '正在更新企业财税事实设置…',
-  moneycome_read_upload: '正在读取并识别上传原件…',
-  moneycome_read_referenced_pdf: '正在读取并解析附件原件…',
-  moneycome_check_invoice: '正在核验发票抬头、金额与税额…',
-  moneycome_import_statement: '正在自查并导入银行对账单流水…',
-  moneycome_unrecorded_statement_lines: '正在整理待认领的银行流水…',
-  moneycome_link_statement: '正在把银行流水关联到对应凭证…',
-  moneycome_receipt_match: '正在核对分次回款与收款凭证…',
-  moneycome_record_entry: '正在匹配规则并生成会计凭证…',
-  moneycome_void_voucher: '正在作废误记凭证…',
-  moneycome_reverse_voucher: '正在编制冲销凭证…',
-  moneycome_add_evidence: '正在补挂合同或凭据原件…',
-  moneycome_work_matter: '正在更新跨会话财务待办…',
-  moneycome_funds_schedule: '正在登记资金收付安排…',
-  moneycome_payroll: '正在核对工资表、社保与个税…',
-  moneycome_benefits: '正在核对社保与公积金缴费明细…',
-  moneycome_tax_work: '正在核算本期报税底稿与回执…',
-  moneycome_upcoming: '正在核查近期税费申报截止日…',
-  moneycome_read_balances: '正在汇总科目余额明细…',
-  moneycome_read_profit: '正在核算本期与本年累计利润…',
-  moneycome_financial_statements: '正在汇总资产负债表与利润表…',
-  moneycome_closing_check: '正在执行月末结账体检…',
-  moneycome_close_period: '正在执行月末结转并锁定账期…',
-  moneycome_company_report: '正在编制月度资产负债表与利润表…',
-  moneycome_export_review_pack: '正在打包全套复核材料…',
-  moneycome_historical_backfill: '正在处理历史缺月补账…',
-  moneycome_work_briefing: '正在汇总老板财务工作汇报…',
-  moneycome_book_status: '正在核对当前账本进度…',
-  ask_user_question: '等待您在左对话点选确认…',
+const WORKING_TOOL_META: Readonly<Record<string, { readonly label: string; readonly short: string; readonly target?: 'sankey' | 'progress' | 'funds' | 'reports' | 'archive' }>> = {
+  moneycome_onboarding: { label: '正在推进企业建档与档案核对…', short: '核对档案', target: 'progress' },
+  moneycome_set_opening_balances: { label: '正在核对并录入期初余额…', short: '录入期初', target: 'funds' },
+  moneycome_set_company_facts: { label: '正在更新企业财税事实设置…', short: '更新档案', target: 'progress' },
+  moneycome_read_upload: { label: '正在读取并识别上传原件…', short: '读取原件', target: 'archive' },
+  moneycome_read_referenced_pdf: { label: '正在读取并解析附件原件…', short: '读取原件', target: 'archive' },
+  moneycome_check_invoice: { label: '正在核验发票抬头、金额与税额…', short: '核验发票', target: 'archive' },
+  moneycome_import_statement: { label: '正在自查并导入银行对账单流水…', short: '导入流水', target: 'funds' },
+  moneycome_unrecorded_statement_lines: { label: '正在整理待认领的银行流水…', short: '核对流水', target: 'funds' },
+  moneycome_link_statement: { label: '正在把银行流水关联到对应凭证…', short: '关联流水', target: 'funds' },
+  moneycome_receipt_match: { label: '正在核对分次回款与收款凭证…', short: '核对回款', target: 'funds' },
+  moneycome_record_entry: { label: '正在匹配规则并生成会计凭证…', short: '记账凭证', target: 'sankey' },
+  moneycome_void_voucher: { label: '正在作废误记凭证…', short: '作废凭证', target: 'sankey' },
+  moneycome_reverse_voucher: { label: '正在编制冲销凭证…', short: '冲销凭证', target: 'sankey' },
+  moneycome_add_evidence: { label: '正在补挂合同或凭据原件…', short: '补挂凭据', target: 'archive' },
+  moneycome_work_matter: { label: '正在更新跨会话财务待办…', short: '更新待办', target: 'progress' },
+  moneycome_funds_schedule: { label: '正在登记资金收付安排…', short: '登记收付', target: 'funds' },
+  moneycome_payroll: { label: '正在核对工资表、社保与个税…', short: '核对工资', target: 'progress' },
+  moneycome_benefits: { label: '正在核对社保与公积金缴费明细…', short: '核对社保', target: 'progress' },
+  moneycome_tax_work: { label: '正在核算本期报税底稿与回执…', short: '核算报税', target: 'reports' },
+  moneycome_upcoming: { label: '正在核查近期税费申报截止日…', short: '检查征期', target: 'reports' },
+  moneycome_read_balances: { label: '正在汇总科目余额明细…', short: '汇总余额', target: 'reports' },
+  moneycome_read_profit: { label: '正在核算本期与本年累计利润…', short: '核算利润', target: 'sankey' },
+  moneycome_financial_statements: { label: '正在汇总资产负债表与利润表…', short: '汇总报表', target: 'reports' },
+  moneycome_closing_check: { label: '正在执行月末结账体检…', short: '结账体检', target: 'progress' },
+  moneycome_close_period: { label: '正在执行月末结转并锁定账期…', short: '月末结账', target: 'progress' },
+  moneycome_company_report: { label: '正在编制月度资产负债表与利润表…', short: '生成报表', target: 'reports' },
+  moneycome_export_review_pack: { label: '正在打包全套复核材料…', short: '打包复核', target: 'reports' },
+  moneycome_historical_backfill: { label: '正在处理历史缺月补账…', short: '历史补账', target: 'sankey' },
+  moneycome_work_briefing: { label: '正在汇总老板财务工作汇报…', short: '生成简报', target: 'reports' },
+  moneycome_book_status: { label: '正在核对当前账本进度…', short: '核对进度', target: 'progress' },
+  ask_user_question: { label: '等待您在左对话点选确认…', short: '待您确认', target: 'progress' },
 }
 
 function watchOnboarding(sessionId) {
@@ -488,6 +488,40 @@ function watchOnboarding(sessionId) {
   const mutatingCalls = new Set()
   let mutatedInTurn = false
   let refreshTimer: ReturnType<typeof setTimeout> | null = null
+  let stepSeq = 0
+  let currentLabel = '张姐正在处理您的对话安排…'
+  const turnSteps: Array<{
+    id: string
+    label: string
+    target?: 'sankey' | 'progress' | 'funds' | 'reports' | 'archive'
+    inFlight: number
+    count: number
+  }> = []
+  const callToStep = new Map<string, string>()
+
+  const pushWorkingStatus = () => {
+    const running = [...turnSteps].reverse().find(s => s.inFlight > 0)
+    const activeTarget = running?.target ?? turnSteps[turnSteps.length - 1]?.target
+    const steps = turnSteps.slice(-5).map(s => ({
+      id: s.id,
+      label: s.label,
+      ...(s.target ? { target: s.target } : {}),
+      status: (s.inFlight > 0 ? 'running' : 'done') as 'running' | 'done',
+      count: s.count,
+    }))
+    workbenchClient?.setWorkingStatus?.(sessionId, {
+      active: true,
+      label: currentLabel,
+      ...(activeTarget ? { activeTarget } : {}),
+      ...(steps.length > 0 ? { steps } : {}),
+    })
+  }
+
+  const resetTurnSteps = () => {
+    turnSteps.length = 0
+    callToStep.clear()
+    currentLabel = '张姐正在处理您的对话安排…'
+  }
 
   const scheduleWorkbenchRefresh = (immediate = false) => {
     if (refreshTimer !== null) {
@@ -524,12 +558,14 @@ function watchOnboarding(sessionId) {
       openings.clear()
       mutatingCalls.clear()
       mutatedInTurn = false
+      resetTurnSteps()
       workbenchClient?.setWorkingStatus?.(sessionId, null)
     }
     if (!incremental || next.change.kind !== 'append') return
     for (const { event } of next.change.entries) {
       if (event.type === 'turn/start') {
-        workbenchClient?.setWorkingStatus?.(sessionId, { active: true, label: '张姐正在处理您的对话安排…' })
+        resetTurnSteps()
+        pushWorkingStatus()
       }
       if (event.type === 'turn/end') {
         const shouldRefresh = event.data?.reason?.kind === 'completed' || mutatedInTurn
@@ -537,14 +573,33 @@ function watchOnboarding(sessionId) {
         openings.clear()
         mutatingCalls.clear()
         mutatedInTurn = false
+        resetTurnSteps()
         workbenchClient?.setWorkingStatus?.(sessionId, null)
         if (shouldRefresh) scheduleWorkbenchRefresh(true)
       }
       if (event.type === 'tool/call') {
         const toolName = event.data?.name
         const callId = event.data?.callId
-        if (typeof toolName === 'string' && Object.hasOwn(WORKING_TOOL_LABELS, toolName)) {
-          workbenchClient?.setWorkingStatus?.(sessionId, { active: true, label: WORKING_TOOL_LABELS[toolName]! })
+        if (typeof toolName === 'string' && Object.hasOwn(WORKING_TOOL_META, toolName)) {
+          const meta = WORKING_TOOL_META[toolName]!
+          currentLabel = meta.label
+          const lastStep = turnSteps[turnSteps.length - 1]
+          if (lastStep && lastStep.label === meta.short) {
+            lastStep.inFlight += 1
+            lastStep.count += 1
+            if (typeof callId === 'string') callToStep.set(callId, lastStep.id)
+          } else {
+            const id = `step-${++stepSeq}`
+            turnSteps.push({
+              id,
+              label: meta.short,
+              ...(meta.target ? { target: meta.target } : {}),
+              inFlight: 1,
+              count: 1,
+            })
+            if (typeof callId === 'string') callToStep.set(callId, id)
+          }
+          pushWorkingStatus()
         }
         if (toolName === 'moneycome_onboarding' && callId) {
           const action = parseJson(event.data.arguments)?.action
@@ -559,6 +614,15 @@ function watchOnboarding(sessionId) {
       if (event.type !== 'tool/result') continue
       const callId = extractToolCallId(event)
       if (!callId) continue
+      const finishedStepId = callToStep.get(callId)
+      if (finishedStepId) {
+        callToStep.delete(callId)
+        const targetStep = turnSteps.find(s => s.id === finishedStepId)
+        if (targetStep && targetStep.inFlight > 0) {
+          targetStep.inFlight -= 1
+          pushWorkingStatus()
+        }
+      }
       const showOnboarding = starts.delete(callId)
       const refreshHandoff = openings.delete(callId)
       const isMutating = mutatingCalls.delete(callId)

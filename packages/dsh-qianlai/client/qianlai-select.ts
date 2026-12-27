@@ -108,7 +108,7 @@ export function createQianlaiSelect(
   if (!supportsPopover) {
     return function NativeSelect({
       id, name, value = '', options = [], placeholder = '请选择', required = false, disabled = false,
-      onChange, onBlur, style, 'aria-invalid': invalid, 'aria-describedby': describedBy, 'aria-required': ariaRequired,
+      onChange, onBlur, style, className, 'aria-invalid': invalid, 'aria-describedby': describedBy, 'aria-required': ariaRequired,
     }: {
       id?: string
       name?: string
@@ -120,12 +120,13 @@ export function createQianlaiSelect(
       onChange?: (event: { target: { value: string } }) => void
       onBlur?: () => void
       style?: Record<string, unknown>
+      className?: string
       'aria-invalid'?: boolean
       'aria-describedby'?: string
       'aria-required'?: boolean
     }) {
       return jsx('select', {
-        id, name, value, required: required || undefined, disabled, onChange, onBlur, style,
+        id, name, value, required: required || undefined, disabled, onChange, onBlur, style, ...(className ? { className } : {}),
         'aria-invalid': invalid, 'aria-describedby': describedBy, 'aria-required': ariaRequired,
         children: [
           jsx('option', { value: '', disabled: required, children: placeholder }, '__placeholder__'),
@@ -137,7 +138,7 @@ export function createQianlaiSelect(
 
   return function QianlaiSelect({
     id, name, value = '', options = [], placeholder = '请选择', required = false, disabled = false,
-    onChange, onBlur, style, 'aria-invalid': invalid, 'aria-describedby': describedBy, 'aria-required': ariaRequired,
+    onChange, onBlur, style, className, 'aria-invalid': invalid, 'aria-describedby': describedBy, 'aria-required': ariaRequired,
   }: {
     id?: string
     name?: string
@@ -149,6 +150,7 @@ export function createQianlaiSelect(
     onChange?: (event: { target: { value: string } }) => void
     onBlur?: () => void
     style?: Record<string, unknown>
+    className?: string
     'aria-invalid'?: boolean
     'aria-describedby'?: string
     'aria-required'?: boolean
@@ -276,7 +278,7 @@ export function createQianlaiSelect(
           id,
           type: 'button',
           role: 'combobox',
-          className: 'ql-select-trigger',
+          className: className ? `ql-select-trigger ${className}` : 'ql-select-trigger',
           disabled: isDisabled,
           'aria-haspopup': 'listbox',
           'aria-expanded': open,
