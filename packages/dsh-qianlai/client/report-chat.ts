@@ -1,4 +1,5 @@
 import { V11, V11_GHOST_BUTTON, V11_PRIMARY_BUTTON } from './brand-v11.js'
+import { downloadBase64File } from './shared/utils.js'
 
 const reportChatKind = 'moneycome-report-action'
 const reportTools = new Set(['moneycome_company_report', 'ask_user_question', 'moneycome_onboarding', 'moneycome_check_invoice', 'moneycome_record_entry'])
@@ -51,16 +52,7 @@ export function companyReportDefinition(toolResultText) {
 }
 
 export function downloadCompanyReport(file) {
-  const bytes = Uint8Array.from(window.atob(file.base64), char => char.charCodeAt(0))
-  const blob = new window.Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
-  const url = window.URL.createObjectURL(blob)
-  const link = window.document.createElement('a')
-  link.href = url
-  link.download = file.fileName
-  window.document.body.append(link)
-  link.click()
-  link.remove()
-  window.setTimeout(() => window.URL.revokeObjectURL(url), 60_000)
+  downloadBase64File(file.base64, file.fileName, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
 }
 
 export function registerCompanyReportChat(ctx, { jsx, usePreset, useState, useRef, toolResultText, buttonStyle, panelSectionStyle, workbenchClient }) {

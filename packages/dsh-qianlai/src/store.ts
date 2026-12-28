@@ -64,6 +64,7 @@ export class BookStore {
   private readonly db: DatabaseSync
   readonly dbPath: string
   private readonly blobs?: BlobStore
+  private txMode: 'none' | 'read' | 'write' = 'none'
 
   constructor(path: string) {
     this.dbPath = path
@@ -116,24 +117,14 @@ export class BookStore {
     })
   }
 
-  /** 写事务。已经在事务里时直接执行，由外层提交或回滚。 */
+  /** 写事务。禁止在只读快照事务（readTransaction）内原地升级写锁，避免 WAL 下 SQLITE_BUSY_SNAPSHOT。 */
   transaction<T>(fn: () => T): T {
+    if (this.txMode === 'read') {
+      throw new Error('Cannot start a write transaction inside BookStore.readTransaction()')
+    }
     if (this.db.isTransaction) return fn()
     this.db.exec('BEGIN IMMEDIATE')
-    try {
-      const result = fn()
-      this.db.exec('COMMIT')
-      return result
-    } catch (error) {
-      this.db.exec('ROLLBACK')
-      throw error
-    }
-  }
-
-  /** 只读快照事务（BEGIN DEFERRED）：在 WAL 模式下获取一致读视图，不申请写锁，不与并发写事务争抢。 */
-  readTransaction<T>(fn: () => T): T {
-    if (this.db.isTransaction) return fn()
-    this.db.exec('BEGIN DEFERRED')
+    this.txMode = 'write'
     try {
       const result = fn()
       this.db.exec('COMMIT')
@@ -141,6 +132,25 @@ export class BookStore {
     } catch (error) {
       if (this.db.isTransaction) this.db.exec('ROLLBACK')
       throw error
+    } finally {
+      this.txMode = 'none'
+    }
+  }
+
+  /** 只读快照事务（BEGIN DEFERRED）：在 WAL 模式下获取一致读视图，不申请写锁，不与并发写事务争抢。 */
+  readTransaction<T>(fn: () => T): T {
+    if (this.db.isTransaction) return fn()
+    this.db.exec('BEGIN DEFERRED')
+    this.txMode = 'read'
+    try {
+      const result = fn()
+      this.db.exec('COMMIT')
+      return result
+    } catch (error) {
+      if (this.db.isTransaction) this.db.exec('ROLLBACK')
+      throw error
+    } finally {
+      this.txMode = 'none'
     }
   }
 
@@ -904,6 +914,18 @@ export class BookStore {
       )
       .all(filter.from, filter.to, ...(filter.direction ? [filter.direction] : [])) as { invoice_number: string }[]
     return rows.map((r) => this.invoice(r.invoice_number)!)
+  }
+
+  /** O(1) 探针：是否存在任意发票记录（含待入账与已入账），避免全表扫描与 N+1 查询。 */
+  hasInvoices(): boolean {
+    const row = this.db.prepare('SELECT 1 AS hit FROM invoice LIMIT 1').get() as { hit: number } | undefined
+    return row !== undefined
+  }
+
+  /** O(1) 探针：是否存在已关联凭证的银行流水行，避免全表加载流水。 */
+  hasLinkedStatementLines(): boolean {
+    const row = this.db.prepare('SELECT 1 AS hit FROM statement_line WHERE voucher_id IS NOT NULL LIMIT 1').get() as { hit: number } | undefined
+    return row !== undefined
   }
 
   /** 已核对过、还没记进任何凭证的发票。 */

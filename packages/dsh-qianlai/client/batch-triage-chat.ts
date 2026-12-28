@@ -1,4 +1,4 @@
-import { V11, V11_GHOST_BUTTON, V11_PRIMARY_BUTTON, v11BadgeStyle } from './brand-v11.js'
+import { qlIcon, V11, V11_GHOST_BUTTON, V11_PRIMARY_BUTTON, v11BadgeStyle } from './brand-v11.js'
 
 const batchTriageKind = 'moneycome-batch-triage'
 const triageReadTools = new Set(['moneycome_read_referenced_pdf', 'moneycome_read_upload'])
@@ -164,13 +164,18 @@ export function registerBatchTriageChat(ctx, { jsx, useState, usePreset, toolRes
                     jsx('button', {
                       type: 'button',
                       className: 'ql-btn-ghost',
+                      'aria-expanded': expanded,
                       onClick: () => setExpanded(prev => !prev),
                       style: {
                         ...V11_GHOST_BUTTON,
                         fontSize: 12, padding: '4px 9px', borderRadius: 7,
                         border: `1px solid ${V11.greenBorder}`, background: V11.white, color: V11.ink,
+                        display: 'inline-flex', alignItems: 'center', gap: 4,
                       },
-                      children: expanded ? '收起明细' : '展开 ' + autoFiled.length + ' 份',
+                      children: [
+                        expanded ? '收起明细' : '展开 ' + autoFiled.length + ' 份',
+                        jsx('span', { 'aria-hidden': true, className: expanded ? 'ql-chevron is-open' : 'ql-chevron', children: qlIcon(jsx, 'down', 12) }),
+                      ],
                     }),
                     jsx('button', {
                       type: 'button',
@@ -186,6 +191,7 @@ export function registerBatchTriageChat(ctx, { jsx, useState, usePreset, toolRes
               ],
             }),
             expanded ? jsx('ul', {
+              className: 'ql-drawer-down',
               style: { listStyle: 'none', margin: '10px 0 0', padding: '9px 0 0', borderTop: `1px solid ${V11.greenBorder}`, display: 'grid', gap: 6 },
               children: autoFiled.map(item => jsx('li', {
                 style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '2px 10px', fontSize: 12.5, padding: '5px 8px', borderRadius: 7, background: V11.white },

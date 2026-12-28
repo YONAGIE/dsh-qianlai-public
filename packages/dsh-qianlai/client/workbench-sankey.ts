@@ -15,12 +15,23 @@ import {
   type SankeyTrialItem,
   type SankeyTrialLevers,
 } from '../src/sankey-trial.js'
-import { V11, V11_GHOST_BUTTON, V11_PRIMARY_BUTTON, V11_SOFT_GREEN_BUTTON, v11BadgeStyle } from './brand-v11.js'
+import {
+  qlIcon,
+  V11,
+  V11_GHOST_BUTTON,
+  V11_PORCELAIN_SHADOW,
+  V11_PORCELAIN_TILE_SHADOW,
+  V11_PRIMARY_BUTTON,
+  V11_SOFT_GREEN_BUTTON,
+  v11BadgeStyle,
+} from './brand-v11.js'
+import { useAnimatedText } from './shared/live-motion.js'
 import type {
   JsxFn,
   SankeyLinkData,
   SankeyNodeData,
   SankeyTone,
+  SankeyTrialLaunchRequest,
   WorkbenchSankeyModel,
 } from './rpc-contracts.js'
 
@@ -46,9 +57,9 @@ const LIGHT_TONES: Readonly<Record<SankeyTone, TonePalette>> = {
   muted: { bar: '#808F81', c0: '#98A699', c1: '#B0BCB1', stream: '#647467', text: '#606D61' },
 }
 
-const SVG_W = 1080
-const SVG_H = 480
-const BAR_W = 10
+const DEFAULT_SVG_W = 1120
+const DEFAULT_SVG_H = 500
+const BAR_W = 11
 
 interface LayoutNode extends SankeyNodeData {
   readonly x: number
@@ -75,16 +86,25 @@ interface LayoutLink extends SankeyLinkData {
 }
 
 interface ComputedLayout {
+  readonly svgW: number
+  readonly svgH: number
   readonly colXs: readonly number[]
   readonly nodes: readonly LayoutNode[]
   readonly nodeMap: ReadonlyMap<string, LayoutNode>
   readonly links: readonly LayoutLink[]
 }
 
-function getColumnXs(colCount: number): number[] {
-  if (colCount <= 3) return [168, 520, 862]
-  if (colCount === 4) return [146, 392, 646, 898]
-  return [146, 336, 530, 722, 898]
+function getColumnXs(colCount: number, svgW = DEFAULT_SVG_W): number[] {
+  const count = Math.max(2, colCount)
+  const leftMargin = count <= 3 ? 168 : 150
+  const rightMargin = count <= 3 ? 210 : 196
+  const usable = Math.max(460, svgW - leftMargin - rightMargin)
+  const step = usable / (count - 1)
+  const xs: number[] = []
+  for (let i = 0; i < count; i++) {
+    xs.push(Math.round(leftMargin + step * i))
+  }
+  return xs
 }
 
 function layoutColumnYs(
@@ -92,43 +112,45 @@ function layoutColumnYs(
   colIdx: number,
   colCount: number,
   pxPerVal: number,
+  svgH = DEFAULT_SVG_H,
   col2BottomY?: number,
 ): number[] {
-  const heights = colNodes.map(n => Math.max(12, Math.round(n.valueCents * pxPerVal)))
+  const heights = colNodes.map(n => Math.max(13, Math.round(n.valueCents * pxPerVal)))
   const count = colNodes.length
   if (count === 0) return []
 
   // 单节点枢纽列（总营收 / 总支出池）：居中收拢，形成大 S 弯
   if (count === 1) {
     const h = heights[0]!
-    return [Math.max(66, Math.round((SVG_H - h) / 2 - 4))]
+    return [Math.max(76, Math.round((svgH - h) / 2 + 8))]
   }
 
   // 中间分叉列（2 个节点，如 毛利润/直接业务成本 或 营业利润/期间费用）：大幅拉开上下 Y 型分叉留白
   if (colIdx > 0 && colIdx < colCount - 1 && count === 2) {
     const h0 = heights[0]!
     const h1 = heights[1]!
-    const topY = 66
+    const topY = 76
     // 五列模式的第 4 列（营业利润 / 期间费用）：根据第 3 列底部「直接业务成本」的实际位置动态稳托在中腰，任意真实数据比例都零交叉
     if (colCount === 5 && colIdx === 3) {
-      const floorY = (col2BottomY ?? 380) - 52
-      const minY = topY + h0 + 42
+      const floorY = (col2BottomY ?? (svgH - 96)) - Math.max(50, Math.round(svgH * 0.1))
+      const minY = topY + h0 + 44
       const maxY = Math.max(minY, floorY - h1)
       const centered = Math.round((minY + maxY) / 2)
       return [topY, Math.max(minY, Math.min(maxY, centered))]
     }
-    const bottomLimit = 434
-    const y1 = Math.max(topY + h0 + 50, bottomLimit - h1)
-    return [topY, Math.min(SVG_H - 46 - h1, y1)]
+    const bottomLimit = svgH - 46
+    const y1 = Math.max(topY + h0 + 52, bottomLimit - h1)
+    return [topY, Math.min(svgH - 46 - h1, y1)]
   }
 
-  // 左侧来源列：拉宽间距，形成向中枢收拢的流动感
+  // 左侧来源列：随高度动态拉开间距，填满整个舞台上下空间
   if (colIdx === 0) {
-    const topBound = 66
-    const bottomBound = 434
+    const topBound = 76
+    const bottomBound = svgH - 40
     const totalBarH = heights.reduce((a, b) => a + b, 0)
     const availSpan = bottomBound - topBound
-    const gap = Math.max(24, Math.min(72, Math.floor((availSpan - totalBarH) / Math.max(1, count - 1))))
+    const maxGap = Math.max(76, Math.round(svgH * 0.22))
+    const gap = Math.max(24, Math.min(maxGap, Math.floor((availSpan - totalBarH) / Math.max(1, count - 1))))
     const usedH = totalBarH + gap * (count - 1)
     let curY = topBound + Math.max(0, Math.round((availSpan - usedH) / 2))
     return heights.map(h => {
@@ -138,13 +160,14 @@ function layoutColumnYs(
     })
   }
 
-  // 最右侧终局明细列：保证相邻节点标签中心间距 >= 44px，零重叠
-  const topBound = 54
-  const bottomBound = 456
-  const minCenterPitch = 44
+  // 最右侧终局明细列：保证相邻节点标签中心间距 >= 46px 零重叠，并随画布高度舒展铺满上下
+  const topBound = 66
+  const bottomBound = svgH - 26
+  const minCenterPitch = 46
   const ys: number[] = []
   const totalBarH = heights.reduce((a, b) => a + b, 0)
-  const naturalGap = Math.max(18, Math.min(46, Math.floor((bottomBound - topBound - totalBarH) / Math.max(1, count - 1))))
+  const maxGap = Math.max(48, Math.round(svgH * 0.12))
+  const naturalGap = Math.max(18, Math.min(maxGap, Math.floor((bottomBound - topBound - totalBarH) / Math.max(1, count - 1))))
   let curY = topBound
   for (let i = 0; i < count; i++) {
     const h = heights[i]!
@@ -160,7 +183,7 @@ function layoutColumnYs(
   const lastEnd = ys[count - 1]! + heights[count - 1]!
   if (lastEnd > bottomBound) {
     const shift = lastEnd - bottomBound
-    for (let i = 0; i < count; i++) ys[i] = Math.max(46, ys[i]! - shift)
+    for (let i = 0; i < count; i++) ys[i] = Math.max(54, ys[i]! - shift)
   } else {
     const spare = bottomBound - lastEnd
     if (spare > 20) {
@@ -171,12 +194,16 @@ function layoutColumnYs(
   return ys
 }
 
-export function computeSankeyGeometry(model: WorkbenchSankeyModel): ComputedLayout {
+export function computeSankeyGeometry(
+  model: WorkbenchSankeyModel,
+  svgW = DEFAULT_SVG_W,
+  svgH = DEFAULT_SVG_H,
+): ComputedLayout {
   if (model.mode === 'empty' || model.nodes.length === 0) {
-    return { colXs: [], nodes: [], nodeMap: new Map(), links: [] }
+    return { svgW, svgH, colXs: [], nodes: [], nodeMap: new Map(), links: [] }
   }
   const colCount = Math.max(2, model.colTitles.length)
-  const colXs = getColumnXs(colCount)
+  const colXs = getColumnXs(colCount, svgW)
 
   const cols: SankeyNodeData[][] = Array.from({ length: colCount }, () => [])
   for (const n of model.nodes) {
@@ -184,18 +211,20 @@ export function computeSankeyGeometry(model: WorkbenchSankeyModel): ComputedLayo
     cols[idx]!.push(n)
   }
 
+  const innerH = Math.max(240, svgH - 120)
   let pxPerVal = Number.POSITIVE_INFINITY
   for (const col of cols) {
     if (col.length === 0) continue
     const sum = col.reduce((acc, n) => acc + Math.max(0, n.valueCents), 0)
     if (sum <= 0) continue
-    const reserveGaps = Math.max(0, col.length - 1) * (col.length >= 6 ? 26 : 36)
-    const usableH = Math.max(120, 356 - reserveGaps)
+    const gapHint = col.length >= 6 ? Math.round(svgH * 0.056) : Math.round(svgH * 0.075)
+    const reserveGaps = Math.max(0, col.length - 1) * gapHint
+    const usableH = Math.max(128, innerH - reserveGaps)
     pxPerVal = Math.min(pxPerVal, usableH / sum)
   }
   if (!Number.isFinite(pxPerVal) || pxPerVal <= 0) pxPerVal = 0.0013
   if (model.baseTotalCents > 0) {
-    pxPerVal = Math.min(pxPerVal, 200 / model.baseTotalCents)
+    pxPerVal = Math.min(pxPerVal, Math.round(svgH * 0.45) / model.baseTotalCents)
   }
 
   const nodeMap = new Map<string, LayoutNode>()
@@ -203,11 +232,11 @@ export function computeSankeyGeometry(model: WorkbenchSankeyModel): ComputedLayo
   let col2BottomY: number | undefined
   for (let ci = 0; ci < colCount; ci++) {
     const col = cols[ci]!
-    const ys = layoutColumnYs(col, ci, colCount, pxPerVal, col2BottomY)
+    const ys = layoutColumnYs(col, ci, colCount, pxPerVal, svgH, col2BottomY)
     if (ci === 2 && ys.length >= 2) col2BottomY = ys[ys.length - 1]
     for (let i = 0; i < col.length; i++) {
       const n = col[i]!
-      const h = Math.max(12, Math.round(n.valueCents * pxPerVal))
+      const h = Math.max(13, Math.round(n.valueCents * pxPerVal))
       const entry: LayoutNode = {
         ...n,
         x: colXs[ci]!,
@@ -256,7 +285,7 @@ export function computeSankeyGeometry(model: WorkbenchSankeyModel): ComputedLayo
     })
   }
 
-  return { colXs, nodes, nodeMap, links }
+  return { svgW, svgH, colXs, nodes, nodeMap, links }
 }
 
 function evalCubic(p0: number, p1: number, p2: number, p3: number, t: number): number {
@@ -354,6 +383,11 @@ export function createWorkbenchSankeyComponent({
   useEffect?: (effect: () => void | (() => void), deps?: readonly unknown[]) => void
   useRef?: <T>(initial: T) => { current: T }
 }) {
+  function AnimatedKpiValue({ text, className, style }: { text: string; className: string; style: Record<string, unknown> }) {
+    const shown = useAnimatedText(text, { useState, useEffect, useRef }, { durationMs: 480 })
+    return jsx('strong', { className, style, children: shown })
+  }
+
   return function WorkbenchSankeyCard({
     model,
     onAskNode,
@@ -361,13 +395,15 @@ export function createWorkbenchSankeyComponent({
     onRunTrial,
     trialLaunch,
     onConsumeTrialLaunch,
+    onSampleStarted,
   }: {
     model: WorkbenchSankeyModel
     onAskNode: (prompt: string, label: string) => void
     onPickFiles?: () => void
     onRunTrial?: SankeyTrialRpcFn
-    trialLaunch?: { readonly mode: 'sample' | 'input'; readonly seq: number } | null
+    trialLaunch?: SankeyTrialLaunchRequest | null
     onConsumeTrialLaunch?: () => void
+    onSampleStarted?: () => void
   }) {
     const [hover, setHover] = useState<HoverState | null>(null)
     const [trialDraft, setTrialDraft] = useState<SankeyTrialDraft | null>(null)
@@ -380,12 +416,30 @@ export function createWorkbenchSankeyComponent({
     const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
     const [editItemId, setEditItemId] = useState<string | null>(null)
     const [editAmountText, setEditAmountText] = useState('')
+    const [stageDim, setStageDim] = useState<{ readonly w: number; readonly h: number }>({
+      w: DEFAULT_SVG_W,
+      h: DEFAULT_SVG_H,
+    })
+    const stageSvgW = stageDim.w
+    const stageSvgH = stageDim.h
 
     const canvasRef = useRef<HTMLCanvasElement | null>(null)
     const stageRef = useRef<HTMLDivElement | null>(null)
     const fileInputRef = useRef<HTMLInputElement | null>(null)
+    const proseInputRef = useRef<HTMLInputElement | null>(null)
     const highlightRef = useRef<ReadonlySet<number> | null>(null)
+    const lastHoverRef = useRef<HoverState | null>(null)
+    if (hover) lastHoverRef.current = hover
+    const trialDraftRef = useRef<SankeyTrialDraft | null>(null)
+    trialDraftRef.current = trialDraft
     const prevFormalEmptyRef = useRef<boolean>(model.mode === 'empty')
+
+    // 打开口述输入框时自动聚焦，按 Tab + Enter 零点击直接出图
+    useEffect(() => {
+      if (inputOpen) {
+        proseInputRef.current?.focus?.()
+      }
+    }, [inputOpen])
 
     // 一旦正式账本从「空」变成「有真实凭证」，自动退场冷启动试玩并切回真实账本图
     useEffect(() => {
@@ -403,25 +457,108 @@ export function createWorkbenchSankeyComponent({
       }
     }, [model.mode, trialDraft])
 
-    // 响应从「报表页」等外部入口发起的一键玩一玩跳转
+    // 响应从左对话新手引导卡或外部入口发起的一键沙盘体验（示例 / 草稿直出 / 口述输入 / 退出沙盘）
     useEffect(() => {
       if (!trialLaunch) return
-      if (trialLaunch.mode === 'sample') {
+      if (trialLaunch.mode === 'exit') {
+        setTrialDraft(null)
+        setLevers(DEFAULT_TRIAL_LEVERS)
+        setInputOpen(false)
+        setShowRawPreview(false)
+        setGentleNotice('')
+        setSelectedNodeId(null)
+        setEditItemId(null)
+      } else if (trialLaunch.mode === 'exit-sample') {
+        if (trialDraftRef.current?.documentClass === 'sample') {
+          setTrialDraft(null)
+          setLevers(DEFAULT_TRIAL_LEVERS)
+          setInputOpen(false)
+          setShowRawPreview(false)
+          setGentleNotice('')
+          setSelectedNodeId(null)
+          setEditItemId(null)
+        }
+      } else if (trialLaunch.mode === 'sample') {
         setTrialDraft(SAMPLE_SANKEY_TRIAL)
         setLevers(DEFAULT_TRIAL_LEVERS)
         setInputOpen(false)
+        setShowRawPreview(false)
         setGentleNotice('')
         setSelectedNodeId(null)
+        setEditItemId(null)
+        onSampleStarted?.()
+      } else if (trialLaunch.mode === 'draft') {
+        setTrialDraft(trialLaunch.draft)
+        setLevers(DEFAULT_TRIAL_LEVERS)
+        setInputOpen(false)
+        setShowRawPreview(false)
+        setGentleNotice('')
+        setSelectedNodeId(null)
+        setEditItemId(null)
+        onSampleStarted?.()
       } else {
         setInputOpen(true)
       }
       onConsumeTrialLaunch?.()
-    }, [trialLaunch, onConsumeTrialLaunch])
+    }, [trialLaunch, onConsumeTrialLaunch, onSampleStarted])
 
     const isTrial = Boolean(trialDraft)
-    const displayModel = trialDraft ? buildTrialSankeyModel(trialDraft, levers) : model
+    // 手动 ref 级缓存 displayModel 与 layout：沙盘态鼠标每移动 1px 触发 hover 重渲染时保持对象引用稳定，
+    // 绝不销毁重建 60fps Canvas 粒子动画或重复跑 computeSankeyGeometry。
+    const modelCacheRef = useRef<{
+      trialDraft: SankeyTrialDraft | null
+      levers: SankeyTrialLevers
+      model: WorkbenchSankeyModel
+      svgW: number
+      svgH: number
+      displayModel: WorkbenchSankeyModel
+      layout: ReturnType<typeof computeSankeyGeometry>
+    } | null>(null)
+    let displayModel: WorkbenchSankeyModel
+    let layout: ReturnType<typeof computeSankeyGeometry>
+    if (
+      modelCacheRef.current &&
+      modelCacheRef.current.trialDraft === trialDraft &&
+      modelCacheRef.current.levers === levers &&
+      modelCacheRef.current.model === model &&
+      modelCacheRef.current.svgW === stageSvgW &&
+      modelCacheRef.current.svgH === stageSvgH
+    ) {
+      displayModel = modelCacheRef.current.displayModel
+      layout = modelCacheRef.current.layout
+    } else {
+      displayModel = trialDraft ? buildTrialSankeyModel(trialDraft, levers) : model
+      layout = computeSankeyGeometry(displayModel, stageSvgW, stageSvgH)
+      modelCacheRef.current = { trialDraft, levers, model, svgW: stageSvgW, svgH: stageSvgH, displayModel, layout }
+    }
     const isEmpty = displayModel.mode === 'empty' || displayModel.nodes.length === 0
-    const layout = computeSankeyGeometry(displayModel)
+
+    // 随右侧工作台真实容器宽高双向自适应舒展 SVG 画布（宽屏撑满左右、高屏撑满上下，零大片留白）
+    useEffect(() => {
+      if (isEmpty) return undefined
+      const stage = stageRef.current
+      if (!stage || typeof window === 'undefined') return undefined
+      const syncStageDim = () => {
+        const rect = stage.getBoundingClientRect()
+        if (rect.width <= 0 || rect.height <= 0) return
+        const aspect = rect.width / rect.height
+        let nextW = DEFAULT_SVG_W
+        let nextH = DEFAULT_SVG_H
+        if (aspect >= 2.0) {
+          nextH = DEFAULT_SVG_H
+          nextW = Math.round(Math.max(1000, Math.min(1640, DEFAULT_SVG_H * aspect)) / 40) * 40
+        } else {
+          nextW = 1000
+          nextH = Math.round(Math.max(DEFAULT_SVG_H, Math.min(960, nextW / aspect)) / 40) * 40
+        }
+        setStageDim(prev => (prev.w === nextW && prev.h === nextH ? prev : { w: nextW, h: nextH }))
+      }
+      syncStageDim()
+      if (typeof window.ResizeObserver !== 'function') return undefined
+      const ro = new window.ResizeObserver(syncStageDim)
+      ro.observe(stage)
+      return () => ro.disconnect()
+    }, [isEmpty])
     const selectedNode = selectedNodeId ? displayModel.nodes.find(n => n.id === selectedNodeId) ?? null : null
 
     let activeNodes: ReadonlySet<string> | null = null
@@ -453,7 +590,7 @@ export function createWorkbenchSankeyComponent({
       const ctx = canvas.getContext('2d')
       if (!ctx) return undefined
 
-      const animLayout = computeSankeyGeometry(displayModel)
+      const animLayout = computeSankeyGeometry(displayModel, stageSvgW, stageSvgH)
       const reducedMotion = Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
       const streams: Array<{
         lk: LayoutLink
@@ -483,14 +620,30 @@ export function createWorkbenchSankeyComponent({
       const revealStart = window.performance.now()
       let lastTs = revealStart
       let rafId = 0
+      let visible = true
+      let disposed = false
+
+      const scheduleNext = () => {
+        if (disposed || reducedMotion || !visible || (typeof document !== 'undefined' && document.hidden)) return
+        if (!rafId) rafId = window.requestAnimationFrame(drawFrame)
+      }
+
+      const stopLoop = () => {
+        if (rafId) {
+          window.cancelAnimationFrame(rafId)
+          rafId = 0
+        }
+      }
 
       const drawFrame = (now: number) => {
+        rafId = 0
+        if (disposed || !visible || (typeof document !== 'undefined' && document.hidden)) return
         const dt = Math.min(0.05, Math.max(0, (now - lastTs) / 1000))
         lastTs = now
         const dpr = Math.min(window.devicePixelRatio || 1, 2)
         const rect = canvas.getBoundingClientRect()
         if (rect.width <= 0 || rect.height <= 0) {
-          if (!reducedMotion) rafId = window.requestAnimationFrame(drawFrame)
+          // 侧边栏折叠或切去其他 keepMounted Tab 时立即停帧，等 ResizeObserver / IntersectionObserver 恢复可见再启
           return
         }
         const cw = Math.max(1, Math.round(rect.width * dpr))
@@ -500,9 +653,9 @@ export function createWorkbenchSankeyComponent({
           canvas.height = ch
         }
 
-        const scale = Math.min(rect.width / SVG_W, rect.height / SVG_H)
-        const ox = (rect.width - SVG_W * scale) / 2
-        const oy = (rect.height - SVG_H * scale) / 2
+        const scale = Math.min(rect.width / stageSvgW, rect.height / stageSvgH)
+        const ox = (rect.width - stageSvgW * scale) / 2
+        const oy = (rect.height - stageSvgH * scale) / 2
         ctx.clearRect(0, 0, canvas.width, canvas.height)
         ctx.save()
         ctx.translate(ox * dpr, oy * dpr)
@@ -570,14 +723,56 @@ export function createWorkbenchSankeyComponent({
         }
 
         ctx.restore()
-        if (!reducedMotion) rafId = window.requestAnimationFrame(drawFrame)
+        scheduleNext()
+      }
+
+      const onVisibility = () => {
+        if (typeof document !== 'undefined' && document.hidden) {
+          stopLoop()
+        } else {
+          lastTs = window.performance.now()
+          scheduleNext()
+        }
+      }
+      if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+        document.addEventListener('visibilitychange', onVisibility)
+      }
+      let io: IntersectionObserver | null = null
+      if (typeof window.IntersectionObserver === 'function') {
+        io = new window.IntersectionObserver(entries => {
+          visible = entries.some(e => e.isIntersecting)
+          if (visible) {
+            lastTs = window.performance.now()
+            scheduleNext()
+          } else {
+            stopLoop()
+          }
+        })
+        io.observe(canvas)
+      }
+      let ro: ResizeObserver | null = null
+      if (typeof window.ResizeObserver === 'function') {
+        ro = new window.ResizeObserver(entries => {
+          const hasBox = entries.some(e => e.contentRect.width > 0 && e.contentRect.height > 0)
+          if (hasBox && visible) {
+            lastTs = window.performance.now()
+            scheduleNext()
+          }
+        })
+        ro.observe(canvas)
       }
 
       rafId = window.requestAnimationFrame(drawFrame)
       return () => {
-        if (rafId) window.cancelAnimationFrame(rafId)
+        disposed = true
+        stopLoop()
+        io?.disconnect()
+        ro?.disconnect()
+        if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+          document.removeEventListener('visibilitychange', onVisibility)
+        }
       }
-    }, [isEmpty, displayModel])
+    }, [isEmpty, displayModel, stageSvgW, stageSvgH])
 
     const startSampleTrial = () => {
       setTrialDraft(SAMPLE_SANKEY_TRIAL)
@@ -587,6 +782,7 @@ export function createWorkbenchSankeyComponent({
       setGentleNotice('')
       setSelectedNodeId(null)
       setEditItemId(null)
+      onSampleStarted?.()
     }
 
     const startCloneFormalTrial = () => {
@@ -746,11 +942,34 @@ export function createWorkbenchSankeyComponent({
     const colCount = displayModel.colTitles.length
     const hasActiveLevers = levers.extraHeadcount > 0 || levers.extraDeals > 0 || levers.opexCutPct > 0
 
+    const hasCustomDraft = Boolean(trialDraft && trialDraft.documentClass !== 'sample' && trialDraft.items.length > 0)
+    const prosePresets = hasCustomDraft
+      ? [
+          '加一笔差旅大概 3200？',
+          '加一笔技术服务收入 5 万',
+          '加一笔服务器成本 4500',
+        ]
+      : [
+          '收入 18 万，房租 1.2 万，工资 6 万',
+          '技术开发收入 26 万，外包成本 5 万，工资 8.5 万，房租 1.5 万，差旅 3200',
+          '产品销售收入 32 万，货品采购成本 14 万，工资 7 万，推广费 2.5 万，房租 1.8 万',
+        ]
+    const trimmedProse = proseInput.trim()
+    const matchedPresetIdx = prosePresets.indexOf(trimmedProse)
+    const canCyclePreset = trimmedProse.length === 0 || matchedPresetIdx !== -1
+    const fillNextProsePreset = () => {
+      if (parsing) return
+      const nextIdx = matchedPresetIdx === -1 ? 0 : (matchedPresetIdx + 1) % prosePresets.length
+      setProseInput(prosePresets[nextIdx]!)
+      proseInputRef.current?.focus?.()
+    }
+
     const trialInputBox = inputOpen ? jsx('div', {
       'data-qianlai-sankey-trial-input': true,
+      className: 'ql-drawer-down',
       style: {
         padding: '9px 14px',
-        background: '#F7FAF5',
+        background: V11.paper,
         borderBottom: `1px solid ${V11.lineSoft}`,
         display: 'flex',
         alignItems: 'center',
@@ -759,37 +978,81 @@ export function createWorkbenchSankeyComponent({
         flexShrink: 0,
       },
       children: [
-        jsx('input', {
-          type: 'text',
-          value: proseInput,
-          disabled: parsing,
-          placeholder: '随手口述收支，如：收入 18 万，房租 1.2 万，工资 6 万（或「加一笔差旅大概 3200？」）',
-          onChange: (ev: { target: { value: string } }) => setProseInput(ev.target.value),
-          onKeyDown: (ev: KeyboardEvent) => {
-            if (ev.key === 'Enter') {
-              ev.preventDefault()
-              void handleSubmitProse()
-            }
-          },
+        jsx('div', {
           style: {
+            position: 'relative',
             flex: '1 1 240px',
             minWidth: 180,
-            height: 32,
-            padding: '0 10px',
-            borderRadius: 9,
-            border: `1px solid ${V11.line}`,
-            background: V11.white,
-            color: V11.ink,
-            fontSize: 12.5,
-            outline: 'none',
+            display: 'flex',
+            alignItems: 'center',
           },
+          children: [
+            jsx('input', {
+              ref: proseInputRef,
+              type: 'text',
+              'data-qianlai-sankey-prose-input': true,
+              value: proseInput,
+              disabled: parsing,
+              placeholder: hasCustomDraft
+                ? '追加一笔，如：加一笔差旅大概 3200？'
+                : '随手口述，如：收入 18 万，房租 1.2 万，工资 6 万',
+              onChange: (ev: { target: { value: string } }) => setProseInput(ev.target.value),
+              onKeyDown: (ev: KeyboardEvent) => {
+                if (ev.key === 'Tab' && !ev.shiftKey && !ev.ctrlKey && !ev.altKey && !ev.metaKey && !parsing && canCyclePreset) {
+                  ev.preventDefault()
+                  fillNextProsePreset()
+                  return
+                }
+                if (ev.key === 'Enter') {
+                  ev.preventDefault()
+                  void handleSubmitProse()
+                }
+              },
+              style: {
+                width: '100%',
+                height: 34,
+                padding: canCyclePreset ? '0 84px 0 11px' : '0 11px',
+                borderRadius: 10,
+                border: `1px solid ${V11.line}`,
+                background: V11.white,
+                color: V11.ink,
+                fontSize: 12.5,
+                outline: 'none',
+                boxSizing: 'border-box',
+              },
+            }),
+            canCyclePreset ? jsx('button', {
+              type: 'button',
+              tabIndex: -1,
+              disabled: parsing,
+              'data-qianlai-sankey-tab-fill': true,
+              title: matchedPresetIdx === -1 ? '按 Tab 或点击自动填入示例' : '再按 Tab 或点击切换下一条示例',
+              onClick: fillNextProsePreset,
+              style: {
+                position: 'absolute',
+                right: 6,
+                border: `1px solid ${V11.line}`,
+                borderRadius: 6,
+                background: V11.paper,
+                color: V11.muted,
+                padding: '2px 7px',
+                font: 'inherit',
+                fontSize: 11,
+                fontWeight: 600,
+                lineHeight: 1.4,
+                cursor: 'pointer',
+                whiteSpace: 'nowrap',
+              },
+              children: matchedPresetIdx === -1 ? 'Tab 填入' : 'Tab 换一条',
+            }) : null,
+          ],
         }),
         jsx('button', {
           type: 'button',
           className: 'ql-btn-primary',
           disabled: parsing || !proseInput.trim(),
           onClick: () => void handleSubmitProse(),
-          style: { ...V11_PRIMARY_BUTTON, padding: '5px 12px', fontSize: 12, minHeight: 32 },
+          style: { ...V11_PRIMARY_BUTTON, padding: '6px 13px', fontSize: 12.5, minHeight: 34 },
           children: parsing ? '解析中…' : '3 秒出图',
         }),
         onRunTrial ? jsx('button', {
@@ -797,14 +1060,14 @@ export function createWorkbenchSankeyComponent({
           className: 'ql-btn-soft',
           disabled: parsing,
           onClick: () => fileInputRef.current?.click(),
-          style: { ...V11_SOFT_GREEN_BUTTON, padding: '5px 11px', fontSize: 12, minHeight: 32 },
+          style: { ...V11_SOFT_GREEN_BUTTON, padding: '6px 12px', fontSize: 12.5, minHeight: 34 },
           children: '传截图 / 手写照 / 表格',
         }) : null,
         jsx('button', {
           type: 'button',
           className: 'ql-btn-ghost',
           onClick: () => setInputOpen(false),
-          style: { ...V11_GHOST_BUTTON, padding: '4px 8px', fontSize: 11.5, minHeight: 30 },
+          style: { ...V11_GHOST_BUTTON, padding: '5px 10px', fontSize: 12, minHeight: 34 },
           children: '收起',
         }),
       ],
@@ -856,14 +1119,14 @@ export function createWorkbenchSankeyComponent({
       'data-qianlai-sankey-trial': isTrial ? 'true' : 'false',
       style: {
         background: V11.white,
-        border: isTrial ? '1px solid #C8E3B5' : `1px solid ${V11.line}`,
-        borderRadius: 16,
-        boxShadow: '0 6px 24px rgba(22, 30, 22, 0.04)',
+        border: isTrial ? `1px solid ${V11.greenBorder}` : `1px solid ${V11.hairline}`,
+        borderRadius: 18,
+        boxShadow: V11_PORCELAIN_SHADOW,
         overflow: 'hidden',
         display: 'flex',
         flexDirection: 'column',
         flex: '1 1 auto',
-        minHeight: 360,
+        minHeight: 350,
       },
       children: [
         // 隐藏的沙盘文件选择器（仅走无状态试算 RPC，绝不直接入正式账本）
@@ -875,11 +1138,12 @@ export function createWorkbenchSankeyComponent({
           onChange: (ev: { target: { files?: FileList | null } }) => { void handleTrialFile(ev.target.files?.[0]) },
         }),
 
-        // 顶部标题行
+        // 顶部标题行（1221 白瓷微绿晨光头 + 深墨钱来绿徽标 + 精致状态胶囊）
         jsx('div', {
           style: {
-            padding: '11px 16px 9px',
-            borderBottom: `1px solid ${V11.lineSoft}`,
+            padding: '12px 18px 11px',
+            background: 'radial-gradient(ellipse 46% 160% at 6% 0%, rgba(154, 227, 109, 0.16) 0%, rgba(255, 255, 255, 0) 68%), #FFFFFF',
+            borderBottom: `1px solid ${V11.hairline}`,
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
@@ -891,27 +1155,84 @@ export function createWorkbenchSankeyComponent({
             jsx('div', {
               style: { display: 'flex', alignItems: 'center', gap: 9, flexWrap: 'wrap' },
               children: [
+                jsx('span', {
+                  'aria-hidden': true,
+                  style: {
+                    width: 26,
+                    height: 26,
+                    borderRadius: 8,
+                    background: V11.ink,
+                    color: V11.green,
+                    boxShadow: '0 3px 8px rgba(26, 28, 26, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.14)',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    flexShrink: 0,
+                  },
+                  children: qlIcon(jsx, 'spark', 13.5),
+                }),
                 jsx('h3', {
                   className: 'ql-sankey-title',
-                  style: { margin: 0, fontSize: 15.5, fontWeight: 800, letterSpacing: '-0.02em', color: V11.ink },
+                  style: { margin: 0, fontSize: 16, fontWeight: 800, letterSpacing: '-0.02em', color: V11.ink },
                   children: displayModel.title,
                 }),
                 jsx('span', {
                   className: 'ql-sankey-badge',
-                  style: displayModel.badgeTone === 'amber'
+                  style: badgeTone === 'attention'
                     ? {
                         display: 'inline-flex',
                         alignItems: 'center',
-                        padding: '2px 8px',
+                        gap: 6,
+                        padding: '3px 10px',
                         borderRadius: 999,
-                        fontSize: 11,
-                        fontWeight: 700,
-                        background: '#FFF9EE',
-                        color: '#9A5B06',
-                        border: '1px solid #F2D7A5',
+                        fontSize: 11.5,
+                        fontWeight: 650,
+                        background: V11.coralTint,
+                        color: V11.ink,
+                        border: `1px solid ${V11.coralBorder}`,
+                        whiteSpace: 'nowrap',
                       }
-                    : v11BadgeStyle(badgeTone),
-                  children: displayModel.badge,
+                    : badgeTone === 'neutral'
+                      ? {
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 6,
+                          padding: '3px 10px',
+                          borderRadius: 999,
+                          fontSize: 11.5,
+                          fontWeight: 600,
+                          background: V11.white,
+                          color: V11.body,
+                          border: `1px solid ${V11.hairline}`,
+                          boxShadow: 'inset 0 1px 0 #FFFFFF, 0 1px 2px rgba(72, 87, 65, 0.04)',
+                          whiteSpace: 'nowrap',
+                        }
+                      : {
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 6,
+                          padding: '3px 10px',
+                          borderRadius: 999,
+                          fontSize: 11.5,
+                          fontWeight: 650,
+                          background: V11.greenTint,
+                          color: V11.ink,
+                          border: `1px solid ${V11.greenBorder}`,
+                          whiteSpace: 'nowrap',
+                        },
+                  children: [
+                    jsx('span', {
+                      'aria-hidden': true,
+                      style: {
+                        width: 6,
+                        height: 6,
+                        borderRadius: '50%',
+                        background: badgeTone === 'attention' ? V11.coralDeep : V11.greenDeep,
+                        flexShrink: 0,
+                      },
+                    }),
+                    displayModel.badge,
+                  ],
                 }),
               ],
             }),
@@ -920,9 +1241,9 @@ export function createWorkbenchSankeyComponent({
               children: [
                 jsx('span', {
                   className: 'ql-sankey-hint',
-                  style: { fontSize: 11, color: V11.muted },
+                  style: { fontSize: 11.5, color: V11.muted },
                   children: isEmpty
-                    ? '先玩一玩体验，记账落账后自动切换真账图'
+                    ? '记账落账后自动切换真账图'
                     : isTrial
                       ? '悬停亮路径 · 点击节点下钻或改数'
                       : '悬停亮路径 · 点击节点下钻明细与测算',
@@ -945,8 +1266,8 @@ export function createWorkbenchSankeyComponent({
           'data-qianlai-sankey-trial-bar': true,
           style: {
             padding: '7px 16px',
-            background: 'linear-gradient(90deg, #F3FBE9 0%, #FAFDF6 100%)',
-            borderBottom: '1px solid #D7EBC7',
+            background: 'linear-gradient(90deg, #EEF4E7 0%, #FFFFFF 100%)',
+            borderBottom: `1px solid ${V11.greenBorder}`,
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
@@ -957,10 +1278,11 @@ export function createWorkbenchSankeyComponent({
           },
           children: [
             jsx('div', {
-              style: { display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', color: '#275E18' },
+              style: { display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', color: V11.ink },
               children: [
-                jsx('strong', { style: { fontWeight: 750 }, children: '● 独立试玩沙盘' }),
-                jsx('span', { style: { color: '#456B3B' }, children: `${trialDraft.sourceLabel}（不写入正式账本、不影响张姐记忆）` }),
+                jsx('span', { 'aria-hidden': true, style: { width: 6, height: 6, borderRadius: '50%', background: V11.greenDeep, flexShrink: 0 } }),
+                jsx('strong', { style: { fontWeight: 750 }, children: '独立演示沙盘' }),
+                jsx('span', { style: { color: V11.body }, children: `${trialDraft.sourceLabel}（不写入正式账本、不影响张姐记忆）` }),
                 trialDraft.rawPreviewLines?.length ? jsx('button', {
                   type: 'button',
                   className: 'ql-btn-ghost',
@@ -988,7 +1310,7 @@ export function createWorkbenchSankeyComponent({
                   'data-qianlai-sankey-exit-trial': true,
                   onClick: exitTrial,
                   style: { ...V11_GHOST_BUTTON, padding: '3px 9px', fontSize: 11.5, background: V11.white },
-                  children: model.mode === 'empty' ? '退出试玩' : '返回正式账本',
+                  children: model.mode === 'empty' ? '退出体验' : '返回正式账本',
                 }),
               ],
             }),
@@ -998,6 +1320,7 @@ export function createWorkbenchSankeyComponent({
         // 模拟原始手记对照区（点「查看模拟原稿」时展开，强化 3 秒看懂的反差感）
         isTrial && showRawPreview && trialDraft?.rawPreviewLines?.length ? jsx('div', {
           'data-qianlai-sankey-raw-preview': true,
+          className: 'ql-drawer-down',
           style: {
             padding: '10px 16px',
             background: '#FFFEF8',
@@ -1020,36 +1343,135 @@ export function createWorkbenchSankeyComponent({
         // 温和容错/存疑提示条
         gentleBanner,
 
-        // 紧凑单行 KPI 条
+        // 1221 三张独立白瓷柔光 KPI 卡片（对标 .biz-kpi-grid + .biz-kpi-card.is-accent，净白白瓷 + 品牌绿利润焦点）
         jsx('div', {
           className: 'ql-sankey-kpi',
           style: {
-            padding: '7px 16px',
-            background: '#FAFBF9',
-            borderBottom: `1px solid ${V11.lineSoft}`,
-            display: 'flex',
-            alignItems: 'center',
-            gap: 18,
-            flexWrap: 'wrap',
+            padding: '12px 16px',
+            background: V11.paper,
+            borderBottom: `1px solid ${V11.hairline}`,
+            display: 'grid',
+            gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+            gap: 10,
             flexShrink: 0,
           },
-          children: displayModel.kpis.map(k => jsx('div', {
-            style: { display: 'inline-flex', alignItems: 'baseline', gap: 6 },
-            children: [
-              jsx('span', { className: 'ql-sankey-kpi-label', style: { fontSize: 11.5, color: V11.muted, fontWeight: 600 }, children: k.label }),
-              jsx('strong', {
-                className: 'ql-num ql-sankey-kpi-val',
-                style: {
-                  fontSize: 15.5,
-                  fontWeight: 800,
-                  letterSpacing: '-0.02em',
-                  color: k.tone === 'profit' ? '#1E7311' : k.tone === 'loss' ? '#C53030' : V11.ink,
-                },
-                children: k.value,
-              }),
-              k.sub ? jsx('span', { className: 'ql-sankey-kpi-sub', style: { fontSize: 11, color: V11.muted }, children: k.sub }) : null,
-            ],
-          }, k.label)),
+          children: displayModel.kpis.map((k, idx) => {
+            const isNet = idx === 2 || k.tone === 'profit' || k.tone === 'loss'
+            const isLoss = k.tone === 'loss'
+            const isRevenue = idx === 0
+            const dotBg = isNet
+              ? V11.white
+              : isRevenue
+                ? V11.blueTint
+                : V11.coralTint
+            const dotColor = isNet
+              ? (isLoss ? V11.coralDeep : V11.greenDeep)
+              : isRevenue
+                ? V11.blueDeep
+                : V11.coralDeep
+            const dotBorder = isNet
+              ? `1px solid ${isLoss ? V11.coralBorder : V11.greenBorder}`
+              : '1px solid transparent'
+            const cardBg = isNet
+              ? (isLoss
+                ? 'linear-gradient(135deg, #FDECE7 0%, #FFFFFF 78%)'
+                : 'linear-gradient(135deg, #EEF4E7 0%, #FFFFFF 78%)')
+              : V11.white
+            const cardBorder = isNet
+              ? (isLoss ? `1px solid ${V11.coralBorder}` : `1px solid ${V11.greenBorder}`)
+              : `1px solid ${V11.hairline}`
+            return jsx('div', {
+              className: 'ql-sankey-kpi-card',
+              style: {
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 5,
+                minWidth: 0,
+                padding: '11px 14px',
+                borderRadius: 13,
+                background: cardBg,
+                border: cardBorder,
+                boxShadow: V11_PORCELAIN_TILE_SHADOW,
+              },
+              children: [
+                jsx('div', {
+                  style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 },
+                  children: [
+                    jsx('span', { className: 'ql-sankey-kpi-label', style: { fontSize: 12.5, color: V11.muted, fontWeight: 650 }, children: k.label }),
+                    jsx('span', {
+                      'aria-hidden': true,
+                      style: {
+                        width: 20,
+                        height: 20,
+                        borderRadius: 999,
+                        background: dotBg,
+                        border: dotBorder,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        flexShrink: 0,
+                      },
+                      children: jsx('span', {
+                        style: { width: 7, height: 7, borderRadius: '50%', background: dotColor },
+                      }),
+                    }),
+                  ],
+                }),
+                jsx('div', {
+                  style: { display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' },
+                  children: [
+                    jsx(AnimatedKpiValue, {
+                      text: k.value,
+                      className: 'ql-num ql-sankey-kpi-val',
+                      style: {
+                        fontSize: 23,
+                        fontWeight: 800,
+                        lineHeight: 1.15,
+                        letterSpacing: '-0.025em',
+                        color: isLoss ? V11.danger : V11.ink,
+                      },
+                    }),
+                    k.sub ? jsx('span', {
+                      className: 'ql-sankey-kpi-sub',
+                      style: k.tone === 'profit'
+                        ? {
+                            fontSize: 11.5,
+                            fontWeight: 650,
+                            color: V11.ink,
+                            background: V11.white,
+                            border: `1px solid ${V11.greenBorder}`,
+                            padding: '1px 8px',
+                            borderRadius: 999,
+                            whiteSpace: 'nowrap',
+                          }
+                        : isLoss
+                          ? {
+                              fontSize: 11.5,
+                              fontWeight: 650,
+                              color: V11.danger,
+                              background: V11.white,
+                              border: `1px solid ${V11.coralBorder}`,
+                              padding: '1px 8px',
+                              borderRadius: 999,
+                              whiteSpace: 'nowrap',
+                            }
+                          : {
+                              fontSize: 11.5,
+                              fontWeight: 550,
+                              color: V11.muted,
+                              background: isNet ? V11.white : V11.paper,
+                              border: `1px solid ${V11.hairline}`,
+                              padding: '1px 8px',
+                              borderRadius: 999,
+                              whiteSpace: 'nowrap',
+                            },
+                      children: k.sub,
+                    }) : null,
+                  ],
+                }),
+              ],
+            }, k.label)
+          }),
         }),
 
         // 互动经营推演筹码条（仅在试玩/沙盘态且有图时展示，0 Token 1ms 实时拉动流光）
@@ -1069,6 +1491,7 @@ export function createWorkbenchSankeyComponent({
             jsx('span', { style: { fontSize: 11.5, fontWeight: 700, color: V11.muted }, children: '动一动试试：' }),
             jsx('button', {
               type: 'button',
+              className: levers.extraHeadcount > 0 ? 'ql-btn-primary' : 'ql-btn-ghost',
               'data-qianlai-lever': 'hire',
               onClick: () => setLevers(prev => ({ ...prev, extraHeadcount: prev.extraHeadcount === 2 ? 0 : 2 })),
               style: {
@@ -1077,10 +1500,11 @@ export function createWorkbenchSankeyComponent({
                 fontSize: 11.5,
                 borderRadius: 999,
               },
-              children: levers.extraHeadcount > 0 ? '✓ 多招 2 人 (+¥3万/月)' : '+ 多招 2 人 (+¥3万)',
+              children: levers.extraHeadcount > 0 ? '✓ 多招 2 人 (+¥3万)' : '+ 多招 2 人 (+¥3万)',
             }),
             jsx('button', {
               type: 'button',
+              className: levers.extraDeals > 0 ? 'ql-btn-primary' : 'ql-btn-ghost',
               'data-qianlai-lever': 'deal',
               onClick: () => setLevers(prev => ({ ...prev, extraDeals: prev.extraDeals === 1 ? 0 : 1 })),
               style: {
@@ -1093,6 +1517,7 @@ export function createWorkbenchSankeyComponent({
             }),
             jsx('button', {
               type: 'button',
+              className: levers.opexCutPct > 0 ? 'ql-btn-primary' : 'ql-btn-ghost',
               'data-qianlai-lever': 'cut',
               onClick: () => setLevers(prev => ({ ...prev, opexCutPct: prev.opexCutPct === 15 ? 0 : 15 })),
               style: {
@@ -1128,25 +1553,25 @@ export function createWorkbenchSankeyComponent({
             'data-qianlai-sankey-empty': true,
             style: {
               position: 'relative',
-              background: 'linear-gradient(180deg, #FCFDFB 0%, #FFFFFF 100%)',
+              background: 'radial-gradient(ellipse 66% 52% at 50% 0%, rgba(154, 227, 109, 0.08) 0%, #FFFFFF 70%)',
               flex: '1 1 auto',
-              minHeight: 280,
+              minHeight: 248,
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              padding: '24px 20px',
+              padding: '14px 18px',
               overflow: 'hidden',
             },
             children: [
               jsx('svg', {
                 viewBox: '0 0 1080 440',
-                preserveAspectRatio: 'xMidYMid meet',
+                preserveAspectRatio: 'none',
                 'aria-hidden': true,
                 style: {
                   position: 'absolute',
-                  inset: '10px 14px',
-                  width: 'calc(100% - 28px)',
-                  height: 'calc(100% - 20px)',
+                  inset: '8px 12px',
+                  width: 'calc(100% - 24px)',
+                  height: 'calc(100% - 16px)',
                   pointerEvents: 'none',
                   userSelect: 'none',
                 },
@@ -1183,17 +1608,14 @@ export function createWorkbenchSankeyComponent({
                       }, 'g-di'),
                     ],
                   }, 'defs'),
-                  ...[
-                    [146, '收入来源'],
-                    [336, '总营收'],
-                    [530, '毛利与成本'],
-                    [722, '利润与费用'],
-                    [898, '最终去向'],
-                  ].map(([cx, label], idx) => jsx('g', {
-                    children: [
-                      jsx('line', { x1: Number(cx) + 4, y1: 36, x2: Number(cx) + 4, y2: 418, stroke: '#E5EBE2', strokeWidth: 1, strokeDasharray: '2 6' }, 'l'),
-                      jsx('text', { x: Number(cx) + 4, y: 24, textAnchor: 'middle', fontSize: 11, fontWeight: 650, fill: '#B0BAB0', letterSpacing: '0.08em', children: label }, 't'),
-                    ],
+                  ...[146, 336, 530, 722, 898].map((cx, idx) => jsx('line', {
+                    x1: cx + 4,
+                    y1: 20,
+                    x2: cx + 4,
+                    y2: 420,
+                    stroke: '#E5EBE2',
+                    strokeWidth: 1,
+                    strokeDasharray: '2 6',
                   }, `col-${idx}`)),
                   jsx('path', { d: 'M 154 88 C 238 88, 252 150, 336 150 L 336 226 C 252 226, 238 176, 154 176 Z', fill: 'url(#ql-empty-in)' }, 'r1'),
                   jsx('path', { d: 'M 154 224 C 238 224, 252 226, 336 226 L 336 286 C 252 286, 238 286, 154 286 Z', fill: 'url(#ql-empty-in)', opacity: 0.72 }, 'r2'),
@@ -1220,90 +1642,43 @@ export function createWorkbenchSankeyComponent({
                   jsx('rect', { x: 898, y: 356, width: 8, height: 40, rx: 4, fill: '#FDBA74', opacity: 0.55 }, 'n12'),
                 ],
               }, 'blueprint'),
-              // 居中磨砂白浮卡：建档后「桑基图玩一玩」甜枣双轨入口 + 正式上传退路
+              // 居中干净只读白瓷磨砂卡（严格遵守「左对话操作、右侧工作台纯展示」原则，不在右侧抢占主操作按钮）
               jsx('div', {
+                'data-qianlai-sankey-empty-status': 'true',
                 style: {
                   position: 'relative',
                   zIndex: 2,
-                  maxWidth: 468,
-                  width: 'min(468px, 94%)',
-                  background: 'rgba(255, 255, 255, 0.93)',
-                  backdropFilter: 'blur(10px)',
-                  WebkitBackdropFilter: 'blur(10px)',
-                  border: `1px solid ${V11.line}`,
+                  maxWidth: 440,
+                  width: 'min(440px, 92%)',
+                  background: 'rgba(255, 255, 255, 0.94)',
+                  backdropFilter: 'blur(12px)',
+                  WebkitBackdropFilter: 'blur(12px)',
+                  border: `1px solid ${V11.hairline}`,
                   borderRadius: 16,
-                  padding: '22px 24px',
-                  boxShadow: '0 14px 40px rgba(24, 34, 24, 0.08)',
+                  padding: '20px 24px',
+                  boxShadow: V11_PORCELAIN_SHADOW,
                   textAlign: 'center',
                   display: 'flex',
                   flexDirection: 'column',
                   alignItems: 'center',
-                  gap: 9,
+                  gap: 8,
                 },
                 children: [
                   jsx('span', {
-                    style: {
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: 6,
-                      padding: '3px 10px',
-                      borderRadius: 999,
-                      background: V11.greenTint,
-                      border: `1px solid ${V11.greenBorder}`,
-                      color: '#1E7311',
-                      fontSize: 11.5,
-                      fontWeight: 700,
-                    },
+                    style: { ...v11BadgeStyle('done'), fontSize: 12 },
                     children: [
-                      jsx('span', { 'aria-hidden': true, style: { width: 6, height: 6, borderRadius: '50%', background: '#36A820' } }),
-                      '建档完成 · 先玩一玩桑基图',
+                      jsx('span', { 'aria-hidden': true, style: { width: 6, height: 6, borderRadius: '50%', background: V11.greenDeep } }),
+                      '建档完成 · 实时看板就绪',
                     ],
                   }),
                   jsx('strong', {
-                    style: { fontSize: 16.5, fontWeight: 800, color: V11.ink, letterSpacing: '-0.02em', marginTop: 2 },
+                    style: { fontSize: 16.5, fontWeight: 700, color: V11.ink, letterSpacing: '-0.02em', marginTop: 2 },
                     children: displayModel.emptyHeadline || '本月还没有已入账的收入与支出',
                   }),
                   jsx('p', {
-                    style: { margin: '0 0 6px', fontSize: 12.5, color: V11.body, lineHeight: 1.65 },
-                    children: '先用 3 秒看看公司钱怎么流、多招人或降本后净利剩多少——试玩全程在独立沙盘运行，绝不写入正式账本。',
+                    style: { margin: 0, fontSize: 13, color: V11.muted, lineHeight: 1.6 },
+                    children: '在左侧对话点新手引导体验，或直接把发票与银行流水拖进左侧对话，这里将实时亮起公司资金流向图。',
                   }),
-                  jsx('div', {
-                    style: { display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10, flexWrap: 'wrap', marginTop: 2 },
-                    children: [
-                      jsx('button', {
-                        type: 'button',
-                        className: 'ql-btn-primary',
-                        'data-qianlai-sankey-try-sample': true,
-                        onClick: startSampleTrial,
-                        style: { ...V11_PRIMARY_BUTTON, padding: '8px 18px', fontSize: 13 },
-                        children: '用示例 3 秒体验',
-                      }),
-                      jsx('button', {
-                        type: 'button',
-                        className: 'ql-btn-soft',
-                        'data-qianlai-sankey-try-input': true,
-                        onClick: () => setInputOpen(true),
-                        style: { ...V11_SOFT_GREEN_BUTTON, padding: '8px 15px', fontSize: 13 },
-                        children: '发我的截图 / 口述试试',
-                      }),
-                    ],
-                  }),
-                  onPickFiles ? jsx('button', {
-                    type: 'button',
-                    'data-qianlai-sankey-upload-formal': true,
-                    onClick: onPickFiles,
-                    style: {
-                      marginTop: 4,
-                      border: 'none',
-                      background: 'transparent',
-                      color: V11.muted,
-                      fontSize: 12,
-                      cursor: 'pointer',
-                      textDecoration: 'underline',
-                      textUnderlineOffset: 3,
-                    },
-                    children: '已有本月正规发票 / 流水？直接上传本月材料入账 ›',
-                  }) : null,
                 ],
               }, 'empty-card'),
             ],
@@ -1314,16 +1689,16 @@ export function createWorkbenchSankeyComponent({
               position: 'relative',
               background: V11.white,
               flex: '1 1 auto',
-              minHeight: 260,
+              minHeight: 340,
               width: '100%',
               overflow: 'hidden',
             },
             children: [
               jsx('div', {
-                style: { position: 'absolute', inset: '6px 8px' },
+                style: { position: 'absolute', inset: '4px 6px' },
                 children: [
                   jsx('svg', {
-                    viewBox: `0 0 ${SVG_W} ${SVG_H}`,
+                    viewBox: `0 0 ${stageSvgW} ${stageSvgH}`,
                     preserveAspectRatio: 'xMidYMid meet',
                     role: 'img',
                     'aria-label': displayModel.title,
@@ -1346,9 +1721,9 @@ export function createWorkbenchSankeyComponent({
 
                       ...layout.colXs.map((cx, i) => jsx('line', {
                         x1: cx + BAR_W / 2,
-                        y1: 34,
+                        y1: 38,
                         x2: cx + BAR_W / 2,
-                        y2: SVG_H - 12,
+                        y2: stageSvgH - 12,
                         stroke: '#DCE4DA',
                         strokeWidth: 1,
                         strokeDasharray: '2 6',
@@ -1358,22 +1733,22 @@ export function createWorkbenchSankeyComponent({
                       ...displayModel.colTitles.map((title, ci) => {
                         const cx = layout.colXs[ci]! + BAR_W / 2
                         let estW = 0
-                        for (const ch of title) estW += ch.charCodeAt(0) > 255 ? 12.2 : 6.8
+                        for (const ch of title) estW += ch.charCodeAt(0) > 255 ? 12.8 : 7.0
                         const half = Math.ceil(estW / 2) + 8
                         return jsx('g', {
                           children: [
-                            jsx('line', { x1: cx - half - 16, y1: 19, x2: cx - half, y2: 19, stroke: '#DCE4DA', strokeWidth: 1 }, 'l1'),
+                            jsx('line', { x1: cx - half - 18, y1: 21, x2: cx - half, y2: 21, stroke: '#DCE4DA', strokeWidth: 1 }, 'l1'),
                             jsx('text', {
                               x: cx,
-                              y: 23,
+                              y: 25,
                               textAnchor: 'middle',
-                              fontSize: 11.5,
+                              fontSize: 12,
                               fontWeight: 700,
                               fill: '#6F7A6E',
                               letterSpacing: '0.06em',
                               children: title,
                             }, 't'),
-                            jsx('line', { x1: cx + half, y1: 19, x2: cx + half + 16, y2: 19, stroke: '#DCE4DA', strokeWidth: 1 }, 'l2'),
+                            jsx('line', { x1: cx + half, y1: 21, x2: cx + half + 18, y2: 21, stroke: '#DCE4DA', strokeWidth: 1 }, 'l2'),
                           ],
                         }, `hdr-${ci}`)
                       }),
@@ -1401,49 +1776,54 @@ export function createWorkbenchSankeyComponent({
                         const srcNode = layout.nodeMap.get(lk.source)
                         const tgtNode = layout.nodeMap.get(lk.target)
                         return jsx('g', {
-                          style: { opacity: hit ? 1 : 0.13, transition: 'opacity 180ms ease', cursor: 'pointer' },
-                          onMouseEnter: (ev: MouseEvent) => {
-                            const pos = calcTipCoords(ev)
-                            setHover({
-                              nodeId: null,
-                              linkIdx: lk.idx,
-                              ...pos,
-                              tipTitle: `${srcNode?.label ?? lk.source} → ${tgtNode?.label ?? lk.target}`,
-                              tipAmount: `${lk.formattedAmount} (${lk.pctText})`,
-                              tipBody: lk.dashed ? '虚线为待补占位，补齐收支后立即生成真实流向。' : `本段资金流向占总额 ${lk.pctText}。`,
-                              tipHint: isTrial ? '点击两端节点可下钻明细或直接改数' : '点击两端节点可展开凭证下钻或向张姐测算',
-                            })
-                          },
-                          onMouseMove: (ev: MouseEvent) => {
-                            const pos = calcTipCoords(ev)
-                            setHover(prev => (prev ? { ...prev, ...pos } : prev))
-                          },
-                          onMouseLeave: () => setHover(null),
-                          children: [
-                            jsx('path', {
-                              d: polyD,
-                              fill: `url(#ql-skg-${lk.idx})`,
-                              fillOpacity: activeLinks ? (hit ? 0.45 : 0.09) : lk.dashed ? 0.15 : 0.23,
-                            }, 'body'),
-                            ...fibers,
-                            jsx('path', {
-                              d: topEdge,
-                              fill: 'none',
-                              stroke: lk.style.c0,
-                              strokeWidth: 1,
-                              strokeOpacity: lk.dashed ? 0.55 : 0.34,
-                              ...(lk.dashed ? { strokeDasharray: '5 5' } : {}),
-                            }, 'top'),
-                            jsx('path', {
-                              d: botEdge,
-                              fill: 'none',
-                              stroke: lk.style.c1,
-                              strokeWidth: 0.8,
-                              strokeOpacity: lk.dashed ? 0.45 : 0.22,
-                              ...(lk.dashed ? { strokeDasharray: '5 5' } : {}),
-                            }, 'bot'),
-                          ],
-                        }, `lk-${lk.idx}`)
+                          className: 'ql-sankey-col-in',
+                          style: { animationDelay: `${lk.stageCol * 75}ms` },
+                          children: jsx('g', {
+                            style: { opacity: hit ? 1 : 0.13, transition: 'opacity 240ms cubic-bezier(0.22, 1, 0.36, 1)', cursor: 'pointer' },
+                            onMouseEnter: (ev: MouseEvent) => {
+                              const pos = calcTipCoords(ev)
+                              setHover({
+                                nodeId: null,
+                                linkIdx: lk.idx,
+                                ...pos,
+                                tipTitle: `${srcNode?.label ?? lk.source} → ${tgtNode?.label ?? lk.target}`,
+                                tipAmount: `${lk.formattedAmount} (${lk.pctText})`,
+                                tipBody: lk.dashed ? '虚线为待补占位，补齐收支后立即生成真实流向。' : `本段资金流向占总额 ${lk.pctText}。`,
+                                tipHint: isTrial ? '点击两端节点可下钻明细或直接改数' : '点击两端节点可展开凭证下钻或向张姐测算',
+                              })
+                            },
+                            onMouseMove: (ev: MouseEvent) => {
+                              const pos = calcTipCoords(ev)
+                              setHover(prev => (prev ? { ...prev, ...pos } : prev))
+                            },
+                            onMouseLeave: () => setHover(null),
+                            children: [
+                              jsx('path', {
+                                d: polyD,
+                                fill: `url(#ql-skg-${lk.idx})`,
+                                fillOpacity: activeLinks ? (hit ? 0.45 : 0.09) : lk.dashed ? 0.15 : 0.23,
+                                style: { transition: 'fill-opacity 240ms ease' },
+                              }, 'body'),
+                              ...fibers,
+                              jsx('path', {
+                                d: topEdge,
+                                fill: 'none',
+                                stroke: lk.style.c0,
+                                strokeWidth: 1,
+                                strokeOpacity: lk.dashed ? 0.55 : 0.34,
+                                ...(lk.dashed ? { strokeDasharray: '5 5' } : {}),
+                              }, 'top'),
+                              jsx('path', {
+                                d: botEdge,
+                                fill: 'none',
+                                stroke: lk.style.c1,
+                                strokeWidth: 0.8,
+                                strokeOpacity: lk.dashed ? 0.45 : 0.22,
+                                ...(lk.dashed ? { strokeDasharray: '5 5' } : {}),
+                              }, 'bot'),
+                            ],
+                          }),
+                        }, `lk-${isTrial ? 't' : 'r'}-${displayModel.mode}-${lk.idx}`)
                       }),
 
                       ...layout.nodes.map(n => {
@@ -1457,12 +1837,12 @@ export function createWorkbenchSankeyComponent({
 
                         if (isFirst) {
                           labelEls.push(
-                            jsx('text', { x: n.x - 13, y: midY - 3, textAnchor: 'end', fontSize: 13, fontWeight: 750, fill: n.uncertain ? '#9A5B06' : '#181B18', children: displayLabel }, 'l1'),
+                            jsx('text', { x: n.x - 13, y: midY - 3, textAnchor: 'end', fontSize: 13.5, fontWeight: 750, fill: n.uncertain ? '#9A5B06' : '#181B18', children: displayLabel }, 'l1'),
                             jsx('text', {
                               x: n.x - 13,
-                              y: midY + 14,
+                              y: midY + 15,
                               textAnchor: 'end',
-                              fontSize: 12,
+                              fontSize: 12.5,
                               fontWeight: 750,
                               fill: n.uncertain ? '#B45309' : n.style.text,
                               style: { fontVariantNumeric: 'tabular-nums' },
@@ -1472,20 +1852,20 @@ export function createWorkbenchSankeyComponent({
                         } else if (isLast) {
                           const hasBox = Boolean(n.accent || n.accentLoss || n.uncertain)
                           if (n.uncertain) {
-                            labelEls.push(jsx('rect', { x: n.x + BAR_W + 9, y: midY - 20, width: 162, height: 40, rx: 10, fill: '#FFF9E6', stroke: '#F59E0B', strokeWidth: 1.3, strokeDasharray: '4 2' }, 'bg'))
+                            labelEls.push(jsx('rect', { x: n.x + BAR_W + 9, y: midY - 21, width: 170, height: 42, rx: 10, fill: '#FFF9E6', stroke: '#F59E0B', strokeWidth: 1.3, strokeDasharray: '4 2' }, 'bg'))
                           } else if (n.accent) {
-                            labelEls.push(jsx('rect', { x: n.x + BAR_W + 9, y: midY - 20, width: 158, height: 40, rx: 10, fill: '#EFFBE6', stroke: '#7ED44A', strokeWidth: 1.2 }, 'bg'))
+                            labelEls.push(jsx('rect', { x: n.x + BAR_W + 9, y: midY - 21, width: 168, height: 42, rx: 10, fill: '#EFFBE6', stroke: '#7ED44A', strokeWidth: 1.2 }, 'bg'))
                           } else if (n.accentLoss) {
-                            labelEls.push(jsx('rect', { x: n.x + BAR_W + 9, y: midY - 20, width: 158, height: 40, rx: 10, fill: '#FFF2F1', stroke: '#F4B2AD', strokeWidth: 1.1 }, 'bg'))
+                            labelEls.push(jsx('rect', { x: n.x + BAR_W + 9, y: midY - 21, width: 168, height: 42, rx: 10, fill: '#FFF2F1', stroke: '#F4B2AD', strokeWidth: 1.1 }, 'bg'))
                           }
                           const tx = n.x + BAR_W + (hasBox ? 18 : 13)
                           labelEls.push(
-                            jsx('text', { x: tx, y: midY - 3, textAnchor: 'start', fontSize: 12.5, fontWeight: 800, fill: n.uncertain ? '#9A5B06' : '#181B18', children: displayLabel }, 'l1'),
+                            jsx('text', { x: tx, y: midY - 3, textAnchor: 'start', fontSize: 13, fontWeight: 800, fill: n.uncertain ? '#9A5B06' : '#181B18', children: displayLabel }, 'l1'),
                             jsx('text', {
                               x: tx,
-                              y: midY + 14,
+                              y: midY + 15,
                               textAnchor: 'start',
-                              fontSize: 11.5,
+                              fontSize: 12,
                               fontWeight: 750,
                               fill: n.uncertain ? '#B45309' : n.style.text,
                               style: { fontVariantNumeric: 'tabular-nums' },
@@ -1494,14 +1874,14 @@ export function createWorkbenchSankeyComponent({
                           )
                         } else {
                           const isTop = n.labelPos !== 'bottom'
-                          const ly = isTop ? n.y - 23 : n.y + n.h + 17
+                          const ly = isTop ? n.y - 24 : n.y + n.h + 18
                           labelEls.push(
-                            jsx('text', { x: n.x + BAR_W / 2, y: ly, textAnchor: 'middle', fontSize: 12.5, fontWeight: 800, fill: n.uncertain ? '#9A5B06' : '#181B18', children: displayLabel }, 'l1'),
+                            jsx('text', { x: n.x + BAR_W / 2, y: ly, textAnchor: 'middle', fontSize: 13, fontWeight: 800, fill: n.uncertain ? '#9A5B06' : '#181B18', children: displayLabel }, 'l1'),
                             jsx('text', {
                               x: n.x + BAR_W / 2,
-                              y: ly + 14.5,
+                              y: ly + 15.5,
                               textAnchor: 'middle',
-                              fontSize: 11.5,
+                              fontSize: 12,
                               fontWeight: 750,
                               fill: n.uncertain ? '#B45309' : n.style.text,
                               style: { fontVariantNumeric: 'tabular-nums' },
@@ -1511,59 +1891,64 @@ export function createWorkbenchSankeyComponent({
                         }
 
                         return jsx('g', {
-                          'data-qianlai-sankey-node': n.id,
-                          'data-qianlai-sankey-uncertain': n.uncertain ? 'true' : undefined,
-                          style: { opacity: hit ? 1 : 0.24, transition: 'opacity 180ms ease', cursor: 'pointer' },
-                          onMouseEnter: (ev: MouseEvent) => {
-                            const pos = calcTipCoords(ev)
-                            setHover({
-                              nodeId: n.id,
-                              linkIdx: null,
-                              ...pos,
-                              tipTitle: n.uncertain ? `${n.label}（存疑待核对）` : n.label,
-                              tipAmount: `${n.formattedAmount} (${n.pctText})`,
-                              tipBody: n.uncertainReason || n.insight,
-                              tipHint: n.uncertain
-                                ? '⚠ 点击原地核对金额，改完马上重算'
-                                : isTrial
-                                  ? '↗ 点击展开明细或改数推演（不污染真账）'
-                                  : '↗ 点击下钻构成明细，或一键让张姐深度测算',
-                            })
-                          },
-                          onMouseMove: (ev: MouseEvent) => {
-                            const pos = calcTipCoords(ev)
-                            setHover(prev => (prev ? { ...prev, ...pos } : prev))
-                          },
-                          onMouseLeave: () => setHover(null),
-                          onClick: () => {
-                            if (n.dashed && isTrial) {
-                              setInputOpen(true)
-                              return
-                            }
-                            setSelectedNodeId(prev => (prev === n.id ? null : n.id))
-                            setEditItemId(null)
-                          },
-                          children: [
-                            jsx('rect', {
-                              x: n.x,
-                              y: n.y,
-                              width: BAR_W,
-                              height: n.h,
-                              rx: 5,
-                              fill: n.uncertain ? '#F59E0B' : n.style.bar,
-                              ...(n.uncertain
-                                ? { stroke: '#B45309', strokeWidth: 2, strokeDasharray: '3 2' }
-                                : n.dashed
-                                  ? { fillOpacity: 0.28, stroke: n.style.bar, strokeWidth: 1.6, strokeDasharray: '4 3' }
-                                  : isSelected
-                                    ? { stroke: '#1A1C1A', strokeWidth: 2 }
-                                    : n.tone === 'hub'
-                                      ? { stroke: '#9AE36D', strokeWidth: 1.2 }
-                                      : {}),
-                            }, 'bar'),
-                            ...labelEls,
-                          ],
-                        }, `nd-${n.id}`)
+                          className: 'ql-sankey-col-in',
+                          style: { animationDelay: `${n.col * 75}ms` },
+                          children: jsx('g', {
+                            'data-qianlai-sankey-node': n.id,
+                            'data-qianlai-sankey-uncertain': n.uncertain ? 'true' : undefined,
+                            style: { opacity: hit ? 1 : 0.24, transition: 'opacity 240ms cubic-bezier(0.22, 1, 0.36, 1)', cursor: 'pointer' },
+                            onMouseEnter: (ev: MouseEvent) => {
+                              const pos = calcTipCoords(ev)
+                              setHover({
+                                nodeId: n.id,
+                                linkIdx: null,
+                                ...pos,
+                                tipTitle: n.uncertain ? `${n.label}（存疑待核对）` : n.label,
+                                tipAmount: `${n.formattedAmount} (${n.pctText})`,
+                                tipBody: n.uncertainReason || n.insight,
+                                tipHint: n.uncertain
+                                  ? '⚠ 点击原地核对金额，改完马上重算'
+                                  : isTrial
+                                    ? '↗ 点击展开明细或改数推演（不污染真账）'
+                                    : '↗ 点击下钻构成明细，或一键让张姐深度测算',
+                              })
+                            },
+                            onMouseMove: (ev: MouseEvent) => {
+                              const pos = calcTipCoords(ev)
+                              setHover(prev => (prev ? { ...prev, ...pos } : prev))
+                            },
+                            onMouseLeave: () => setHover(null),
+                            onClick: () => {
+                              if (n.dashed && isTrial) {
+                                setInputOpen(true)
+                                return
+                              }
+                              setSelectedNodeId(prev => (prev === n.id ? null : n.id))
+                              setEditItemId(null)
+                            },
+                            children: [
+                              jsx('rect', {
+                                x: n.x,
+                                y: n.y,
+                                width: BAR_W,
+                                height: n.h,
+                                rx: 5,
+                                fill: n.uncertain ? '#F59E0B' : n.style.bar,
+                                ...(n.uncertain
+                                  ? { stroke: '#B45309', strokeWidth: 2, strokeDasharray: '3 2' }
+                                  : n.dashed
+                                    ? { fillOpacity: 0.28, stroke: n.style.bar, strokeWidth: 1.6, strokeDasharray: '4 3' }
+                                    : isSelected
+                                      ? { stroke: '#1A1C1A', strokeWidth: 2 }
+                                      : n.tone === 'hub'
+                                        ? { stroke: '#9AE36D', strokeWidth: 1.2 }
+                                        : {}),
+                                style: { transition: 'stroke 200ms ease, stroke-width 200ms ease, fill-opacity 200ms ease' },
+                              }, 'bar'),
+                              ...labelEls,
+                            ],
+                          }),
+                        }, `nd-${isTrial ? 't' : 'r'}-${displayModel.mode}-${n.id}`)
                       }),
                     ],
                   }),
@@ -1582,44 +1967,51 @@ export function createWorkbenchSankeyComponent({
                 ],
               }),
 
-              hover ? jsx('div', {
-                role: 'tooltip',
-                style: {
-                  position: 'absolute',
-                  left: hover.tipX,
-                  top: hover.tipY,
-                  zIndex: 20,
-                  pointerEvents: 'none',
-                  background: 'rgba(18, 22, 18, 0.95)',
-                  color: '#F4F8F2',
-                  border: '1px solid rgba(154,227,109,0.55)',
-                  borderRadius: 12,
-                  padding: '9px 12px',
-                  minWidth: 210,
-                  maxWidth: 270,
-                  boxShadow: '0 14px 36px rgba(0,0,0,0.28)',
-                  fontSize: 12,
-                  lineHeight: 1.55,
-                },
-                children: [
-                  jsx('div', {
-                    style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, marginBottom: 4 },
-                    children: [
-                      jsx('strong', { style: { fontSize: 13, color: '#FFFFFF' }, children: hover.tipTitle }),
-                      jsx('span', { className: 'ql-num', style: { color: V11.green, fontWeight: 800 }, children: hover.tipAmount }),
-                    ],
-                  }),
-                  jsx('div', { style: { color: '#CFD9CC' }, children: hover.tipBody }),
-                  jsx('div', { style: { marginTop: 5, fontSize: 11, color: V11.green }, children: hover.tipHint }),
-                ],
-              }) : null,
+              lastHoverRef.current ? (() => {
+                const tip = hover ?? lastHoverRef.current!
+                return jsx('div', {
+                  role: hover ? 'tooltip' : undefined,
+                  'aria-hidden': !hover,
+                  className: 'ql-sankey-tooltip',
+                  style: {
+                    position: 'absolute',
+                    left: 0,
+                    top: 0,
+                    transform: `translate3d(${Math.round(tip.tipX)}px, ${Math.round(tip.tipY)}px, 0) scale(${hover ? 1 : 0.96})`,
+                    opacity: hover ? 1 : 0,
+                    zIndex: 20,
+                    pointerEvents: 'none',
+                    background: 'rgba(18, 22, 18, 0.95)',
+                    color: '#F4F8F2',
+                    border: '1px solid rgba(154,227,109,0.55)',
+                    borderRadius: 12,
+                    padding: '9px 12px',
+                    minWidth: 210,
+                    maxWidth: 270,
+                    boxShadow: '0 14px 36px rgba(0,0,0,0.28)',
+                    fontSize: 12,
+                    lineHeight: 1.55,
+                  },
+                  children: [
+                    jsx('div', {
+                      style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, marginBottom: 4 },
+                      children: [
+                        jsx('strong', { style: { fontSize: 13, color: '#FFFFFF' }, children: tip.tipTitle }),
+                        jsx('span', { className: 'ql-num', style: { color: V11.green, fontWeight: 800 }, children: tip.tipAmount }),
+                      ],
+                    }),
+                    jsx('div', { style: { color: '#CFD9CC' }, children: tip.tipBody }),
+                    jsx('div', { style: { marginTop: 5, fontSize: 11, color: V11.green }, children: tip.tipHint }),
+                  ],
+                })
+              })() : null,
             ],
           }),
 
         // 图内点击下钻抽屉（正式态看凭证构成 + 一键向张姐深度测算；沙盘态看组成 + 原地核对标黄金额）
         selectedNode ? jsx('div', {
           'data-qianlai-sankey-drill': selectedNode.id,
-          className: 'ql-sankey-drill',
+          className: 'ql-sankey-drill ql-drawer-up',
           style: {
             padding: '10px 16px',
             background: selectedNode.uncertain ? '#FFFBF0' : '#F8FAF7',

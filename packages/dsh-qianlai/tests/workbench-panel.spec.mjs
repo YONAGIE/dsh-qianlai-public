@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 
+import { formatAnimatedAmount, parseAnimatedAmount } from '../client/shared/live-motion.ts'
 import { createWorkbenchPanelComponents, workbenchTabLabel } from '../client/workbench-panel.ts'
 
 const sampleSnapshot = {
@@ -136,7 +137,7 @@ describe('C-8 右侧栏「张姐工作台」极简首页与二级子页轻跳转
     expect(workbenchTabLabel({ snapshot: sampleSnapshot, subpage: 'profile' })).toBe('张姐工作台 · 企业档案')
   })
 
-  it('首页仅保留账期切换、1 张焦点结论卡与 4 行轻跳转入口，且 5 个子页均支持无刷新返回首页', async () => {
+  it('首页仅保留企业顶栏、账期切换、主舞台与 4 张状态概览入口（不含右侧行动引导条），且 5 个子页均支持无刷新返回首页', async () => {
     const refresh = vi.fn(async () => sampleSnapshot)
     const setSubpage = vi.fn()
     const runAction = vi.fn()
@@ -150,14 +151,14 @@ describe('C-8 右侧栏「张姐工作台」极简首页与二级子页轻跳转
     const useState = initial => [initial, vi.fn()]
     const { ZhangjieWorkbenchPanel } = createWorkbenchPanelComponents({ jsx, useState, workbenchClient })
 
-    // 1. 首页：账期切换 + 企业档案入口 + 1 张焦点结论卡 + 4 行轻跳转目录
+    // 1. 首页：企业顶栏 + 账期切换 + 企业档案入口 + 4 张轻跳转目录（右侧不渲染重复行动引导条）
     const homeTree = renderTree(ZhangjieWorkbenchPanel({
       sessionId: 'sess-1',
       state: { snapshot: sampleSnapshot, subpage: 'home', loading: false },
     }))
     const homeText = collectText(homeTree)
     expect(homeText).toContain('合成科技有限公司')
-    expect(homeText).toContain('11 月还差 1 份合同即可出齐报表')
+    expect(homeText).not.toContain('去上传合同原件')
     const homeButtons = collectButtons(homeTree)
     const navKeys = homeButtons.map(b => b.props['data-qianlai-nav']).filter(Boolean)
     expect(navKeys).toEqual(['profile', 'progress', 'funds', 'reports', 'archive'])
@@ -170,10 +171,6 @@ describe('C-8 右侧栏「张姐工作台」极简首页与二级子页轻跳转
     // 点击目录行跳至对应子页
     homeButtons.find(b => b.props['data-qianlai-nav'] === 'funds').props.onClick()
     expect(setSubpage).toHaveBeenCalledWith('sess-1', 'funds')
-
-    // 点击焦点结论卡主按钮
-    homeButtons.find(b => b.props.children === '去上传合同原件').props.onClick()
-    expect(runAction).toHaveBeenCalledWith('sess-1', expect.objectContaining({ intent: 'pick-files' }))
 
     // 2. 进度子页：例外卡 + L2 自动免办说明 + 返回工作台
     const progressTree = renderTree(ZhangjieWorkbenchPanel({
@@ -408,5 +405,126 @@ describe('C-8 右侧栏「张姐工作台」极简首页与二级子页轻跳转
     expect(modalText).toContain('一、本机账本应填参考底稿')
     expect(modalText).toContain('手把手办理步骤')
     expect(modalText).toContain('报完了，上传回执 / 截图消警')
+  })
+
+  it('在二级子页停留期间仍全局展示左侧处理中呼吸条，在首页不重复渲染', () => {
+    const workbenchClient = {
+      refresh: vi.fn(async () => sampleSnapshot),
+      setSubpage: vi.fn(),
+      runAction: vi.fn(),
+      downloadReport: vi.fn(),
+    }
+    const jsx = (type, props, key) => ({ type, props, key })
+    const useState = initial => [typeof initial === 'function' ? initial() : initial, vi.fn()]
+    const { ZhangjieWorkbenchPanel } = createWorkbenchPanelComponents({ jsx, useState, workbenchClient })
+
+    const countLiveWatch = (node) => {
+      if (Array.isArray(node)) return node.reduce((n, item) => n + countLiveWatch(item), 0)
+      if (!node || typeof node !== 'object') return 0
+      const self = node.props?.['data-qianlai-live-watch'] ? 1 : 0
+      return self + countLiveWatch(node.props?.children)
+    }
+
+    const workingStatus = { active: true, label: '正在匹配规则并生成会计凭证…' }
+
+    const progressTree = renderTree(ZhangjieWorkbenchPanel({
+      sessionId: 'sess-watch',
+      state: { snapshot: sampleSnapshot, subpage: 'progress', loading: false, workingStatus },
+    }))
+    expect(countLiveWatch(progressTree)).toBe(1)
+    expect(collectText(progressTree)).toContain('左对话处理中 · 正在匹配规则并生成会计凭证…')
+
+    const homeTree = renderTree(ZhangjieWorkbenchPanel({
+      sessionId: 'sess-watch',
+      state: { snapshot: sampleSnapshot, subpage: 'home', loading: false, workingStatus },
+    }))
+    expect(countLiveWatch(homeTree)).toBe(1)
+  })
+
+  it('新手演练在正式入账 / 跳过引导 / 全部完成后从首页顶栏退场，仅在企业档案页尾保留低调找回入口', () => {
+    const workbenchClient = {
+      refresh: vi.fn(async () => sampleSnapshot),
+      setSubpage: vi.fn(),
+      runAction: vi.fn(),
+      downloadReport: vi.fn(),
+    }
+    const jsx = (type, props, key) => ({ type, props, key })
+    const useState = initial => [typeof initial === 'function' ? initial() : initial, vi.fn()]
+    const { ZhangjieWorkbenchPanel } = createWorkbenchPanelComponents({ jsx, useState, workbenchClient })
+
+    const activePractice = {
+      completedIds: [],
+      completedCount: 0,
+      totalCount: 6,
+      dailyCompletedCount: 0,
+      dailyTotalCount: 5,
+      allDone: false,
+      sankeySkipped: false,
+      guideDismissed: false,
+      hasRealVouchers: false,
+    }
+
+    // 1. 刚建档 0 凭证且未跳过：首页顶栏展示「新手演练」
+    const freshSnap = { ...sampleSnapshot, sankey: { mode: 'empty', title: '流向', badge: '空', badgeTone: 'neutral', kpis: [], colTitles: [], nodes: [], links: [], baseTotalCents: 0 }, practice: activePractice }
+    const freshHome = renderTree(ZhangjieWorkbenchPanel({ sessionId: 's-p', state: { snapshot: freshSnap, subpage: 'home', loading: false } }))
+    expect(collectButtons(freshHome).some(b => b.props['data-qianlai-open-practice'] === 'header')).toBe(true)
+
+    // 2. 任一退场条件（已正式入账 / 跳过引导 / 全部完成）满足后：首页顶栏立即隐藏「新手演练」按钮
+    for (const retiredSnap of [
+      { ...freshSnap, practice: { ...activePractice, hasRealVouchers: true } },
+      { ...freshSnap, sankey: { ...freshSnap.sankey, mode: 'profit' } },
+      { ...freshSnap, practice: { ...activePractice, guideDismissed: true } },
+      { ...freshSnap, practice: { ...activePractice, allDone: true } },
+    ]) {
+      const home = renderTree(ZhangjieWorkbenchPanel({ sessionId: 's-p', state: { snapshot: retiredSnap, subpage: 'home', loading: false } }))
+      expect(collectButtons(home).some(b => b.props['data-qianlai-open-practice'] === 'header')).toBe(false)
+    }
+
+    // 3. 企业档案页尾保留低调「重看新手演练」找回入口
+    const postedSnap = { ...freshSnap, practice: { ...activePractice, hasRealVouchers: true } }
+    const profileTree = renderTree(ZhangjieWorkbenchPanel({ sessionId: 's-p', state: { snapshot: postedSnap, subpage: 'profile', loading: false } }))
+    expect(collectButtons(profileTree).some(b => b.props['data-qianlai-profile-practice-toggle'] === 'true')).toBe(true)
+  })
+
+  it('实时工具步骤轨迹驱动顶栏胶囊与对应卡片聚焦态，且金额滚动解析严格保持负号位于 ¥ 之前', () => {
+    const parsedNeg = parseAnimatedAmount('-¥12,500.50')
+    expect(parsedNeg).not.toBeNull()
+    expect(formatAnimatedAmount(parsedNeg, -6250.25)).toBe('-¥6,250.25')
+
+    const parsedPrefixed = parseAnimatedAmount('已用 ¥150,000.00 / ¥300,000.00')
+    expect(parsedPrefixed).not.toBeNull()
+    expect(formatAnimatedAmount(parsedPrefixed, 75000)).toBe('已用 ¥75,000.00 / ¥300,000.00')
+
+    const workbenchClient = {
+      refresh: vi.fn(async () => sampleSnapshot),
+      setSubpage: vi.fn(),
+      runAction: vi.fn(),
+      downloadReport: vi.fn(),
+    }
+    const jsx = (type, props, key) => ({ type, props, key })
+    const useState = initial => [typeof initial === 'function' ? initial() : initial, vi.fn()]
+    const { ZhangjieWorkbenchPanel } = createWorkbenchPanelComponents({ jsx, useState, workbenchClient })
+
+    const liveStatus = {
+      active: true,
+      label: '正在自查并导入银行对账单流水…',
+      activeTarget: 'funds',
+      steps: [
+        { id: 's1', label: '读取原件', target: 'archive', status: 'done', count: 4 },
+        { id: 's2', label: '导入流水', target: 'funds', status: 'running', count: 1 },
+      ],
+    }
+    const homeTree = renderTree(ZhangjieWorkbenchPanel({
+      sessionId: 'sess-live',
+      state: { snapshot: sampleSnapshot, subpage: 'home', loading: false, workingStatus: liveStatus },
+    }))
+    const text = collectText(homeTree)
+    expect(text).toContain('读取原件 ×4')
+    expect(text).toContain('导入流水')
+    expect(text).toContain('同步中')
+
+    const fundsBtn = collectButtons(homeTree).find(b => b.props['data-qianlai-nav'] === 'funds')
+    expect(fundsBtn?.props['data-qianlai-live-focus']).toBe('funds')
+    expect(String(fundsBtn?.props.className)).toContain('ql-live-focus')
   })
 })

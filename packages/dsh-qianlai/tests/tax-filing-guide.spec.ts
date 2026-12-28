@@ -8,7 +8,12 @@ import { triageDocumentText } from '../src/material-triage.js'
 import { loadPack } from '../src/pack.js'
 import { reviewPayroll, savePayroll } from '../src/payroll-work.js'
 import { BookStore } from '../src/store.js'
-import { buildTaxFilingBrief, recordOfficialFilingCheck, type TaxFilingBrief } from '../src/tax-filing-guide.js'
+import {
+  buildTaxFilingBrief,
+  NON_INVOICE_PERSONAL_LIMIT_NOTE,
+  recordOfficialFilingCheck,
+  type TaxFilingBrief,
+} from '../src/tax-filing-guide.js'
 import { isSafeFilingChecklistNavLabel, parseOfficialFilingChecklist, TaxPortalError } from '../src/tax-portal.js'
 import { taxPortalFor } from '../src/tax-portals.js'
 import { taxWork } from '../src/tax-work.js'
@@ -138,7 +143,7 @@ describe('t20 报税期省心闭环：确定性作战单、甩图纠偏、回执
       expect(iit.filingReadiness).toBe('ready-draft')
       expect(iit.portalName).toContain('自然人电子税务局（扣缴端')
       expect(iit.portalHint).toContain('电子税务局 App')
-      expect(iit.draftFigures.find(f => f.label === '应发工资总额')?.value).toBe('¥36000.00')
+      expect(iit.draftFigures.find(f => f.label === '应发工资总额')?.value).toBe('¥36,000.00')
       expect(iit.draftFigures.find(f => f.label === '工资表人数')?.value).toBe('2 人')
       expect(iit.steps.length).toBeGreaterThanOrEqual(4)
 
@@ -200,8 +205,8 @@ describe('t20 报税期省心闭环：确定性作战单、甩图纠偏、回执
       expect(vat.periodKey).toBe('2026-11')
       expect(vat.cadence).toBe('monthly')
       expect(vat.filingReadiness).toBe('ready-draft')
-      expect(vat.draftFigures.find(f => f.label === '销项开票不含税金额')?.value).toBe('¥50000.00')
-      expect(vat.draftFigures.find(f => f.label === '账上营业收入')?.value).toBe('¥50000.00')
+      expect(vat.draftFigures.find(f => f.label === '销项开票不含税金额')?.value).toBe('¥50,000.00')
+      expect(vat.draftFigures.find(f => f.label === '账上营业收入')?.value).toBe('¥50,000.00')
       expect(vat.warnings.some(w => w.includes('10 万元'))).toBe(true)
 
       // 归档 2026-11 增值税申报回执 → 立刻从 actionItems 消警并进入 filedItems
@@ -269,12 +274,12 @@ describe('t20 报税期省心闭环：确定性作战单、甩图纠偏、回执
 
       const vat = brief.actionItems.find(i => i.taxKind === 'vat')!
       expect(vat.periodKey).toBe('2026-Q4')
-      expect(vat.draftFigures.find(f => f.label === '季度销项开票不含税金额')?.value).toBe('¥120000.00')
+      expect(vat.draftFigures.find(f => f.label === '季度销项开票不含税金额')?.value).toBe('¥120,000.00')
       expect(vat.warnings.some(w => w.includes('30 万元'))).toBe(true)
 
       const cit = brief.actionItems.find(i => i.taxKind === 'income-prepayment')!
       expect(cit.periodKey).toBe('2026-Q4')
-      expect(cit.draftFigures.find(f => f.label === '本年累计营业收入')?.value).toBe('¥120000.00')
+      expect(cit.draftFigures.find(f => f.label === '本年累计营业收入')?.value).toBe('¥120,000.00')
       expect(cit.warnings.some(w => w.includes('2026-01 至 2026-10'))).toBe(true)
 
       // 上海地区诚实标明未接内置沙箱，引导发截图核对
@@ -372,6 +377,34 @@ describe('t20 报税期省心闭环：确定性作战单、甩图纠偏、回执
       expect(wb.subpages.reports.taxItems.every(t => !t.note.includes('插件不知道'))).toBe(true)
     } finally {
       store.close()
+    }
+  })
+
+  it('1221 V2 税负临界提示口径：季度 30 万区分安全 / 临近高风险 / 正好 30 万临界 / 超线，并导出 1,000 元按次纳税个人限定', () => {
+    expect(NON_INVOICE_PERSONAL_LIMIT_NOTE).toContain('按次纳税个人')
+    expect(NON_INVOICE_PERSONAL_LIMIT_NOTE).toContain('对方为企业时无论金额大小均须取得合规发票')
+
+    // 正好 30 万元临界点：触发「正好达到 30 万元临界点」高风险预警，同时写明法定 ≤ 30 万（含本数）
+    const storeExact = makeFormalBook('2026-10')
+    try {
+      const res = recordEntry(storeExact, pack, {
+        date: '2026-11-15',
+        summary: '季度技术服务收入',
+        eventKind: 'sale_service',
+        facts: { 'settlement.method': 'bank' },
+        amounts: { invoice_total: '303000.00', invoice_net: '300000.00', invoice_tax: '3000.00' },
+      }, new Date('2027-01-05T10:00:00+08:00'))
+      expect(res.accepted).toBe(true)
+      const brief = buildTaxFilingBrief(storeExact, pack, new Date('2027-01-05T10:00:00+08:00'))
+      expect(brief.accepted).toBe(true)
+      if (!brief.accepted) return
+      const vat = brief.actionItems.find(a => a.taxKind === 'vat')
+      expect(vat).toBeDefined()
+      const warnText = vat!.warnings.join(' ')
+      expect(warnText).toContain('正好达到 30 万元临界点')
+      expect(warnText).toContain('≤ 30 万元（含本数）')
+    } finally {
+      storeExact.close()
     }
   })
 })

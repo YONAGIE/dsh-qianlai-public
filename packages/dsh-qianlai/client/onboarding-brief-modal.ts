@@ -10,6 +10,7 @@ import {
   V11,
   V11_GHOST_BUTTON,
   V11_INK_BUTTON,
+  V11_PORCELAIN_TAB_SHADOW,
   V11_PRIMARY_BUTTON,
   v11IconBadge,
 } from './brand-v11.js'
@@ -55,11 +56,19 @@ export function createOnboardingBriefModal({
     const dialogRef = useRef<HTMLDialogElement | null>(null)
     const [mode, setMode] = useState<'steps' | 'onepage'>(initialMode)
     const [step, setStep] = useState(0)
+    const [slideDir, setSlideDir] = useState<'next' | 'prev'>('next')
+
+    const goToStep = (next: number) => {
+      const clamped = Math.max(0, Math.min(4, next))
+      setSlideDir(clamped >= step ? 'next' : 'prev')
+      setStep(clamped)
+    }
 
     useEffect(() => {
       if (open) {
         setMode(initialMode)
         setStep(0)
+        setSlideDir('next')
       }
     }, [open, initialMode])
 
@@ -80,8 +89,13 @@ export function createOnboardingBriefModal({
       if (!open || !brief) return undefined
       const onKeyDown = (event: KeyboardEvent) => {
         if (mode !== 'steps') return
-        if (event.key === 'ArrowRight') setStep(prev => Math.min(4, prev + 1))
-        else if (event.key === 'ArrowLeft') setStep(prev => Math.max(0, prev - 1))
+        if (event.key === 'ArrowRight') {
+          setSlideDir('next')
+          setStep(prev => Math.min(4, prev + 1))
+        } else if (event.key === 'ArrowLeft') {
+          setSlideDir('prev')
+          setStep(prev => Math.max(0, prev - 1))
+        }
       }
       if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
         window.addEventListener('keydown', onKeyDown)
@@ -587,10 +601,35 @@ export function createOnboardingBriefModal({
                 jsx('img', { src: assets.logoHorizontal, alt: '钱来 AI', style: { width: 136, height: 'auto', display: 'block' } }),
                 jsx('div', {
                   className: 'ql-brief-no-print',
-                  style: { display: 'inline-flex', background: V11.paper, border: `1px solid ${V11.line}`, borderRadius: 9, padding: 3, gap: 2 },
+                  style: {
+                    position: 'relative',
+                    display: 'inline-grid',
+                    gridTemplateColumns: '1fr 1fr',
+                    background: V11.segTrough,
+                    border: `1px solid ${V11.hairline}`,
+                    borderRadius: 9,
+                    padding: 3,
+                    gap: 0,
+                  },
                   children: [
-                    jsx('button', { type: 'button', 'data-qianlai-brief-mode': 'steps', style: segBtn(mode === 'steps'), onClick: () => { setMode('steps'); setStep(0) }, children: '分步汇报' }),
-                    jsx('button', { type: 'button', 'data-qianlai-brief-mode': 'onepage', style: segBtn(mode === 'onepage'), onClick: () => { setMode('onepage'); setStep(0) }, children: '一页总览' }),
+                    jsx('span', {
+                      'aria-hidden': true,
+                      className: 'ql-seg-glider',
+                      style: {
+                        position: 'absolute',
+                        top: 3,
+                        bottom: 3,
+                        left: 3,
+                        width: 'calc(50% - 3px)',
+                        borderRadius: 7,
+                        background: V11.white,
+                        boxShadow: V11_PORCELAIN_TAB_SHADOW,
+                        transform: mode === 'onepage' ? 'translateX(100%)' : 'translateX(0%)',
+                        pointerEvents: 'none',
+                      },
+                    }, 'brief-mode-glider'),
+                    jsx('button', { type: 'button', 'data-qianlai-brief-mode': 'steps', style: { ...segBtn(mode === 'steps'), background: 'transparent', boxShadow: 'none', position: 'relative', zIndex: 1, fontWeight: 650, transition: 'color 200ms ease' }, onClick: () => { setMode('steps'); goToStep(0) }, children: '分步汇报' }),
+                    jsx('button', { type: 'button', 'data-qianlai-brief-mode': 'onepage', style: { ...segBtn(mode === 'onepage'), background: 'transparent', boxShadow: 'none', position: 'relative', zIndex: 1, fontWeight: 650, transition: 'color 200ms ease' }, onClick: () => { setMode('onepage'); setStep(0) }, children: '一页总览' }),
                   ],
                 }),
               ],
@@ -626,7 +665,7 @@ export function createOnboardingBriefModal({
           children: STEP_LABELS.map((label, idx) => jsx('button', {
             type: 'button',
             'data-qianlai-brief-step': idx,
-            onClick: () => setStep(idx),
+            onClick: () => goToStep(idx),
             style: { border: 0, background: 'transparent', padding: '4px 0 8px', textAlign: 'left', display: 'flex', flexDirection: 'column', gap: 5, cursor: 'pointer' },
             children: [
               jsx('span', {
@@ -636,21 +675,23 @@ export function createOnboardingBriefModal({
                     display: 'block', height: '100%', borderRadius: 99,
                     width: idx <= step ? '100%' : '0%',
                     background: idx === step ? V11.ink : V11.green,
-                    transition: 'width 200ms ease',
+                    transition: 'width 320ms cubic-bezier(0.22, 1, 0.36, 1), background-color 240ms ease',
                   },
                 }),
               }),
               jsx('span', {
-                style: { fontSize: 11, color: idx === step ? V11.ink : V11.muted, fontWeight: idx === step ? 700 : 500, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' },
+                style: { fontSize: 11, color: idx === step ? V11.ink : V11.muted, fontWeight: idx === step ? 700 : 500, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', transition: 'color 200ms ease' },
                 children: label,
               }),
             ],
           }, label)),
         }) : null,
-        // 正文舞台
+        // 正文舞台（方向感知平滑切换）
         jsx('div', {
-          style: { flex: 1, overflowY: 'auto', padding: '20px 28px 22px', background: V11.white },
-          children: mode === 'onepage' ? renderOnePage() : renderSlide(),
+          style: { flex: 1, overflowY: 'auto', overflowX: 'hidden', padding: '20px 28px 22px', background: V11.white },
+          children: mode === 'onepage'
+            ? jsx('div', { className: 'ql-soft-fade', children: renderOnePage() }, 'brief-onepage')
+            : jsx('div', { className: slideDir === 'prev' ? 'ql-brief-slide-prev' : 'ql-brief-slide-next', children: renderSlide() }, `brief-step-${step}`),
         }),
         // 底部行动栏
         jsx('div', {
@@ -687,7 +728,7 @@ export function createOnboardingBriefModal({
                   type: 'button',
                   className: 'ql-btn-ghost',
                   style: V11_GHOST_BUTTON,
-                  onClick: () => setStep(s => Math.max(0, s - 1)),
+                  onClick: () => goToStep(step - 1),
                   children: '← 上一页',
                 }) : null,
                 step < 4
@@ -696,7 +737,7 @@ export function createOnboardingBriefModal({
                     className: 'ql-btn-primary',
                     'data-qianlai-brief-next': true,
                     style: V11_PRIMARY_BUTTON,
-                    onClick: () => setStep(s => Math.min(4, s + 1)),
+                    onClick: () => goToStep(step + 1),
                     children: `下一页（${STEP_LABELS[step + 1]}）→`,
                   })
                   : jsx('button', {

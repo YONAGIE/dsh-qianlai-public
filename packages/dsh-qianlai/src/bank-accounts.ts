@@ -9,17 +9,28 @@ interface RegisteredBankAccount {
 }
 
 const normalizeLabel = (value: string) => value.normalize('NFKC').replace(/\s+/g, '')
-export const accountDigits = (label: string) => label.match(/(?:尾号|\*{2,})\s*[:：]?\s*(\d{4,34})\s*$/u)?.[1] ??
+const coreBankName = (value: string) => {
+  const cleaned = normalizeLabel(value)
+    .replace(/[（(][^）)]*(?:尾号|\*{2,}|\d{4,})[^）)]*[）)]/gu, '')
+    .replace(/(?:基本户|一般户|专用户|专用户头|对公户|对公账户|账户)$/u, '')
+  const head = cleaned.match(/^(.+?银行)/u)?.[1]
+  return head || cleaned
+}
+export const accountDigits = (label: string) =>
+  label.match(/(?:尾号|\*{2,})\s*[:：]?\s*(\d{4,34})\s*[）)]?\s*$/u)?.[1] ??
   label.replace(/\D/g, '')
 
 export function sameBank(a: string, b: string) {
-  const x = normalizeLabel(a)
-  const y = normalizeLabel(b)
+  const x = coreBankName(a)
+  const y = coreBankName(b)
   return !!x && !!y && (x.includes(y) || y.includes(x))
 }
 
 export function bankFromRef(ref: string) {
-  return ref.replace(/\s*(?:尾号|\*{2,})?\s*[:：]?\s*[\d-]+\s*$/u, '').trim()
+  return ref
+    .replace(/\s*[（(][^）)]*(?:尾号|\*{2,}|\d{4,})[^）)]*[）)]\s*$/u, '')
+    .replace(/\s*(?:尾号|\*{2,})?\s*[:：]?\s*[\d-]+\s*$/u, '')
+    .trim()
 }
 
 export function registeredBankProfile(store: BookStore): {

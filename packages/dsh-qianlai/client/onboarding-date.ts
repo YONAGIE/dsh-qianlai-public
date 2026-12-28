@@ -53,6 +53,16 @@ const datePickerStyles = [
   '  background: var(--dsw-alias-background-primary, #FFFFFF); color: var(--dsw-alias-label-primary, #1A1C1A);',
   '  box-shadow: 0 14px 36px rgba(26, 28, 26, 0.14); font: inherit; font-size: 13px;',
   '}',
+  '@keyframes ql-date-pop-in {',
+  '  0% { opacity: 0; transform: translateY(-4px) scale(0.98); }',
+  '  100% { opacity: 1; transform: translateY(0) scale(1); }',
+  '}',
+  '.qianlai-date-picker:popover-open {',
+  '  animation: ql-date-pop-in 160ms cubic-bezier(0.22, 1, 0.36, 1) both;',
+  '}',
+  '@media (prefers-reduced-motion: reduce) {',
+  '  .qianlai-date-picker:popover-open { animation: none !important; }',
+  '}',
   '.qianlai-date-picker button {',
   '  padding: 0 6px; margin: 0; border: 1px solid transparent; border-radius: 8px;',
   '  font: inherit; background: transparent; color: inherit; min-height: 32px; cursor: pointer;',
@@ -130,7 +140,7 @@ export function createOnboardingDateInput({ jsx, useState, useRef, useEffect }, 
     }
   }
 
-  return function OnboardingDateInput({ id, name, type, label, value, required, disabled, onChange, onBlur, style,
+  return function OnboardingDateInput({ id, name, type, label, value, required, disabled, onChange, onBlur, style, className,
     establishedOn, lastMonth, min: minOverride, max: maxOverride, 'aria-invalid': invalid, 'aria-describedby': describedBy }) {
     const trigger = useRef(null)
     const popover = useRef(null)
@@ -311,6 +321,7 @@ export function createOnboardingDateInput({ jsx, useState, useRef, useEffect }, 
       }),
       jsx('button', {
         ref: trigger, id, type: 'button', disabled, onClick: toggle, onKeyDown: onEscape, onBlur,
+        ...(className ? { className } : {}),
         'aria-haspopup': 'dialog', 'aria-expanded': open, 'aria-controls': open ? popupId : undefined,
         'aria-label': label + '，' + dateLabel, 'aria-invalid': invalid || showMissing || undefined,
         'aria-describedby': [describedBy, showMissing && dateErrorId].filter(Boolean).join(' ') || undefined,

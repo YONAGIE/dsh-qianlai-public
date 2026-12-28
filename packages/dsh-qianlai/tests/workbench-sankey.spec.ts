@@ -322,7 +322,7 @@ describe('一体工作台 · 100% 真账驱动浅白流光桑基图（零模拟�
     expect(col0Sum).toBe(pool.valueCents)
   })
 
-  it('WorkbenchSankeyCard 空态提供建档甜枣「桑基图玩一玩」双轨入口，真账态支持点击节点展开下钻并向张姐测算', () => {
+  it('WorkbenchSankeyCard 空态保持只读展示、通过左对话 trialLaunch 启动独立沙盘（示例与草稿直出），真账态支持节点下钻', () => {
     const jsx = (type: unknown, props: Record<string, unknown>, key?: string | number) => ({ type, props, key })
     const makeStatefulCard = () => {
       const states: unknown[] = []
@@ -335,14 +335,15 @@ describe('一体工作台 · 100% 真账驱动浅白流光桑基图（零模拟�
         }
         return [states[slot] as S, setState]
       }
-      const Card = createWorkbenchSankeyComponent({ jsx, useState })
+      const useEffect = (effect: () => void | (() => void)) => { effect() }
+      const Card = createWorkbenchSankeyComponent({ jsx, useState, useEffect })
       return (props: Parameters<typeof Card>[0]) => {
         idx = 0
         return Card(props)
       }
     }
 
-    // 1. 空账态：呈现甜枣双轨入口（「用示例 3 秒体验」+「发我的截图 / 口述试试」+ 正式上传链接）
+    // 1. 空账态：右侧只做干净只读展示，不在右侧抢占试用主按钮
     const renderEmpty = makeStatefulCard()
     const emptyStore = onboarded()
     const emptyModel = buildWorkbenchSankey(emptyStore, pack, '2026-11')
@@ -350,24 +351,41 @@ describe('一体工作台 · 100% 真账驱动浅白流光桑基图（零模拟�
     const onAskEmpty = vi.fn()
     const emptyTree = renderEmpty({ model: emptyModel, onAskNode: onAskEmpty, onPickFiles })
     const emptyTxt = collectText(emptyTree)
-    expect(emptyTxt).toContain('建档完成 · 先玩一玩桑基图')
-    expect(emptyTxt).toContain('用示例 3 秒体验')
-    expect(emptyTxt).toContain('发我的截图 / 口述试试')
-    const uploadBtns = collectNodes(emptyTree, n => Boolean((n.props as Record<string, unknown> | undefined)?.['data-qianlai-sankey-upload-formal']))
-    expect(uploadBtns).toHaveLength(1)
-    ;(uploadBtns[0]!.props as { onClick?: () => void }).onClick?.()
-    expect(onPickFiles).toHaveBeenCalledTimes(1)
+    expect(emptyTxt).toContain('建档完成 · 实时看板就绪')
+    expect(emptyTxt).not.toMatch(/玩一玩|试玩|闯关|通关/)
+    expect(collectNodes(emptyTree, n => Boolean((n.props as Record<string, unknown> | undefined)?.['data-qianlai-sankey-try-sample']))).toHaveLength(0)
 
-    // 点击「用示例 3 秒体验」：进入严格隔离的试玩沙盘，含推演筹码与示例存疑标黄节点
-    const sampleBtn = collectNodes(emptyTree, n => Boolean((n.props as Record<string, unknown> | undefined)?.['data-qianlai-sankey-try-sample']))[0]!
-    ;(sampleBtn.props as { onClick?: () => void }).onClick?.()
+    // 左对话发起 trialLaunch(mode='sample')：右侧立即进入严格隔离的独立演示沙盘
+    const onConsume = vi.fn()
+    const onSampleStarted = vi.fn()
+    renderEmpty({ model: emptyModel, onAskNode: onAskEmpty, onPickFiles, trialLaunch: { mode: 'sample', seq: 1 }, onConsumeTrialLaunch: onConsume, onSampleStarted })
+    expect(onConsume).toHaveBeenCalledTimes(1)
+    expect(onSampleStarted).toHaveBeenCalledTimes(1)
     const trialTree = renderEmpty({ model: emptyModel, onAskNode: onAskEmpty, onPickFiles })
     const trialTxt = collectText(trialTree)
-    expect(trialTxt).toContain('独立试玩沙盘')
+    expect(trialTxt).toContain('独立演示沙盘')
+    expect(trialTxt).not.toMatch(/玩一玩|试玩|闯关|通关/)
     expect(trialTxt).toContain('不写入正式账本')
     expect(trialTxt).toContain('+ 多招 2 人')
     // 绝不把示例误标成正规原件出现「存入公司正式账本」按钮
     expect(collectNodes(trialTree, n => Boolean((n.props as Record<string, unknown> | undefined)?.['data-qianlai-sankey-formal-bridge']))).toHaveLength(0)
+
+    // 左对话口述生成草稿后通过 trialLaunch(mode='draft') 直推右侧实时渲染
+    const quick = parseQuickProseTrial('收入 18 万，房租 1.2 万，工资 6 万')
+    expect(quick.status).toBe('ok')
+    renderEmpty({
+      model: emptyModel,
+      onAskNode: onAskEmpty,
+      trialLaunch: {
+        mode: 'draft',
+        seq: 2,
+        draft: { title: '口述 / 草稿 · 经营试算流向', sourceLabel: '口述试算', documentClass: 'informal_draft', items: quick.items },
+      },
+      onConsumeTrialLaunch: onConsume,
+    })
+    const draftTree = renderEmpty({ model: emptyModel, onAskNode: onAskEmpty })
+    expect(collectText(draftTree)).toContain('¥180,000')
+    expect(collectText(draftTree)).toContain('¥108,000')
 
     // 2. 真实 5 列盈利态：点击「净利润」节点先展开下钻抽屉，再点「让张姐深度测算 →」直连张姐测算
     const renderReal = makeStatefulCard()
@@ -452,5 +470,156 @@ describe('一体工作台 · 100% 真账驱动浅白流光桑基图（零模拟�
       new AbortController().signal,
     )
     expect(formalRes).toMatchObject({ accepted: true, status: 'ok', documentClass: 'formal_compliant' })
+  })
+
+  it('口述试算输入框支持按 Tab 自动填入并循环示例，已自输内容时不劫持 Tab，且所有内置示例均可本地直出图', async () => {
+    const store = onboarded()
+    const emptyModel = buildWorkbenchSankey(store, pack, '2026-11')
+
+    const states: unknown[] = []
+    let cursor = 0
+    const useState = <S,>(initial: S | (() => S)): [S, (next: S | ((prev: S) => S)) => void] => {
+      const idx = cursor++
+      if (!(idx in states)) states[idx] = typeof initial === 'function' ? (initial as () => S)() : initial
+      return [
+        states[idx] as S,
+        (next) => { states[idx] = typeof next === 'function' ? (next as (p: S) => S)(states[idx] as S) : next },
+      ]
+    }
+    const useEffect = (effect: () => void | (() => void)) => { effect() }
+    const jsx = (type: unknown, props: Record<string, unknown>, key?: string | number) => ({ type, props, key })
+    const WorkbenchSankeyCard = createWorkbenchSankeyComponent({ jsx, useState, useEffect })
+    const render = (trialLaunch: { readonly mode: 'sample' | 'input'; readonly seq: number } | null = null) => {
+      cursor = 0
+      return WorkbenchSankeyCard({ model: emptyModel, onAskNode: vi.fn(), trialLaunch })
+    }
+
+    // 通过 trialLaunch(mode='input') 打开口述输入框
+    render({ mode: 'input', seq: 1 })
+
+    const findInput = (tree: unknown) =>
+      collectNodes(tree, n => (n.props as Record<string, unknown> | undefined)?.['data-qianlai-sankey-prose-input'] === true)[0]!
+
+    // 1. 空输入框按 Tab 填入第 1 条示例并阻止默认焦点跳出
+    const tree1 = render()
+    const input1 = findInput(tree1)
+    expect((input1.props as { value: string }).value).toBe('')
+    const prevent1 = vi.fn()
+    ;(input1.props as { onKeyDown: (ev: Partial<KeyboardEvent>) => void }).onKeyDown({
+      key: 'Tab', shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, preventDefault: prevent1,
+    })
+    expect(prevent1).toHaveBeenCalledTimes(1)
+
+    const tree2 = render()
+    const firstPreset = (findInput(tree2).props as { value: string }).value
+    expect(firstPreset).toBe('收入 18 万，房租 1.2 万，工资 6 万')
+    expect(parseQuickProseTrial(firstPreset).status).toBe('ok')
+
+    // 2. 再按 Tab 循环切换到第 2 条示例，同样可直接本地出图
+    const prevent2 = vi.fn()
+    ;(findInput(tree2).props as { onKeyDown: (ev: Partial<KeyboardEvent>) => void }).onKeyDown({
+      key: 'Tab', shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, preventDefault: prevent2,
+    })
+    expect(prevent2).toHaveBeenCalledTimes(1)
+    const tree3 = render()
+    const secondPreset = (findInput(tree3).props as { value: string }).value
+    expect(secondPreset).not.toBe(firstPreset)
+    expect(parseQuickProseTrial(secondPreset).status).toBe('ok')
+
+    // 3. 点击右侧「Tab 换一条」按钮切到第 3 条示例，同样可本地直出图
+    const tabBtn = collectNodes(tree3, n => (n.props as Record<string, unknown> | undefined)?.['data-qianlai-sankey-tab-fill'] === true)[0]!
+    ;(tabBtn.props as { onClick: () => void }).onClick()
+    const tree4 = render()
+    const thirdPreset = (findInput(tree4).props as { value: string }).value
+    expect(thirdPreset).not.toBe(secondPreset)
+    expect(parseQuickProseTrial(thirdPreset).status).toBe('ok')
+
+    // 4. 用户自己改写内容后按 Tab 不应劫持焦点
+    ;(findInput(tree4).props as { onChange: (ev: { target: { value: string } }) => void }).onChange({
+      target: { value: '收入 10 万，房租 8000' },
+    })
+    const tree5 = render()
+    const preventCustom = vi.fn()
+    ;(findInput(tree5).props as { onKeyDown: (ev: Partial<KeyboardEvent>) => void }).onKeyDown({
+      key: 'Tab', shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, preventDefault: preventCustom,
+    })
+    expect(preventCustom).not.toHaveBeenCalled()
+    expect((findInput(render()).props as { value: string }).value).toBe('收入 10 万，房租 8000')
+
+    // 5. 按 Enter 提交生成自定义试算草稿后，再打开输入框按 Tab 自动切为增量微调示例
+    const preventEnter = vi.fn()
+    ;(findInput(tree5).props as { onKeyDown: (ev: Partial<KeyboardEvent>) => void }).onKeyDown({
+      key: 'Enter', preventDefault: preventEnter,
+    })
+    expect(preventEnter).toHaveBeenCalledTimes(1)
+
+    const treeAfterSubmit = render()
+    const reopenBtn = collectNodes(treeAfterSubmit, n => (n.props as Record<string, unknown> | undefined)?.['data-qianlai-lever'] === 'add')[0]!
+    ;(reopenBtn.props as { onClick: () => void }).onClick()
+
+    const treeFollowUp = render()
+    const preventFollow = vi.fn()
+    ;(findInput(treeFollowUp).props as { onKeyDown: (ev: Partial<KeyboardEvent>) => void }).onKeyDown({
+      key: 'Tab', shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, preventDefault: preventFollow,
+    })
+    expect(preventFollow).toHaveBeenCalledTimes(1)
+    const followPreset = (findInput(render()).props as { value: string }).value
+    expect(followPreset).toContain('加一笔')
+  })
+
+  it('高屏纵向分栏下桑基图按画布高度自适应舒展（消除上下留白），且收到 exit 信号立即退出演示沙盘', () => {
+    const sampleModel = buildTrialSankeyModel(SAMPLE_SANKEY_TRIAL, DEFAULT_TRIAL_LEVERS)
+    const compact = computeSankeyGeometry(sampleModel, 1120, 500)
+    const tall = computeSankeyGeometry(sampleModel, 1000, 800)
+
+    const compactSpan = Math.max(...compact.nodes.map(n => n.y + n.h)) - Math.min(...compact.nodes.map(n => n.y))
+    const tallSpan = Math.max(...tall.nodes.map(n => n.y + n.h)) - Math.min(...tall.nodes.map(n => n.y))
+    expect(tallSpan).toBeGreaterThan(compactSpan + 200)
+    expect(Math.max(...tall.nodes.map(n => n.y + n.h))).toBeGreaterThan(700)
+
+    const store = onboarded()
+    const emptyModel = buildWorkbenchSankey(store, pack, '2026-11')
+    const stateSlots: unknown[] = []
+    const refSlots: Array<{ current: unknown }> = []
+    let sIdx = 0
+    let rIdx = 0
+    let pendingEffects: Array<() => void> = []
+    const WorkbenchSankeyCard = createWorkbenchSankeyComponent({
+      jsx: (type, props, key) => ({ type, props, key }),
+      useState: <S,>(initial: S | (() => S)) => {
+        const idx = sIdx++
+        if (!(idx in stateSlots)) stateSlots[idx] = typeof initial === 'function' ? (initial as () => S)() : initial
+        return [
+          stateSlots[idx] as S,
+          (next: S | ((prev: S) => S)) => {
+            stateSlots[idx] = typeof next === 'function' ? (next as (prev: S) => S)(stateSlots[idx] as S) : next
+          },
+        ]
+      },
+      useRef: <T,>(initial: T) => {
+        const idx = rIdx++
+        if (!refSlots[idx]) refSlots[idx] = { current: initial }
+        return refSlots[idx] as { current: T }
+      },
+      useEffect: (fn) => { pendingEffects.push(fn) },
+    })
+
+    const renderWith = (trialLaunch: NonNullable<Parameters<typeof WorkbenchSankeyCard>[0]['trialLaunch']> | null) => {
+      sIdx = 0
+      rIdx = 0
+      pendingEffects = []
+      const tree = WorkbenchSankeyCard({ model: emptyModel, onAskNode: vi.fn(), trialLaunch })
+      for (const eff of pendingEffects) eff()
+      return tree
+    }
+
+    renderWith({ mode: 'sample', seq: 1 })
+    const inSample = renderWith(null) as { props: Record<string, unknown> }
+    expect(inSample.props['data-qianlai-sankey-trial']).toBe('true')
+
+    renderWith({ mode: 'exit', seq: 2 })
+    const afterExit = renderWith(null) as { props: Record<string, unknown> }
+    expect(afterExit.props['data-qianlai-sankey-trial']).toBe('false')
+    expect(afterExit.props['data-qianlai-sankey']).toBe('empty')
   })
 })

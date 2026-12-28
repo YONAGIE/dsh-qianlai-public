@@ -623,6 +623,21 @@ describe('开账、作废、冲销与结账的业务影响审批内容', () => {
     emit('turn/start')
 
     // 1. 提出一个 ask_user_question 后，不仅 record_entry，其他高危写账（如 set_opening_balances）也被拦截
+    //    同时实事求是护栏拦截带「（推荐）」等倾向性引导词的选项
+    expect(guardFn?.({
+      name: 'ask_user_question',
+      callId: 'q-biased',
+      agent: exec.agent,
+      arguments: {
+        questions: [{
+          question: '这笔 12,000 元房租按哪种情况入账？',
+          options: [
+            { label: '按办公场地房租入账（推荐）' },
+            { label: '暂挂往来款稍后核对' },
+          ],
+        }],
+      },
+    })).toContain('实事求是')
     expect(guardFn?.({ name: 'ask_user_question', callId: 'q-1', agent: exec.agent, arguments: { questions: [{ question: '银行余额是多少？' }] } }))
       .toBeUndefined()
     expect(await tools.get('moneycome_set_opening_balances')!.execute({ balances: openingEntries }, exec))
