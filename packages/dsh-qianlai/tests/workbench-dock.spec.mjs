@@ -378,7 +378,8 @@ describe('C-6 conversation.input.dock 行动条与顶栏进度丸', () => {
     // 1. 初始建档空账期：上方展示专门的「1 / 2」资金流向图引导卡；演示阶段隐藏下方真实业务行动条，且第 1 步只有一个「跳过引导」（右下角为「下一步 ›」）
     const treeStep1 = render()
     expect(collectText(treeStep1)).toContain('1 / 2')
-    expect(collectText(treeStep1)).toContain('先看公司资金流向图')
+    expect(collectText(treeStep1)).toContain('体验公司资金流向图')
+    expect(collectText(treeStep1)).toContain('填入体验示例')
     expect(collectText(treeStep1)).not.toContain('开始核对')
     expect(collectText(treeStep1)).not.toContain('待确认 (1)')
     expect(collectButtons(treeStep1).find(b => b['data-qianlai-dock-practice-toggle'])).toBeUndefined()
@@ -410,7 +411,7 @@ describe('C-6 conversation.input.dock 行动条与顶栏进度丸', () => {
     expect(workbenchClient.getState('sess-funds-dock').trialLaunch?.mode).toBe('exit')
 
     const treeDismissed = render()
-    expect(collectText(treeDismissed)).not.toContain('先看公司资金流向图')
+    expect(collectText(treeDismissed)).not.toContain('体验公司资金流向图')
     expect(collectText(treeDismissed)).not.toContain('体验 5 项日常财税')
     const pendingAfter = collectButtons(treeDismissed).find(b => b['data-qianlai-dock-pending-toggle'] === 'true')
     expect(collectText(pendingAfter).trim()).toBe('待确认 (1)')
