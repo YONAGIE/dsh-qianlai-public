@@ -13,8 +13,8 @@ import {
   type LedgerPosting,
 } from '@moneycome/fintax-core'
 
-import { evidenceRoleName } from './closing.js'
-import { bankSubjectCode, protectedAdjustmentSubjects } from './pack-meta.js'
+import { evidenceRoleName } from './evidence-roles.js'
+import { bankSubjectCode, protectedAdjustmentSubjects, readPackParameter } from './pack-meta.js'
 import type { LoadedPack } from './pack.js'
 import { isCalendarDate, PERIOD_KEY, refuse, todayInChina, type Refusal } from './period.js'
 import { verifyPersonalAdvanceRepayment } from './personal-advances.js'
@@ -67,10 +67,8 @@ const invoiceDirection: Readonly<Record<string, 'input' | 'output' | undefined>>
   office_supply: 'input', rent: 'input', travel: 'input', meal: 'input', utility: 'input',
 }
 
-/** 包里参数表的一项；没声明时为 undefined。 */
-export function packParameter(pack: AccountingPackPayload, parameterId: string): string | undefined {
-  return pack.parameters.find((p) => p.parameterId === parameterId)?.value
-}
+/** 包里参数表的一项；没声明时为 undefined（转发自零依赖 pack-meta.ts，避免循环依赖）。 */
+export const packParameter = readPackParameter
 
 function kindName(pack: AccountingPackPayload, eventKind: string): string | undefined {
   return (

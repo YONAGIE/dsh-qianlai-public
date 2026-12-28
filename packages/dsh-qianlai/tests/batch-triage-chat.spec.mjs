@@ -87,7 +87,7 @@ describe('C-7 批量受理折叠回执卡与单点轻确认卡', () => {
     expect(collapsedText).toContain('招行8000收款回单.pdf')
 
     const btns = collectButtons(collapsedTree)
-    expect(btns.map(b => b.children)).toEqual(['展开 5 份', '去原件夹 ›', '看资金对账 ›', '补传正式合同及交付确认单'])
+    expect(btns.map(b => collectText(b).trim())).toEqual(['展开 5 份', '去原件夹 ›', '看资金对账 ›', '补传正式合同及交付确认单'])
 
     // 点击「展开 5 份」展开明细
     btns[0].onClick()

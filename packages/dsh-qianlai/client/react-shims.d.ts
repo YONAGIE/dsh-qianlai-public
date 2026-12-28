@@ -8,6 +8,7 @@ declare module 'react' {
   export function useRef<T = unknown>(initialValue?: T | null): MutableRefObject<T | null>
   export function useEffect(effect: () => void | (() => void), deps?: readonly unknown[]): void
   export function useCallback<T extends (...args: never[]) => unknown>(callback: T, deps: readonly unknown[]): T
+  export function useMemo<T>(factory: () => T, deps: readonly unknown[]): T
   export function useId(): string
   export function useSyncExternalStore<T>(
     subscribe: (onStoreChange: () => void) => () => void,

@@ -33,6 +33,16 @@ const selectPopoverCss = [
   '  box-shadow: 0 12px 32px rgba(26, 28, 26, 0.14);',
   '  font: inherit; font-size: 13.5px;',
   '}',
+  '@keyframes ql-select-pop-in {',
+  '  0% { opacity: 0; transform: translateY(-4px) scale(0.98); }',
+  '  100% { opacity: 1; transform: translateY(0) scale(1); }',
+  '}',
+  '.qianlai-select-popover:popover-open {',
+  '  animation: ql-select-pop-in 160ms cubic-bezier(0.22, 1, 0.36, 1) both;',
+  '}',
+  '@media (prefers-reduced-motion: reduce) {',
+  '  .qianlai-select-popover:popover-open { animation: none !important; }',
+  '}',
   '.qianlai-select-popover.ql-select-day-grid {',
   '  width: min(296px, calc(100vw - 16px)); max-height: none; overflow: visible; padding: 10px;',
   '}',
@@ -98,7 +108,7 @@ export function createQianlaiSelect(
   if (!supportsPopover) {
     return function NativeSelect({
       id, name, value = '', options = [], placeholder = '请选择', required = false, disabled = false,
-      onChange, onBlur, style, 'aria-invalid': invalid, 'aria-describedby': describedBy, 'aria-required': ariaRequired,
+      onChange, onBlur, style, className, 'aria-invalid': invalid, 'aria-describedby': describedBy, 'aria-required': ariaRequired,
     }: {
       id?: string
       name?: string
@@ -110,12 +120,13 @@ export function createQianlaiSelect(
       onChange?: (event: { target: { value: string } }) => void
       onBlur?: () => void
       style?: Record<string, unknown>
+      className?: string
       'aria-invalid'?: boolean
       'aria-describedby'?: string
       'aria-required'?: boolean
     }) {
       return jsx('select', {
-        id, name, value, required: required || undefined, disabled, onChange, onBlur, style,
+        id, name, value, required: required || undefined, disabled, onChange, onBlur, style, ...(className ? { className } : {}),
         'aria-invalid': invalid, 'aria-describedby': describedBy, 'aria-required': ariaRequired,
         children: [
           jsx('option', { value: '', disabled: required, children: placeholder }, '__placeholder__'),
@@ -127,7 +138,7 @@ export function createQianlaiSelect(
 
   return function QianlaiSelect({
     id, name, value = '', options = [], placeholder = '请选择', required = false, disabled = false,
-    onChange, onBlur, style, 'aria-invalid': invalid, 'aria-describedby': describedBy, 'aria-required': ariaRequired,
+    onChange, onBlur, style, className, 'aria-invalid': invalid, 'aria-describedby': describedBy, 'aria-required': ariaRequired,
   }: {
     id?: string
     name?: string
@@ -139,6 +150,7 @@ export function createQianlaiSelect(
     onChange?: (event: { target: { value: string } }) => void
     onBlur?: () => void
     style?: Record<string, unknown>
+    className?: string
     'aria-invalid'?: boolean
     'aria-describedby'?: string
     'aria-required'?: boolean
@@ -266,7 +278,7 @@ export function createQianlaiSelect(
           id,
           type: 'button',
           role: 'combobox',
-          className: 'ql-select-trigger',
+          className: className ? `ql-select-trigger ${className}` : 'ql-select-trigger',
           disabled: isDisabled,
           'aria-haspopup': 'listbox',
           'aria-expanded': open,

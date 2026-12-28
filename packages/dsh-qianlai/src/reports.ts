@@ -1,7 +1,7 @@
 import { formatCents, type AccountingPackPayload } from '@moneycome/fintax-core'
 
 import { checkPeriod } from './balances.js'
-import { packParameter } from './entries.js'
+import { readPackParameter } from './pack-meta.js'
 import type { LoadedPack } from './pack.js'
 import { previousPeriod } from './period.js'
 import type { BookStore } from './store.js'
@@ -27,8 +27,8 @@ function profitOf(store: BookStore, pack: AccountingPackPayload, fromPeriod: str
       return { lineId: line.lineId, lineName: line.lineName, cents: line.sign === 'negative' ? -cents : cents }
     })
   // 利润 = 收入类行 − 费用类行；哪些行算收入、哪些算费用由包参数说，包没声明就不给合计。
-  const revenueIds = packParameter(pack, 'headline.revenue.lines')?.split('|')
-  const expenseIds = packParameter(pack, 'headline.expense.lines')?.split('|')
+  const revenueIds = readPackParameter(pack, 'headline.revenue.lines')?.split('|')
+  const expenseIds = readPackParameter(pack, 'headline.expense.lines')?.split('|')
   const sum = (ids: readonly string[]) => lines.filter((l) => ids.includes(l.lineId)).reduce((s, l) => s + l.cents, 0n)
   const totals =
     revenueIds && expenseIds

@@ -6,6 +6,11 @@
 import type { OnboardingView } from '../src/company-onboarding.js'
 import type { MaterialTriage } from '../src/material-triage.js'
 import type { OnboardingBrief } from '../src/onboarding-brief.js'
+import type {
+  DailyPracticeTaskId,
+  OnboardingPracticeState,
+  PracticeTaskId,
+} from '../src/onboarding-practice.js'
 import type { FormField } from '../src/onboarding-fields.js'
 import type { ReportKind } from '../src/report-export.js'
 import type {
@@ -19,7 +24,18 @@ import type {
   TaxFilingKind,
 } from '../src/tax-filing-guide.js'
 import type {
+  BriefingBreakdownItem,
+  BriefingCashCard,
+  BriefingChecklistItem,
+  BriefingRadarDimension,
+  BriefingRiskDefenseItem,
+  BriefingTaxSavingItem,
+  RhythmCell,
+  RhythmRow,
+  RhythmTier,
+  WorkBriefingAnnualRhythm,
   WorkBriefingAttentionItem,
+  WorkBriefingDiagnostics,
   WorkBriefingExpenseItem,
   WorkBriefingResult,
   WorkBriefingScope,
@@ -52,7 +68,10 @@ export type {
   OfficialFilingCheckItem,
   OfficialFilingCheckSnapshot,
   OnboardingBrief,
+  OnboardingPracticeState,
   OnboardingView,
+  PracticeTaskId,
+  DailyPracticeTaskId,
   ReportKind,
   SankeyDrillItem,
   SankeyLinkData,
@@ -70,7 +89,18 @@ export type {
   TaxFilingExemptItem,
   TaxFilingFiledItem,
   TaxFilingKind,
+  BriefingBreakdownItem,
+  BriefingCashCard,
+  BriefingChecklistItem,
+  BriefingRadarDimension,
+  BriefingRiskDefenseItem,
+  BriefingTaxSavingItem,
+  RhythmCell,
+  RhythmRow,
+  RhythmTier,
+  WorkBriefingAnnualRhythm,
   WorkBriefingAttentionItem,
+  WorkBriefingDiagnostics,
   WorkBriefingExpenseItem,
   WorkBriefingResult,
   WorkBriefingScope,
@@ -111,6 +141,25 @@ export interface WorkbenchRpcDismissBriefRequest {
   readonly action: 'dismiss-brief'
 }
 
+export interface WorkbenchRpcPracticeCompleteRequest {
+  readonly sessionId: string
+  readonly action: 'practice-complete'
+  readonly taskId: PracticeTaskId
+  readonly periodKey?: string
+}
+
+export interface WorkbenchRpcPracticeSkipSankeyRequest {
+  readonly sessionId: string
+  readonly action: 'practice-skip-sankey'
+  readonly periodKey?: string
+}
+
+export interface WorkbenchRpcPracticeDismissGuideRequest {
+  readonly sessionId: string
+  readonly action: 'practice-dismiss-guide'
+  readonly periodKey?: string
+}
+
 export interface WorkbenchRpcBriefingRequest {
   readonly sessionId: string
   readonly action: 'briefing'
@@ -142,6 +191,9 @@ export interface RpcMethodMap {
       | WorkbenchRpcSnapshotRequest
       | WorkbenchRpcDownloadRequest
       | WorkbenchRpcDismissBriefRequest
+      | WorkbenchRpcPracticeCompleteRequest
+      | WorkbenchRpcPracticeSkipSankeyRequest
+      | WorkbenchRpcPracticeDismissGuideRequest
       | WorkbenchRpcBriefingRequest
       | WorkbenchRpcSankeyTrialRequest
     response:
@@ -150,6 +202,8 @@ export interface RpcMethodMap {
       | WorkBriefingResult
       | ({ readonly accepted: true } & SankeyTrialParseResult)
       | { readonly accepted: true; readonly dismissedAt: string }
+      | { readonly accepted: true; readonly taskId: PracticeTaskId; readonly practice: OnboardingPracticeState }
+      | { readonly accepted: true; readonly practice: OnboardingPracticeState }
       | RpcRefusal
   }
   'qianlai/company-onboarding': {
@@ -198,7 +252,7 @@ export interface ClientSessionEvent {
     readonly reason?: { readonly kind?: string }
     readonly message?: {
       readonly isError?: boolean
-      readonly source?: { readonly kind?: string; readonly callId?: string }
+      readonly source?: { readonly kind?: string; readonly callId?: string; readonly toolCallId?: string }
       readonly content?: readonly { readonly type?: string; readonly text?: string }[]
     }
   }
@@ -257,26 +311,58 @@ export interface ClientContext {
 
 export type JsxFn = (type: unknown, props: Record<string, unknown>, key?: string | number) => unknown
 
+export type SankeyTrialLaunchRequest =
+  | { readonly mode: 'sample' | 'input' | 'exit' | 'exit-sample'; readonly seq: number }
+  | { readonly mode: 'draft'; readonly draft: SankeyTrialDraft; readonly seq: number }
+
 export interface WorkbenchClientState {
   readonly loading: boolean
-  readonly error: string | null
+  readonly error: string
   readonly snapshot: WorkbenchSnapshot | null
+  readonly periodKey?: string
   readonly subpage: WorkbenchSubpage
-  readonly selectedPeriod?: string
+  readonly initialized: boolean
+  readonly briefOpen: boolean
+  readonly briefMode: 'steps' | 'onepage'
+  readonly trialLaunch: SankeyTrialLaunchRequest | null
+  readonly workingStatus: { readonly active: boolean; readonly label: string } | null
+  readonly liveDelta: {
+    readonly seq: number
+    readonly summary: string
+    readonly chips: readonly string[]
+    readonly changedKeys: readonly string[]
+    readonly updatedAt: number
+  } | null
 }
 
 export interface WorkbenchClientApi {
   getState(sessionId: string): WorkbenchClientState
-  subscribe(listener: () => void): () => void
+  subscribe(listener: (sessionId: string, entry: WorkbenchClientState) => void): () => void
   refresh(sessionId: string, periodKey?: string): Promise<WorkbenchSnapshot | null>
-  setPeriod(sessionId: string, periodKey: string): Promise<WorkbenchSnapshot | null>
-  openSubpage(sessionId: string, subpage: WorkbenchSubpage): void
-  toggleSidebar(sessionId: string): void
-  runAction(sessionId: string, action: WorkbenchAction): void
+  setSubpage(sessionId: string, subpage: WorkbenchSubpage): void
+  openSubpage(sessionId: string, subpage?: WorkbenchSubpage): void
+  togglePanel(sessionId: string): boolean
+  openBrief(sessionId: string, mode?: 'steps' | 'onepage'): void
+  dismissBrief(sessionId: string): Promise<void>
   downloadReport(
     sessionId: string,
     item: { readonly id: string; readonly kind: ReportKind; readonly periodKey: string },
   ): Promise<BinaryDownloadPayload | RpcRefusal>
+  fetchBriefing(
+    sessionId: string,
+    options?: { readonly scope?: 'month' | 'week'; readonly periodKey?: string },
+  ): Promise<WorkBriefingResult | RpcRefusal>
+  runSankeyTrial(sessionId: string, payload: Record<string, unknown>): Promise<unknown>
+  openSankeyTrial(sessionId: string, mode?: 'sample' | 'input'): void
+  launchSankeyTrialDraft(sessionId: string, draft: SankeyTrialDraft): void
+  completePracticeTask(sessionId: string, taskId: PracticeTaskId): Promise<unknown>
+  skipSankeyPracticeStep(sessionId: string): Promise<unknown>
+  dismissPracticeGuide(sessionId: string): Promise<unknown>
+  setWorkingStatus(sessionId: string, status: { readonly active: boolean; readonly label: string } | null): void
+  clearLiveDelta(sessionId: string): void
+  clearTrialLaunch(sessionId: string): void
+  runAction(sessionId: string, action: WorkbenchAction): boolean
+  dispose(): void
 }
 
 export interface ClientDepsBase {

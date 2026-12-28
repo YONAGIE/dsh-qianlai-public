@@ -52,13 +52,13 @@ export function registerPayrollForm(ctx, { jsx, useState, usePreset, useId, tool
 
   function PayrollForm({ node, sessionId, useSessions }) {
     const active = usePreset(sessionId, useSessions) === 'moneycome-zhangjie'
-    const card = node.data
+    const card = node?.data
     const calendarId = useId()
-    const [month, setMonth] = useState(card.periodKey || '')
-    const [mode, setMode] = useState(Object.hasOwn(payrollModes, card.mode) ? card.mode : '')
-    const [day, setDay] = useState(Number.isInteger(card.payday) && card.payday >= 1 && card.payday <= 31 ? String(card.payday) : '')
+    const [month, setMonth] = useState(card?.periodKey || '')
+    const [mode, setMode] = useState(card && Object.hasOwn(payrollModes, card.mode) ? card.mode : '')
+    const [day, setDay] = useState(card && Number.isInteger(card.payday) && card.payday >= 1 && card.payday <= 31 ? String(card.payday) : '')
     const [state, setState] = useState('ready')
-    if (!active) return null
+    if (!active || !card || typeof card.currentMonth !== 'string' || typeof card.earliestMonth !== 'string') return null
     const maxMonth = String(Number(card.currentMonth.slice(0, 4)) + 1).padStart(4, '0') + card.currentMonth.slice(4)
     const ready = Object.hasOwn(payrollModes, mode) && validPayrollMonth(month) && month >= card.earliestMonth && month <= maxMonth
       && (mode === 'paused' || (Number(day) >= 1 && Number(day) <= 31))
@@ -84,7 +84,7 @@ export function registerPayrollForm(ctx, { jsx, useState, usePreset, useId, tool
     const disabled = state === 'sending' || state === 'submitted'
     const renderSelect = (name: string, val: string, items: { value: string; label: string }[], placeholder: string, onSelect: (next: string) => void) =>
       QianlaiSelect
-        ? jsx(QianlaiSelect, { name, required: true, disabled, style: inputStyle, value: val, options: items, placeholder, onChange: e => onSelect(e.target.value) })
+        ? jsx(QianlaiSelect, { id: `${calendarId}-${name}`, name, required: true, disabled, style: inputStyle, value: val, options: items, placeholder, onChange: e => onSelect(e.target.value) })
         : jsx('select', { required: true, disabled, style: inputStyle, value: val, onChange: e => onSelect(e.target.value), children: options(items.map(i => [i.value, i.label]), placeholder) })
     return jsx('form', {
       onSubmit: submit, 'aria-label': '调整发薪安排', style: { ...panelSectionStyle, maxWidth: '38rem' },

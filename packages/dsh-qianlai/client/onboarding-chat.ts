@@ -287,7 +287,7 @@ export function registerOnboardingChat(ctx, {
   }
 
   function form({ fields, values, change, saving, onSubmit, label = '保存到草稿', secondaryAction, submitDisabled,
-    reviewed, review, serverIssue, errorPrefix, establishedOn, lastMonth }) {
+    reviewed, review, serverIssue, errorPrefix, establishedOn, lastMonth, autofillKeys = [] as string[], autofillStamp = 0 }) {
     const inputStyle = {
       ...controlStyle,
       background: 'var(--dsw-alias-fill-primary, transparent)',
@@ -295,6 +295,11 @@ export function registerOnboardingChat(ctx, {
       minWidth: 0,
     }
     const visibleFields = fields.filter(field => !field.requiredWhen || values[field.requiredWhen] === '其他')
+    const autofillOrder = new Map<string, number>()
+    let afIdx = 0
+    for (const f of visibleFields) {
+      if (autofillKeys.includes(f.key)) autofillOrder.set(f.key, afIdx++)
+    }
     return jsx('form', {
       style: { display: 'grid', gridTemplateColumns: formColumns, gap: '12px 16px', marginTop: 12 },
       onSubmit: event => {
@@ -340,33 +345,65 @@ export function registerOnboardingChat(ctx, {
           (serverIssue?.field === field.key ? serverIssue.message : '')
         const fieldId = errorPrefix + '-' + field.key
         const errorId = fieldId + '-error'
+        const afIndex = autofillOrder.get(field.key)
+        const isAutofilled = afIndex !== undefined && !error
+        const baseInputStyle = error
+          ? { ...inputStyle, borderColor: `var(--dsw-alias-label-danger, ${V11.danger})` }
+          : isAutofilled
+            ? { ...inputStyle, '--ql-af-delay': `${afIndex * 75}ms` }
+            : inputStyle
         const input = {
           id: fieldId, name: field.key, required: Boolean(field.requiredWhen) || field.required !== false, disabled: saving, value,
           onChange: event => change(field.key, event.target.value),
           onBlur: () => review([field.key]),
           'aria-invalid': error ? true : undefined,
           'aria-describedby': error ? errorId : undefined,
-          style: error ? { ...inputStyle, borderColor: 'var(--dsw-alias-label-danger, #ad3939)' } : inputStyle,
+          ...(isAutofilled ? { className: 'ql-field-autofill', 'data-qianlai-autofilled': 'true' } : {}),
+          style: baseInputStyle,
         }
         const isSelect = field.type === 'select'
         const useCustomWrap = isDate || (isSelect && Boolean(QianlaiSelect))
+        const labelText = isAutofilled
+          ? jsx('span', {
+              style: { display: 'inline-flex', alignItems: 'center', gap: 5, flexWrap: 'wrap', minHeight: 22 },
+              children: [
+                field.label,
+                jsx('span', {
+                  className: 'ql-soft-fade',
+                  style: {
+                    fontSize: 10.5,
+                    lineHeight: '16px',
+                    fontWeight: 650,
+                    padding: '0 6px',
+                    borderRadius: 999,
+                    whiteSpace: 'nowrap',
+                    flexShrink: 0,
+                    background: V11.greenTint,
+                    color: V11.ink,
+                    border: `1px solid ${V11.greenBorder}`,
+                  },
+                  children: '✓ 已识别',
+                }),
+              ],
+            })
+          : field.label
         return jsx(useCustomWrap ? 'div' : 'label', {
           style: { display: 'grid', alignContent: 'start', gap: 5, minWidth: 0,
             ...(['companyName', 'taxAuthority'].includes(field.key) || field.requiredWhen ? { gridColumn: '1 / -1' } : {}) }, children: [
-            useCustomWrap ? jsx('label', { htmlFor: fieldId, children: field.label }) : field.label,
+            useCustomWrap ? jsx('label', { htmlFor: fieldId, children: labelText }) : labelText,
             isSelect
               ? (QianlaiSelect
-                ? jsx(QianlaiSelect, { ...input, disabled: saving || !field.options.length, options: field.options, placeholder: '请选择' })
+                ? jsx(QianlaiSelect, { ...input, disabled: saving || !field.options.length, options: field.options, placeholder: '请选择' }, `${field.key}-${autofillStamp}`)
                 : jsx('select', { ...input, disabled: saving || !field.options.length, children: [
                   jsx('option', { value: '', disabled: true, children: '请选择' }),
                   ...field.options.map(({ value, label }) => jsx('option', { value, children: label }, value)),
-                ] }))
+                ] }, `${field.key}-${autofillStamp}`))
               : isDate
                 ? jsx(OnboardingDateInput, { ...input, type: field.type, label: field.label, establishedOn,
-                  lastMonth: values.history && values.history !== 'previous' ? undefined : values.lastMonth ?? lastMonth })
+                  lastMonth: values.history && values.history !== 'previous' ? undefined : values.lastMonth ?? lastMonth }, `${field.key}-${autofillStamp}`)
                 : jsx('input', { ...input, type: field.type, maxLength: field.maxLength,
                   inputMode: ['number', 'accountTail'].includes(field.key) ? 'numeric' : undefined,
-                  ...(field.requiredWhen ? { placeholder: '请按税务登记资料填写' } : {}) }),
+                  ...(field.requiredWhen ? { placeholder: '请按税务登记资料填写' } : {}) }, `${field.key}-${autofillStamp}`),
             error ? jsx('span', { id: errorId, role: 'alert', style: { color: V11.danger, fontSize: '0.875em' }, children: error }) : null,
           ],
         }, field.key)
@@ -721,8 +758,9 @@ export function registerOnboardingChat(ctx, {
               gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 13rem), 1fr))',
               gap: '6px 12px',
             },
-            children: profileSummaryRows.map(([label, val]) => jsx('div', {
-              style: { minWidth: 0 },
+            children: profileSummaryRows.map(([label, val], rowIdx) => jsx('div', {
+              className: 'ql-soft-fade',
+              style: { minWidth: 0, animationDelay: `${rowIdx * 55}ms` },
               children: [
                 jsx('dt', { style: { fontSize: 11.5, color: V11.body }, children: label }),
                 jsx('dd', { style: { margin: '1px 0 0', fontSize: 12.5, fontWeight: 620, color: V11.ink, overflowWrap: 'anywhere' }, children: String(val) }),
@@ -756,6 +794,7 @@ export function registerOnboardingChat(ctx, {
     const [saving, setSaving] = useState(false)
     const [recognition, setRecognition] = useState(null)
     const [documentPreview, setDocumentPreview] = useState(null)
+    const [autofillStamp, setAutofillStamp] = useState(0)
     const [dropActive, setDropActive] = useState(false)
     const [obsolete, setObsolete] = useState(false)
     const [pendingReply, setPendingReply] = useState('')
@@ -920,6 +959,7 @@ export function registerOnboardingChat(ctx, {
         })
         if (version !== statusVersion.current) return
         setDocumentPreview(result.fields)
+        setAutofillStamp(stamp => stamp + 1)
         setRecognition({ phase: 'ready', name })
       } catch (error) {
         if (version !== statusVersion.current) return
@@ -1079,6 +1119,11 @@ export function registerOnboardingChat(ctx, {
           : '已识别 ' + Object.keys(documentPreview).length + ' 项，请核对后确认。'
           : Object.keys(prefilled).length ? '请核对预填内容，补齐缺项后确认。'
             : '可选择、拖入或粘贴 PDF 或图片，单份不超过 8 MB。'
+      const autofillKeys = documentPreview
+        ? fields
+            .filter(({ key }) => Object.hasOwn(documentPreview, key) && !Object.hasOwn(values, key) && Boolean(String(documentPreview[key] ?? '').trim()))
+            .map(({ key }) => key)
+        : []
       body = [
         jsx('div', {
           ref: documentArea, role: 'group', tabIndex: 0, 'aria-label': '添加' + documentName, 'aria-describedby': uploadHintId,
@@ -1125,7 +1170,7 @@ export function registerOnboardingChat(ctx, {
           ],
         }),
         buildForm({ fields: bankCard ? fields : fields.map(field => ({ ...field, required: false })), values: documentValues,
-          change, saving, label: confirm, submitDisabled: reading,
+          change, saving, label: confirm, submitDisabled: reading, autofillKeys, autofillStamp,
           secondaryAction: bankCard ? [
             button('没有对公账户', () => void submit({ choice: 'none' }), saving || reading),
             button('稍后补账户资料', () => void submit({ choice: 'skip' }), saving || reading),
