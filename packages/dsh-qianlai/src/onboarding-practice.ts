@@ -41,6 +41,7 @@ export interface OnboardingPracticeState {
   readonly sankeySkipped: boolean
   readonly guideDismissed: boolean
   readonly hasRealVouchers?: boolean
+  readonly hasRealBusinessData?: boolean
 }
 
 export function isPracticeTaskId(value: unknown): value is PracticeTaskId {
@@ -129,6 +130,13 @@ export function readOnboardingPractice(
   const completedIds = PRACTICE_TASK_IDS.filter(id => done.has(id))
   const dailyCompletedCount = DAILY_PRACTICE_TASK_IDS.filter(id => done.has(id)).length
   const allDone = completedIds.length === PRACTICE_TASK_IDS.length
+  const hasRealBusinessData =
+    hasRealVouchers ||
+    store.recentWorkMaterials().length > 0 ||
+    store.hasStatementLines() ||
+    store.hasInvoices() ||
+    store.pendingWorkMatters().length > 0 ||
+    store.workEventsByOperation('local-work:payroll-draft', { limit: 1 }).length > 0
   return {
     completedIds,
     completedCount: completedIds.length,
@@ -137,8 +145,9 @@ export function readOnboardingPractice(
     dailyTotalCount: 5,
     allDone,
     sankeySkipped,
-    guideDismissed: guideDismissed || allDone,
+    guideDismissed: guideDismissed || allDone || hasRealBusinessData,
     hasRealVouchers,
+    hasRealBusinessData,
   }
 }
 

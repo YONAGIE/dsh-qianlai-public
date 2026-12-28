@@ -445,6 +445,16 @@ const WORKBENCH_MUTATING_TOOLS = new Set([
   'moneycome_read_referenced_pdf',
 ])
 
+const REAL_BUSINESS_GUIDE_RETIRE_TOOLS = new Set([
+  'moneycome_read_upload',
+  'moneycome_read_referenced_pdf',
+  'moneycome_import_statement',
+  'moneycome_check_invoice',
+  'moneycome_record_entry',
+  'moneycome_add_evidence',
+  'moneycome_payroll',
+])
+
 const WORKING_TOOL_META: Readonly<Record<string, { readonly label: string; readonly short: string; readonly target?: 'sankey' | 'progress' | 'funds' | 'reports' | 'archive' }>> = {
   moneycome_onboarding: { label: '正在推进企业建档与档案核对…', short: '核对档案', target: 'progress' },
   moneycome_set_opening_balances: { label: '正在核对并录入期初余额…', short: '录入期初', target: 'funds' },
@@ -600,6 +610,12 @@ function watchOnboarding(sessionId) {
             if (typeof callId === 'string') callToStep.set(callId, id)
           }
           pushWorkingStatus()
+        }
+        if (typeof toolName === 'string' && REAL_BUSINESS_GUIDE_RETIRE_TOOLS.has(toolName)) {
+          const curPractice = workbenchClient?.getState?.(sessionId)?.snapshot?.practice
+          if (curPractice && !curPractice.guideDismissed && !curPractice.allDone) {
+            void workbenchClient?.dismissPracticeGuide?.(sessionId)
+          }
         }
         if (toolName === 'moneycome_onboarding' && callId) {
           const action = parseJson(event.data.arguments)?.action

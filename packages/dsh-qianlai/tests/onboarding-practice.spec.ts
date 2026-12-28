@@ -168,6 +168,16 @@ describe('新手演练 X/6（左对话直驱投喂 + 真活自动点亮 + 零正
     const noPayStore = onboarded('none')
     const noPaySnap = readWorkbench(noPayStore, pack, NOW, '2026-11')
     expect(noPaySnap.practice?.completedIds).toContain('payroll')
+
+    // 只要用户上传过任意真实业务原件（哪怕尚未正式记账、0 凭证），新手引导立即自动退场
+    const uploadedStore = onboarded('scheduled')
+    expect(readOnboardingPractice(uploadedStore)).toMatchObject({ hasRealBusinessData: false, guideDismissed: false })
+    uploadedStore.saveWorkMaterial('fp-real-bank-11', '2026年11月对公银行流水.xlsx', 'read', null)
+    expect(readOnboardingPractice(uploadedStore)).toMatchObject({
+      hasRealVouchers: false,
+      hasRealBusinessData: true,
+      guideDismissed: true,
+    })
   })
 
   it('OnboardingPracticeLauncher 不套娃假聊天弹窗，点击直接将示范指令或文件上传送入左侧原生对话且无游戏化词', () => {

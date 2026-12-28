@@ -273,6 +273,8 @@ export function createWorkbenchPanelComponents({
       !practice.allDone &&
       !practice.guideDismissed &&
       !practice.hasRealVouchers &&
+      !practice.hasRealBusinessData &&
+      !(snapshot.subpages?.archive?.materials?.length) &&
       snapshot.sankey?.mode === 'empty',
     )
     const changedSet = new Set(liveDelta?.changedKeys ?? [])
@@ -1484,6 +1486,8 @@ export function createWorkbenchPanelComponents({
       !snapshot.practice.allDone &&
       !snapshot.practice.guideDismissed &&
       !snapshot.practice.hasRealVouchers &&
+      !snapshot.practice.hasRealBusinessData &&
+      !(snapshot.subpages?.archive?.materials?.length) &&
       snapshot.sankey?.mode === 'empty',
     )
     useEffect(() => {

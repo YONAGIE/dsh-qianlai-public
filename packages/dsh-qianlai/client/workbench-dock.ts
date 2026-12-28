@@ -630,6 +630,8 @@ export function registerWorkbenchDock(
       !practice.allDone &&
       !practice.guideDismissed &&
       !practice.hasRealVouchers &&
+      !practice.hasRealBusinessData &&
+      !(snapshot.subpages?.archive?.materials?.length) &&
       !pendingDrawerOpen,
     )
 

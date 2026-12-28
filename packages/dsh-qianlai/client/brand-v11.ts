@@ -466,16 +466,39 @@ const GLOBAL_CSS = `
   transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease;
   will-change: transform, opacity;
 }
-.ql-flip-inner {
+.ql-morph-stage {
   position: relative;
   width: 100%;
-  transform-style: preserve-3d;
-  transition: transform 520ms cubic-bezier(0.22, 1, 0.36, 1);
-  will-change: transform;
+  overflow: hidden;
 }
-.ql-flip-face {
-  backface-visibility: hidden;
-  -webkit-backface-visibility: hidden;
+.ql-morph-layer {
+  position: absolute;
+  inset: 0;
+  transition: opacity 320ms cubic-bezier(0.22, 1, 0.36, 1), transform 340ms cubic-bezier(0.22, 1, 0.36, 1), filter 280ms ease;
+  will-change: opacity, transform;
+}
+.ql-morph-layer.is-active {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  filter: blur(0px);
+  pointer-events: auto;
+}
+.ql-morph-layer.is-hidden-up {
+  opacity: 0;
+  transform: translateY(-8px) scale(0.984);
+  filter: blur(2px);
+  pointer-events: none;
+}
+.ql-morph-layer.is-hidden-down {
+  opacity: 0;
+  transform: translateY(8px) scale(0.984);
+  filter: blur(2px);
+  pointer-events: none;
+}
+.ql-bar-grow {
+  transform-origin: center bottom;
+  transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1), background-color 200ms ease;
+  will-change: transform;
 }
 .ql-gauge-arc {
   transition: stroke-dashoffset 600ms cubic-bezier(0.22, 1, 0.36, 1), stroke 260ms ease;
@@ -653,7 +676,7 @@ const GLOBAL_CSS = `
   .ql-live-strip-working::after { animation: none !important; display: none !important; }
   .ql-brief-entry:hover, .ql-sankey-kpi-card:hover, .ql-menu-card:hover, .ql-brief-card-hover:hover, .ql-rhythm-cell-btn:hover { transform: none !important; }
   .ql-radar-beam, .ql-radar-cursor, .ql-radar-dot, .ql-radar-label, .ql-radar-axis, .ql-seg-glider,
-  .ql-chevron, .ql-sankey-tooltip, .ql-flip-inner, .ql-gauge-arc, .ql-progress-fill, .ql-rhythm-stage { transition: none !important; }
+  .ql-chevron, .ql-sankey-tooltip, .ql-morph-layer, .ql-bar-grow, .ql-gauge-arc, .ql-progress-fill, .ql-rhythm-stage { transition: none !important; }
 }
 /* 右侧所有二级子页：限制超宽留白、保护半屏不裁切，并随容器宽窄自动放大字号 */
 .ql-subpage {
