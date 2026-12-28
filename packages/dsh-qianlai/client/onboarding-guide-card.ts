@@ -28,7 +28,6 @@ import type {
   SankeyTrialParseResult,
 } from './rpc-contracts.js'
 
-const noopEffect = (): void => {}
 const fallbackRef = <T>(initial: T): { current: T } => ({ current: initial })
 
 export const GUIDE_PROSE_PRESETS: readonly string[] = [
@@ -61,7 +60,6 @@ function readBrowserFileBase64(file: File): Promise<string> {
 export function createOnboardingGuideCard({
   jsx,
   useState,
-  useEffect = noopEffect,
   useRef = fallbackRef,
 }: {
   jsx: JsxFn
@@ -86,18 +84,11 @@ export function createOnboardingGuideCard({
     onPickDailyTask: (task: { readonly id: DailyPracticeTaskId; readonly title: string; readonly demoPrompt: string }) => void
     onDismissGuide: () => void
   }) {
-    const [proseOpen, setProseOpen] = useState(false)
     const [proseInput, setProseInput] = useState('')
     const [parsing, setParsing] = useState(false)
     const [notice, setNotice] = useState('')
     const inputRef = useRef<HTMLInputElement | null>(null)
     const fileInputRef = useRef<HTMLInputElement | null>(null)
-
-    useEffect(() => {
-      if (proseOpen) {
-        inputRef.current?.focus?.()
-      }
-    }, [proseOpen])
 
     const completedSet = new Set(practice.completedIds)
     const sankeyDone = completedSet.has('sankey')
@@ -125,7 +116,6 @@ export function createOnboardingGuideCard({
           items: quick.items,
         }
         setProseInput('')
-        setProseOpen(false)
         onLaunchSankeyDraft(draft)
         return
       }
@@ -141,7 +131,6 @@ export function createOnboardingGuideCard({
               items: res.items,
             }
             setProseInput('')
-            setProseOpen(false)
             onLaunchSankeyDraft(draft)
             return
           }
@@ -179,7 +168,6 @@ export function createOnboardingGuideCard({
             fileName: file.name,
             items: res.items,
           }
-          setProseOpen(false)
           onLaunchSankeyDraft(draft)
         } else {
           setNotice((res && 'gentleMessage' in res && res.gentleMessage) || (res && 'message' in res && res.message) || `「${file.name}」里没看到收支数字，换张账单截图或直接点示例试试。`)
@@ -224,7 +212,7 @@ export function createOnboardingGuideCard({
                 }),
                 jsx('strong', {
                   style: { fontSize: 14, fontWeight: 700, color: V11.ink, lineHeight: 1.35, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' },
-                  children: inStep1 ? '先看公司资金流向图' : '体验 5 项日常财税',
+                  children: inStep1 ? '体验公司资金流向图' : '体验 5 项日常财税',
                 }),
               ],
             }),
@@ -239,121 +227,56 @@ export function createOnboardingGuideCard({
           ],
         }),
 
-        // 步骤 1：资金流向图（左对话操作 → 右侧实时出图）
+        // 步骤 1：直接露出沙盘体验口述框（点击「填入体验示例」按钮或按 Tab 同效，零冗余折叠按钮）
         inStep1 ? jsx('div', {
           className: 'ql-soft-fade',
-          style: { display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0 },
+          style: { display: 'flex', flexDirection: 'column', gap: 9, minWidth: 0 },
           children: [
             jsx('p', {
               style: { margin: 0, fontSize: 13, color: V11.muted, lineHeight: 1.5 },
-              children: '全程在独立沙盘运行、绝不入正式账，点完右侧工作台实时亮起流向图。',
+              children: '全程在独立沙盘体验、绝不入正式账，随手口述或点「填入体验示例」即可右侧出图。',
             }),
             jsx('div', {
-              style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
-              children: [
-                jsx('button', {
-                  type: 'button',
-                  className: 'ql-btn-primary',
-                  'data-qianlai-guide-sankey-sample': 'true',
-                  onClick: onTrySankeySample,
-                  style: { ...V11_PRIMARY_BUTTON, padding: '7px 14px', fontSize: 13 },
-                  children: '用示例 3 秒体验',
-                }),
-                jsx('button', {
-                  type: 'button',
-                  className: proseOpen ? 'ql-btn-ghost' : 'ql-btn-soft',
-                  'data-qianlai-guide-sankey-prose-toggle': 'true',
-                  'aria-expanded': proseOpen,
-                  onClick: () => {
-                    setNotice('')
-                    setProseOpen(prev => !prev)
-                  },
-                  style: proseOpen
-                    ? { ...V11_GHOST_BUTTON, padding: '7px 12px', fontSize: 13 }
-                    : { ...V11_SOFT_GREEN_BUTTON, padding: '7px 12px', fontSize: 13 },
-                  children: proseOpen ? '收起口述' : '口述 / 传截图',
-                }),
-                jsx('button', {
-                  type: 'button',
-                  className: 'ql-btn-ghost',
-                  'data-qianlai-guide-skip-sankey': 'true',
-                  onClick: onSkipSankey,
-                  style: { ...V11_GHOST_BUTTON, padding: '7px 11px', fontSize: 13, marginLeft: 'auto' },
-                  children: '下一步 ›',
-                }),
-              ],
-            }),
-            proseOpen ? jsx('div', {
               'data-qianlai-guide-prose-box': 'true',
-              className: 'ql-drawer-down',
               style: {
                 ...V11_INSET_PANEL,
                 padding: '10px 12px',
                 display: 'flex',
                 flexDirection: 'column',
-                gap: 8,
+                gap: 9,
               },
               children: [
-                jsx('div', {
-                  style: { position: 'relative', display: 'flex', alignItems: 'center', width: '100%', minWidth: 0 },
-                  children: [
-                    jsx('input', {
-                      ref: inputRef,
-                      type: 'text',
-                      'data-qianlai-guide-prose-input': 'true',
-                      value: proseInput,
-                      disabled: parsing,
-                      placeholder: '随手口述，如：收入 18 万，房租 1.2 万，工资 6 万',
-                      onChange: (ev: { target: { value: string } }) => setProseInput(ev.target.value),
-                      onKeyDown: (ev: KeyboardEvent) => {
-                        if (ev.key === 'Tab' && !ev.shiftKey && !ev.ctrlKey && !ev.altKey && !ev.metaKey && !parsing && canCyclePreset) {
-                          ev.preventDefault()
-                          fillNextPreset()
-                          return
-                        }
-                        if (ev.key === 'Enter') {
-                          ev.preventDefault()
-                          void handleSubmitProse()
-                        }
-                      },
-                      style: {
-                        width: '100%',
-                        height: 36,
-                        padding: canCyclePreset ? '0 84px 0 11px' : '0 11px',
-                        borderRadius: 10,
-                        border: `1px solid ${V11.line}`,
-                        background: V11.white,
-                        color: V11.ink,
-                        fontSize: 13,
-                        outline: 'none',
-                        boxSizing: 'border-box',
-                      },
-                    }),
-                    canCyclePreset ? jsx('button', {
-                      type: 'button',
-                      tabIndex: -1,
-                      disabled: parsing,
-                      'data-qianlai-guide-tab-fill': 'true',
-                      title: matchedPresetIdx === -1 ? '按 Tab 或点击自动填入示例' : '再按 Tab 或点击切换下一条示例',
-                      onClick: fillNextPreset,
-                      style: {
-                        position: 'absolute',
-                        right: 6,
-                        border: `1px solid ${V11.line}`,
-                        borderRadius: 6,
-                        background: V11.paper,
-                        color: V11.muted,
-                        padding: '2px 7px',
-                        font: 'inherit',
-                        fontSize: 11,
-                        fontWeight: 600,
-                        lineHeight: 1.4,
-                        cursor: 'pointer',
-                        whiteSpace: 'nowrap',
-                      },
-                      children: matchedPresetIdx === -1 ? 'Tab 填入' : 'Tab 换一条',
-                    }) : null,
-                  ],
+                jsx('input', {
+                  ref: inputRef,
+                  type: 'text',
+                  'data-qianlai-guide-prose-input': 'true',
+                  value: proseInput,
+                  disabled: parsing,
+                  placeholder: '随手口述，如：收入 18 万，房租 1.2 万，工资 6 万',
+                  onChange: (ev: { target: { value: string } }) => setProseInput(ev.target.value),
+                  onKeyDown: (ev: KeyboardEvent) => {
+                    if (ev.key === 'Tab' && !ev.shiftKey && !ev.ctrlKey && !ev.altKey && !ev.metaKey && !parsing && canCyclePreset) {
+                      ev.preventDefault()
+                      fillNextPreset()
+                      return
+                    }
+                    if (ev.key === 'Enter') {
+                      ev.preventDefault()
+                      void handleSubmitProse()
+                    }
+                  },
+                  style: {
+                    width: '100%',
+                    height: 36,
+                    padding: '0 12px',
+                    borderRadius: 10,
+                    border: `1px solid ${V11.line}`,
+                    background: V11.white,
+                    color: V11.ink,
+                    fontSize: 13,
+                    outline: 'none',
+                    boxSizing: 'border-box',
+                  },
                 }),
                 jsx('div', {
                   style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' },
@@ -363,12 +286,28 @@ export function createOnboardingGuideCard({
                       children: [
                         jsx('button', {
                           type: 'button',
-                          className: 'ql-btn-primary',
+                          className: trimmed ? 'ql-btn-primary' : 'ql-btn-ghost',
                           'data-qianlai-guide-prose-submit': 'true',
                           disabled: parsing || !trimmed,
                           onClick: () => void handleSubmitProse(),
-                          style: { ...V11_PRIMARY_BUTTON, padding: '6px 14px', fontSize: 12.5 },
-                          children: parsing ? '解析中…' : '3 秒右侧出图',
+                          style: trimmed
+                            ? { ...V11_PRIMARY_BUTTON, padding: '6px 14px', fontSize: 12.5 }
+                            : { ...V11_GHOST_BUTTON, padding: '6px 14px', fontSize: 12.5, opacity: 0.55, cursor: 'not-allowed' },
+                          children: parsing ? '解析中…' : '3 秒右侧体验',
+                        }),
+                        jsx('button', {
+                          type: 'button',
+                          className: matchedPresetIdx === -1 && !trimmed ? 'ql-btn-soft' : 'ql-btn-ghost',
+                          disabled: parsing,
+                          'data-qianlai-guide-tab-fill': 'true',
+                          title: matchedPresetIdx === -1 ? '点击或按 Tab 自动填入一句体验示例' : '点击或再按 Tab 换下一条体验示例',
+                          onClick: fillNextPreset,
+                          style: matchedPresetIdx === -1 && !trimmed
+                            ? { ...V11_SOFT_GREEN_BUTTON, border: `1px solid ${V11.greenBorder}`, padding: '6px 12px', fontSize: 12.5, whiteSpace: 'nowrap' }
+                            : { ...V11_GHOST_BUTTON, padding: '6px 12px', fontSize: 12.5, whiteSpace: 'nowrap' },
+                          children: matchedPresetIdx === -1
+                            ? (trimmed ? '用体验示例' : '填入体验示例 · Tab')
+                            : '换条示例 · Tab',
                         }),
                         onRunSankeyTrial ? jsx('button', {
                           type: 'button',
@@ -376,12 +315,19 @@ export function createOnboardingGuideCard({
                           'data-qianlai-guide-file-btn': 'true',
                           disabled: parsing,
                           onClick: () => fileInputRef.current?.click(),
-                          style: { ...V11_GHOST_BUTTON, padding: '6px 12px', fontSize: 12.5 },
+                          style: { ...V11_GHOST_BUTTON, padding: '6px 12px', fontSize: 12.5, whiteSpace: 'nowrap' },
                           children: '传截图 / 表格',
                         }) : null,
                       ],
                     }),
-                    jsx('span', { style: { fontSize: 11.5, color: V11.muted }, children: '按 Tab 填示例，Enter 出图' }),
+                    jsx('button', {
+                      type: 'button',
+                      className: 'ql-btn-ghost',
+                      'data-qianlai-guide-skip-sankey': 'true',
+                      onClick: onSkipSankey,
+                      style: { ...V11_GHOST_BUTTON, padding: '6px 11px', fontSize: 12.5, color: V11.muted, marginLeft: 'auto', whiteSpace: 'nowrap' },
+                      children: '下一步 ›',
+                    }),
                   ],
                 }),
                 notice ? jsx('span', { role: 'status', style: { fontSize: 12.5, color: V11.danger }, children: notice }) : null,
@@ -395,7 +341,7 @@ export function createOnboardingGuideCard({
                   },
                 }),
               ],
-            }) : null,
+            }),
           ],
         }, 'guide-step-1') : jsx('div', {
           // 步骤 2：5 项日常财税业务（短词点选，随时可跳过或回看流向图）

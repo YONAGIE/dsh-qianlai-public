@@ -311,9 +311,12 @@ describe('新手演练 X/6（左对话直驱投喂 + 真活自动点亮 + 零正
       }))
     }
 
+    // 2. OnboardingGuideCard 步骤 1 直接露出沙盘体验口述框（无冗余折叠按钮），支持点「填入体验示例」或按 Tab 同效填入并 Enter 出图
     const tree1 = render()
-    const proseToggle = collectButtons(tree1).find(b => b.props['data-qianlai-guide-sankey-prose-toggle'] === 'true')!
-    ;(proseToggle.props.onClick as () => void)()
+    const btns1 = collectButtons(tree1)
+    expect(btns1.find(b => b.props['data-qianlai-guide-sankey-sample'])).toBeUndefined()
+    expect(btns1.find(b => b.props['data-qianlai-guide-sankey-prose-toggle'])).toBeUndefined()
+    expect(collectText(tree1)).toContain('体验')
 
     const findInput = (node: unknown): { props: Record<string, unknown> } | undefined => {
       if (Array.isArray(node)) {
@@ -331,14 +334,21 @@ describe('新手演练 X/6（左对话直驱投喂 + 真活自动点亮 + 零正
       return undefined
     }
 
-    const input1 = findInput(render())!
+    // 点「填入体验示例 · Tab」按钮直接填入第 1 条示例
+    const fillBtn = btns1.find(b => b.props['data-qianlai-guide-tab-fill'] === 'true')!
+    expect(collectText(fillBtn)).toContain('填入体验示例')
+    ;(fillBtn.props.onClick as () => void)()
+    const inputAfterClick = findInput(render())!
+    expect(inputAfterClick.props.value).toBe(GUIDE_PROSE_PRESETS[0])
+
+    // 再按 Tab 轮换第 2 条示例，按 Enter 直推右侧草稿
     const preventTab = vi.fn()
-    ;(input1.props.onKeyDown as (ev: Partial<KeyboardEvent>) => void)({
+    ;(inputAfterClick.props.onKeyDown as (ev: Partial<KeyboardEvent>) => void)({
       key: 'Tab', shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, preventDefault: preventTab,
     })
     expect(preventTab).toHaveBeenCalledTimes(1)
     const input2 = findInput(render())!
-    expect(input2.props.value).toBe(GUIDE_PROSE_PRESETS[0])
+    expect(input2.props.value).toBe(GUIDE_PROSE_PRESETS[1])
 
     const preventEnter = vi.fn()
     ;(input2.props.onKeyDown as (ev: Partial<KeyboardEvent>) => void)({
@@ -348,7 +358,7 @@ describe('新手演练 X/6（左对话直驱投喂 + 真活自动点亮 + 零正
     expect(onLaunchSankeyDraft).toHaveBeenCalledWith(expect.objectContaining({
       documentClass: 'informal_draft',
       items: expect.arrayContaining([
-        expect.objectContaining({ category: 'revenue', amountCents: 18_000_000 }),
+        expect.objectContaining({ category: 'revenue', amountCents: 26_000_000 }),
       ]),
     }))
   })
